@@ -89,7 +89,7 @@ fn nics()->Result<Vec<Nic>,String> {
 fn eligible(n:&Nic)->bool { n.ethernet && safe_name(&n.name) && n.index!=0 && !n.mac.is_empty() }
 pub fn list_adapters()->Result<Vec<Adapter>,String> { Ok(nics()?.iter().filter(|n|eligible(n)).map(Nic::dto).collect()) }
 fn selected<'a>(all:&'a[Nic],r:&Request)->Result<&'a Nic,String> {
-    all.iter().find(|n|eligible(n)&&n.index==r.index&&n.mac.eq_ignore_ascii_case(&r.mac)&&identity(n.index,&n.mac).eq_ignore_ascii_case(&r.guid)).ok_or_else(||err("같은 물리 유선 어댑터를 다시 연결하세요."))
+    all.iter().find(|n|eligible(n)&&r.matches_adapter(n.index,&identity(n.index,&n.mac),&n.mac)).ok_or_else(||err("같은 물리 유선 어댑터를 다시 연결하세요."))
 }
 fn original_safe(a:&Address, allow_same_subnet:bool)->bool {
     a.prefix<=32 && (!overlaps(a,LOCAL) || (allow_same_subnet && a.prefix==PREFIX && a.ip!=LOCAL))
@@ -199,13 +199,14 @@ fn restore()->Result<(),String>{
 }
 fn route_ok(n:&Nic,source:Ipv4Addr,target:Ipv4Addr)->Result<bool,String>{
     if !n.up||!n.addresses.iter().any(|a|a.ip==source&&contains(a,target)){return Ok(false);}
-    let target=target.to_string(); let source=source.to_string();
+    let target=target.to_string();
     #[cfg(target_os="macos")] {
         let route=read("/sbin/route",&["-n","get",&target])?;
         Ok(route.lines().any(|l|l.trim().strip_prefix("interface:").is_some_and(|v|v.trim()==n.name))&&!route.lines().any(|l|l.trim().starts_with("flags:")&&l.contains("GATEWAY")))
     }
     #[cfg(target_os="linux")] {
         let ip=tool(IP_PATHS)?;
+        let source=source.to_string();
         for args in [vec!["-j","route","get",&target],vec!["-j","route","get",&target,"from",&source]] {
             let rows:Vec<serde_json::Value>=serde_json::from_str(&read(ip,&args)?).map_err(|_|err("라우팅 조회 오류"))?;
             if rows.len()!=1||rows[0]["dev"].as_str()!=Some(n.name.as_str())||rows[0].get("gateway").is_some()||rows[0].get("via").is_some(){return Ok(false);}
@@ -287,6 +288,23 @@ mod tests {
         n.addresses.remove(0);assert!(!local_alias(&n).unwrap());
         assert!(original_safe(&n.addresses[0],true));assert!(!original_safe(&n.addresses[0],false));
         assert!(!original_safe(&Address{ip:LOCAL,prefix:24},true));
+    }
+    #[test] fn selected_requires_all_identity_fields_and_eligible_ethernet() {
+        let nic=Nic{name:"en5".into(),index:5,mac:"02-AB-22-33-44-55".into(),up:true,ethernet:true,addresses:vec![]};
+        let guid=identity(nic.index,&nic.mac);
+        let all=[nic];
+        let request=|index:u32,guid:&str,mac:&str| -> Request {
+            serde_json::from_value(serde_json::json!({"model":"iptime-ax3000se","index":index,"guid":guid,"mac":mac})).unwrap()
+        };
+        let valid=request(5,&guid.to_ascii_uppercase(),"02-ab-22-33-44-55");
+        assert!(valid.valid());
+        assert_eq!(selected(&all,&valid).unwrap().name,"en5");
+        assert!(selected(&all,&request(6,&guid,"02-ab-22-33-44-55")).is_err());
+        assert!(selected(&all,&request(5,"00000000-0000-0000-0006-02ab22334455","02-ab-22-33-44-55")).is_err());
+        assert!(selected(&all,&request(5,&guid,"02-ab-22-33-44-56")).is_err());
+        let [mut nic]=all;
+        nic.ethernet=false;
+        assert!(selected(&[nic],&valid).is_err());
     }
     #[test] fn scoped_dynamic_neighbor(){let s="? (192.168.0.1) at 2:11:22:33:44:55 on en5 ifscope [ethernet]";assert_eq!(mac_neighbor(s,"en5","192.168.0.1").as_deref(),Some("02-11-22-33-44-55"));assert!(mac_neighbor(s,"en0","192.168.0.1").is_none());assert!(mac_neighbor(&format!("{s} permanent"),"en5","192.168.0.1").is_none());}
 }

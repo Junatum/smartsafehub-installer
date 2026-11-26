@@ -14,6 +14,11 @@ pub struct Status { pub pending: bool, pub elevated: bool, pub supported: bool, 
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Request { pub model: String, index: u32, guid: String, mac: String }
 impl Request {
+    // Keep identity fields private; the Unix backend only needs to compare them.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(crate) fn matches_adapter(&self, index: u32, guid: &str, mac: &str) -> bool {
+        self.index == index && self.guid.eq_ignore_ascii_case(guid) && self.mac.eq_ignore_ascii_case(mac)
+    }
     pub(crate) fn valid(&self) -> bool {
         let guid = self.guid.as_bytes();
         let mac = self.mac.as_bytes();

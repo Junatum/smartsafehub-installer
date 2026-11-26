@@ -51,7 +51,7 @@ function Snapshot($i) {
     $dhcp=if ($script:mode -eq 'dhcp') {'Enabled'} else {'Disabled'}
     return @{dhcp=$dhcp;persistentDhcp='Enabled';addresses=$addresses;persistentAddresses=@();routes=$routes;persistentRouteCount=0;dns=@('1.1.1.1')}
 }
-function Get-NetRoute { if ($script:conflict) { [pscustomobject]@{InterfaceIndex=8;NextHop='0.0.0.0';DestinationPrefix='192.168.0.0/24'} } }
+function Get-NetRoute { if ($script:conflict) { [pscustomobject]@{InterfaceIndex=8;NextHop='0.0.0.0';DestinationPrefix=$script:conflictPrefix} } }
 function Get-NetIPAddress { }
 function Find-NetRoute {
     $index=if ($script:wrongBootNic) {8} else {4}
@@ -85,6 +85,7 @@ function Remove-TestAddress($i) {
 function Reset-Case {
     if (Test-Path -LiteralPath $journal) { Remove-Item -LiteralPath $journal -Force }
     $script:admin=$true; $script:missing=$false; $script:mode='dhcp'; $script:conflict=$false; $script:applyFail=$false; $script:restoreFail=$false; $script:writes=0
+    $script:conflictPrefix='192.168.0.0/24'
     $script:wrongBootNic=$false; $script:wrongBootRoute=$false; $script:bootSource=$null; $script:peerIp='192.168.0.1'
     $script:probeRoute=$false; $script:peerAvailable=$false; $script:peerReachable=$false; $script:ip='192.168.0.100'
     $script:alias=$false; $script:aliasChanged=$false; $script:manualChange=$false; $script:specialRoute=$false; $script:mixed=$false; $script:dnsChanged=$false; $script:existingTarget=$false; $script:dadFail=$false; $script:noGateway=$false
@@ -120,14 +121,22 @@ try {
     Reset-Case; Apply; $script:probeRoute=$true; $script:peerAvailable=$true; $script:peerReachable=$true
     Assert ((Probe) -eq '02-22-33-44-55-66') 'reachable peer candidate'; Assert ($script:writes -eq 1) 'probe does not change IP'
     $script:peerAvailable=$false; Assert ($null -eq (Probe)) 'missing peer'; $script:peerAvailable=$true; $script:peerReachable=$false; Assert ($null -eq (Probe)) 'unreachable neighbor'
-    $script:peerReachable=$true; $script:conflict=$true; Assert-Throws {Probe} 'SUBNET_CONFLICT'; $script:conflict=$false
+    $script:peerReachable=$true; $script:conflict=$true; Assert-Throws {Probe} 'SUBNET_CONFLICT'
+    $script:conflictPrefix='192.168.0.1/32'; Assert-Throws {Probe} 'SUBNET_CONFLICT'
+    $script:conflictPrefix='192.168.0.0/16'; Assert-Throws {Probe} 'SUBNET_CONFLICT'
+    $script:conflictPrefix='192.168.1.0/24'; Assert ((Probe) -eq '02-22-33-44-55-66') 'unrelated boot subnet does not block recovery'; $script:conflict=$false
     $script:probeRoute=$false; Assert-Throws {Probe} 'CONFIG_CHANGED'; Restore
     Reset-Case; $script:ip='192.168.1.2'; Apply; $legacy=Read-Journal; $legacy.PSObject.Properties.Remove('model'); Remove-Item -LiteralPath $journal; Write-Journal $legacy; $script:ip='192.168.0.100'; Restore; Assert (!(Test-Path $journal) -and $script:mode -eq 'dhcp') 'legacy address journal restored'
     Reset-Case; $script:mode='boot'; $script:peerAvailable=$true; $script:peerReachable=$true
     Assert ((Boot-Candidate) -eq '02-22-33-44-55-66' -and $script:bootSource -eq '192.168.1.20' -and $script:writes -eq 0) 'boot route and MAC verified without mutation'
     $script:wrongBootNic=$true; Assert ($null -eq (Boot-Candidate)) 'boot rejects other NIC'; $script:wrongBootNic=$false
     $script:wrongBootRoute=$true; Assert ($null -eq (Boot-Candidate)) 'boot rejects default route'; $script:wrongBootRoute=$false
-    $script:conflict=$true; Assert-Throws {Boot-Candidate} 'SUBNET_CONFLICT'; $script:conflict=$false
+    # Boot uses 192.168.1.0/24, not the recovery subnet 192.168.0.0/24.
+    $script:conflict=$true; $script:conflictPrefix='192.168.1.0/24'; Assert-Throws {Boot-Candidate} 'SUBNET_CONFLICT'
+    $script:conflictPrefix='192.168.1.1/32'; Assert-Throws {Boot-Candidate} 'SUBNET_CONFLICT'
+    $script:conflictPrefix='192.168.0.0/16'; Assert-Throws {Boot-Candidate} 'SUBNET_CONFLICT'
+    $script:conflictPrefix='192.168.0.0/24'; Assert ((Boot-Candidate) -eq '02-22-33-44-55-66') 'unrelated recovery subnet does not block boot'; $script:conflict=$false
+    Assert ($script:writes -eq 0) 'boot overlap checks do not change IP'
     $script:peerAvailable=$false; Assert ($null -eq (Boot-Candidate)) 'boot without ARP response'; $script:peerAvailable=$true
     $script:peerReachable=$false; Assert ($null -eq (Boot-Candidate)) 'boot without reachable neighbor'
     Reset-Case; Apply; Assert-Throws {Boot-Candidate} 'PENDING_RESTORE'; Restore
