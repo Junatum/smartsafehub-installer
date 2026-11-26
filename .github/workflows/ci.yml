@@ -9,16 +9,16 @@ jobs:
   engine:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test -p installer-engine
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
       - uses: dtolnay/rust-toolchain@stable
       - name: Install dependencies
         run: npm install --no-audit --no-fund
@@ -34,17 +34,6 @@ jobs:
       - name: Verify embedded release UAC manifest
         shell: powershell
         run: .\tests\uac-manifest.ps1 -Executable target/release/smartsafehub-installer.exe
-      - name: Prepare unsigned development executable
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force out | Out-Null
-          Copy-Item target/release/smartsafehub-installer.exe out/SmartSafeHub-Installer.exe
-          (Get-FileHash out/SmartSafeHub-Installer.exe -Algorithm SHA256).Hash.ToLower() | Set-Content out/SHA256.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: SmartSafeHub-Installer-dev-windows-x64
-          path: out/
-          if-no-files-found: error
   unix:
     strategy:
       fail-fast: false
@@ -52,19 +41,16 @@ jobs:
         include:
           - os: macos-15
             script: build:macos
-            artifact: macos-arm64
           - os: macos-15-intel
             script: build:macos
-            artifact: macos-x64
           - os: ubuntu-24.04
             script: build:linux
-            artifact: linux-x64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
       - uses: dtolnay/rust-toolchain@stable
       - name: Linux Tauri build dependencies
         if: runner.os == 'Linux'
@@ -77,14 +63,3 @@ jobs:
       - run: cargo test -p smartsafehub-installer
       - run: cargo check -p smartsafehub-installer --features lab-transfer
       - run: npm run ${{ matrix.script }}
-      - name: Package normal development binary (transfer locked)
-        run: |
-          mkdir -p out
-          cp target/release/smartsafehub-installer out/SmartSafeHub-Installer
-          cd out
-          if [ "${{ runner.os }}" = macOS ]; then shasum -a 256 SmartSafeHub-Installer > SHA256.txt; else sha256sum SmartSafeHub-Installer > SHA256.txt; fi
-      - uses: actions/upload-artifact@v4
-        with:
-          name: SmartSafeHub-Installer-dev-${{ matrix.artifact }}
-          path: out/
-          if-no-files-found: error

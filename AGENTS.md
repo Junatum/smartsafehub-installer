@@ -5,6 +5,7 @@
 - Never enable actual firmware transfer in normal builds until physical verification and model/firmware trust checks are implemented. The explicitly compiled `lab-transfer` feature permits isolated, operator-confirmed AX3000SE testing only; never publish this build or use it with an in-service router. AX3000SM remains blocked pending protocol capture.
 - Never use Sysupgrade as a Factory image. Stable only for consumer initial installation.
 - Do not add arbitrary shell commands, remote web content, or broad IPC permissions. Avoid secrets and token URLs in logs.
+- CI validates builds and tests only; do not upload build artifacts from normal or lab workflows.
 - No checked-in frontend build output, target, or node_modules. Add regression tests, version changes and CHANGELOG entries for releases.
 - Firmware metadata must come from the fixed Hub HTTPS endpoint with TLS validation; never accept arbitrary URLs or hashes from IPC. Verify model, image kind, size, SHA-256 and expiry before use. No separate firmware signing key is required.
 - Final ACK and public login shell are not proof of firmware version or reboot. Hold the network operation lock during post-ACK settling and restoration; never bypass TLS or follow local redirects. Manual confirmation must be explicitly labeled.

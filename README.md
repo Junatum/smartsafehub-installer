@@ -1,6 +1,6 @@
 # SmartSafeHub Installer
 
-Windows 10/11 x64, macOS Apple Silicon/Intel, Linux (Ubuntu 24.04 x64 우선)용 SmartSafeHub 설치 프로그램의 개발판(0.1.7). Tauri 2, Rust, Preact, TypeScript, Vite를 사용합니다. 각 플랫폼의 실물 검증은 아직 필요합니다.
+Windows 10/11 x64, macOS Apple Silicon/Intel, Linux (Ubuntu 24.04 x64 우선)용 SmartSafeHub 설치 프로그램의 개발판(0.1.8). Tauri 2, Rust, Preact, TypeScript, Vite를 사용합니다. 각 플랫폼의 실물 검증은 아직 필요합니다.
 
 **주의: 네트워크 변경을 실제로 수행하는 개발판입니다. 일반 빌드의 실제 전송은 잠겨 있으며 공개 배포용이 아닙니다. 별도 AX3000SE 실험실 빌드만 실제 전송을 테스트할 수 있습니다. 여분의 PC와 유선 어댑터로 테스트하세요.**
 
@@ -36,7 +36,7 @@ Windows에서:
 npm run build:windows
 ```
 
-결과: `target/release/smartsafehub-installer.exe` (Cargo workspace의 기본 target 경로). GitHub Actions의 Installer CI에서도 개발용 EXE와 SHA-256을 아티팩트로 생성합니다. MSI나 설치 프로그램 자체는 만들지 않습니다. WebView2 Runtime이 없는 PC에서는 별도 런타임 설치가 필요할 수 있습니다. 현재는 서명되지 않은 개발용 EXE입니다.
+결과: `target/release/smartsafehub-installer.exe` (Cargo workspace의 기본 target 경로). GitHub Actions의 Installer CI는 빌드와 테스트만 수행하며 결과물을 업로드하지 않습니다. 실물 테스트용 실행 파일은 로컬에서 빌드하세요. MSI나 설치 프로그램 자체는 만들지 않습니다. WebView2 Runtime이 없는 PC에서는 별도 런타임 설치가 필요할 수 있습니다. 현재는 서명되지 않은 개발용 EXE입니다.
 
 macOS에서 `npm run build:macos`, Linux에서 `npm run build:linux`를 실행한 후 `./target/release/smartsafehub-installer`를 실행합니다. 실험실용은 각각 `-- --features lab-transfer`를 추가하여 다시 빌드합니다. 일반 빌드는 전송 잠금 상태입니다.
 

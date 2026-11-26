@@ -1,4 +1,4 @@
-# macOS / Linux 실험실 지원 (0.1.7)
+# macOS / Linux 실험실 지원 (0.1.8)
 
 AX3000SE 여분 기기의 실물 검증을 위한 개발판이다. 일반 빌드와 AX3000SM의 실제 쓰기 잠금은 유지된다. 공통 Hub API, SHA-256, TFTP 및 부팅 확인은 Windows와 같다. 운영 중인 공유기, 원격 접속 중인 PC, 관리형 네트워크에서 테스트하지 않는다.
 
@@ -67,7 +67,7 @@ cargo test -p smartsafehub-installer
 
 ## CI 및 실물 검증
 
-기본 CI는 Windows, macOS ARM64 (`macos-15`), Intel (`macos-15-intel`), Ubuntu 24.04 x64를 각각 빌드하고 실제 NIC를 변경하지 않는 테스트를 실행한다. 수동 `AX3000SE-LAB` workflow는 같은 플랫폼의 명시적으로 표시된 실험실 바이너리를 생성한다. 일반 빌드는 실제 전송 잠금. 다운로드한 Unix artifact는 ZIP 과정에서 실행 권한이 사라질 수 있으므로 자신의 빌드 SHA-256을 확인한 뒤 `chmod +x SmartSafeHub-Installer-AX3000SE-LAB`로 실행 권한만 복구한다. Gatekeeper/OS 보안 정책은 우회하지 않는다. 로컬 소스 빌드를 우선 권장한다.
+기본 CI는 Windows, macOS ARM64 (`macos-15`), Intel (`macos-15-intel`), Ubuntu 24.04 x64를 각각 빌드하고 실제 NIC를 변경하지 않는 테스트를 실행한다. 수동 `AX3000SE-LAB` workflow는 같은 플랫폼에서 실험실 빌드를 검증한다. 일반 빌드는 실제 전송 잠금. 두 워크플로 모두 빌드 결과물을 업로드하지 않으므로 실물 검증에는 위 로컬 소스 빌드를 사용한다. Gatekeeper/OS 보안 정책은 우회하지 않는다.
 
 1. 일반 빌드에서 유선 어댑터 목록, 인증 취소, DHCP와 고정 IP의 보조 주소 추가 및 복원, 창 닫기, USB 분리 후 복구를 검사한다.
 2. 시험 장비 및 순정 복구 수단을 확보한 뒤 [HARDWARE-TEST.md](HARDWARE-TEST.md) 순서로 실험실 빌드를 검증한다.

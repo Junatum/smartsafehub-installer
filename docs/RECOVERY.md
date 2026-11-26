@@ -28,7 +28,7 @@ Normal executable allows discovery only. For an explicit local lab build after r
 npm run build:windows -- --features lab-transfer
 ```
 
-Output path is the same as the normal build. Do not publish the lab EXE; rebuild without the feature before sharing any artifact. The `lab-transfer` feature must not be added to the normal CI build. The native IPC checks both the model and the build feature; editing UI alone cannot enable transfer. AX3000SM is not enabled even with this feature.
+Output path is the same as the normal build. Do not publish the lab EXE; rebuild without the feature before sharing any binary. The `lab-transfer` feature must not be added to the normal CI build. The native IPC checks both the model and the build feature; editing UI alone cannot enable transfer. AX3000SM is not enabled even with this feature.
 
 ## Lab sequence
 
