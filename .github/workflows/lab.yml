@@ -1,4 +1,5 @@
 name: AX3000SE lab build (NOT FOR DISTRIBUTION)
+
 on:
   workflow_dispatch:
     inputs:
@@ -6,28 +7,41 @@ on:
         description: 'Type AX3000SE-LAB to build an unsigned test executable'
         required: true
         type: string
+
 permissions:
   contents: read
+
 jobs:
   lab:
     if: inputs.confirmation == 'AX3000SE-LAB'
+
     runs-on: windows-latest
+
     steps:
       - uses: actions/checkout@v7
+
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
+
       - uses: dtolnay/rust-toolchain@stable
+
       - run: npm install --no-audit --no-fund
+
       - run: npm test
+
       - run: cargo test -p installer-engine
+
       - name: Mock Windows network transactions
         shell: powershell
         run: .\tests\network-windows.ps1
+
       - run: npm run build:windows -- --features lab-transfer
+
       - name: Verify UAC manifest
         shell: powershell
         run: .\tests\uac-manifest.ps1 -Executable target/release/smartsafehub-installer.exe
+
   unix-lab:
     if: inputs.confirmation == 'AX3000SE-LAB'
     strategy:
@@ -40,21 +54,32 @@ jobs:
             script: build:macos
           - os: ubuntu-24.04
             script: build:linux
+
     runs-on: ${{ matrix.os }}
+
     steps:
       - uses: actions/checkout@v7
+
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
+
       - uses: dtolnay/rust-toolchain@stable
+
       - name: Linux Tauri build dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev iproute2 iputils-ping pkexec xdg-utils
+
       - run: npm install --no-audit --no-fund
+
       - run: npm test
+
       - run: cargo test -p installer-engine
+
       - run: npm run build
+
       - run: cargo test -p smartsafehub-installer
+
       - run: npm run ${{ matrix.script }} -- --features lab-transfer
