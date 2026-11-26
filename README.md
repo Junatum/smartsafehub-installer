@@ -1,6 +1,6 @@
 # SmartSafeHub Installer
 
-Windows 10/11 x64, macOS Apple Silicon/Intel, Linux (Ubuntu 24.04 x64 우선)용 SmartSafeHub 설치 프로그램의 개발판(0.1.8). Tauri 2, Rust, Preact, TypeScript, Vite를 사용합니다. 각 플랫폼의 실물 검증은 아직 필요합니다.
+Windows 10/11 x64, macOS Apple Silicon/Intel, Linux (Ubuntu 24.04 x64 우선)용 SmartSafeHub 설치 프로그램의 개발판(0.1.9). Tauri 2, Rust, Preact, TypeScript, Vite를 사용합니다. 각 플랫폼의 실물 검증은 아직 필요합니다.
 
 **주의: 네트워크 변경을 실제로 수행하는 개발판입니다. 일반 빌드의 실제 전송은 잠겨 있으며 공개 배포용이 아닙니다. 별도 AX3000SE 실험실 빌드만 실제 전송을 테스트할 수 있습니다. 여분의 PC와 유선 어댑터로 테스트하세요.**
 
@@ -19,9 +19,12 @@ A3004T, Xiaomi AX3000T, GL-MT300N-V2는 이번 범위에 포함되지 않습니�
 
 ## 개발
 
-Node.js 22, npm, Rust stable이 필요합니다. Windows의 Tauri 빌드에는 Microsoft C++ Build Tools와 WebView2가 필요합니다. [공식 환경 안내](https://v2.tauri.app/start/prerequisites/).
+Node.js 24.x, npm, Rust stable이 필요합니다. Windows의 Tauri 빌드에는 Microsoft C++ Build Tools와 WebView2가 필요합니다. [공식 환경 안내](https://v2.tauri.app/start/prerequisites/).
+
+로컬 및 CI는 `.nvmrc`의 Node.js 24 메이저 버전을 사용합니다. `package.json`과 `.npmrc`에서 다른 Node.js 메이저 버전의 의존성 설치를 차단합니다. nvm을 사용하는 macOS/Linux에서는 프로젝트 루트에서 `nvm install` 및 `nvm use`를 실행하세요. Windows에서는 Node.js 24.x를 설치하거나 사용하는 버전 관리 도구로 전환하세요. `node -v`가 `v24.`로 시작하는지 확인합니다.
 
 ```sh
+node -v
 npm install
 npm test
 npm run check

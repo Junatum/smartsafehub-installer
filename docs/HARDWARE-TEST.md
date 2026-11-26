@@ -1,4 +1,4 @@
-# AX3000SE 실물 검증 (0.1.8)
+# AX3000SE 실물 검증 (0.1.9)
 
 **실험실 전용입니다. AX3000SM은 여전히 쓰기 잠금 상태입니다.** 실제 사용 중인 공유기 대신 여분의 AX3000SE, Windows 10/11 x64 PC 또는 macOS/Linux 개발 환경, 유선 LAN 어댑터를 사용하세요. 순정 복구 수단과 설정 백업을 먼저 확보하세요. PC의 네트워크 설정도 기록하세요.
 
@@ -8,7 +8,7 @@ macOS/Linux: [PLATFORMS.md](PLATFORMS.md)의 로컬 빌드를 먼저 검증한�
 
 - Hub 1.4.213 (`hub-sha.patch`)을 배포하고 최초 설치 API가 정상 응답하는지 확인합니다. 별도 운영 키는 필요 없습니다.
 - GitHub Actions의 일반 CI와 수동 `AX3000SE-LAB` 워크플로는 빌드 검증만 수행하며 실행 파일을 업로드하지 않습니다. 실제 테스트에 사용할 파일은 로컬에서 빌드합니다.
-- Windows 개발 환경에서 `npm install`, `npm test`, `cargo test -p installer-engine`, `npm run build:windows -- --features lab-transfer`를 실행합니다. 기본 EXE 빌드는 전송 잠금 상태입니다.
+- Node.js 24.x 및 Rust stable을 사용하는 Windows 개발 환경에서 `npm install`, `npm test`, `cargo test -p installer-engine`, `npm run build:windows -- --features lab-transfer`를 실행합니다. 기본 EXE 빌드는 전송 잠금 상태입니다.
 - EXE는 미서명 개발판입니다. 필요하면 로컬에서 `Get-FileHash target/release/smartsafehub-installer.exe -Algorithm SHA256`으로 해시를 기록하세요. 조직의 보안 설정을 우회하지 마세요.
 
 ## 설치 검증

@@ -13,7 +13,7 @@ The selected Ethernet interface must own the temporary address, be Up, have a ma
 
 ## Build and verify
 
-Prerequisites: Hub 1.4.213 SHA-256 patch deployed, Windows 10/11, Rust, Node 22, MSVC and WebView2. First run:
+Prerequisites: Hub 1.4.213 SHA-256 patch deployed, Windows 10/11, Rust, Node.js 24.x, MSVC and WebView2. First run:
 
 ```powershell
 npm install

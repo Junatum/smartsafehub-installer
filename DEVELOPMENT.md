@@ -1,5 +1,9 @@
 # Development
 
+## Development toolchain
+
+Node.js 24.x, npm 및 Rust stable을 사용한다. nvm 사용 시 `nvm install`, `nvm use`로 `.nvmrc`를 적용하고 `node -v`로 확인한다. CI의 일반 및 실험실 워크플로는 같은 `.nvmrc`를 읽는다. npm은 `engine-strict=true`와 `engines.node`로 다른 Node.js 메이저 버전에서의 의존성 설치를 거부한다. Node.js 24의 기본 TypeScript 타입 제거 기능을 사용하므로 `npm test`에 실험적 플래그가 필요하지 않다.
+
 ## Architecture
 
 - `src/`: Preact UI, `model.ts`의 순수 상태 전이, 브라우저 시뮬레이션.
@@ -18,6 +22,7 @@
 6. **0.1.6 (설치 후 검증)**: ACK 후 120초 대기, 기존 네트워크 복원, 선택한 NIC에서 동일 MAC 및 공개 웹 UI 확인, 명시적 모델/버전 실물 대조. 실제 재부팅 증명 및 자동 모델/릴리스 식별은 추후 공개 검증 계약이 필요. [HARDWARE-TEST.md](docs/HARDWARE-TEST.md).
 7. **0.1.7 (macOS/Linux 개발 지원)**: 유선 어댑터 조회, 보조 IPv4와 복구 기록, 필요한 시스템 명령만 관리자 권한 요청, ARP 및 부팅 확인, 플랫폼별 CI. AX3000SE 실험실 빌드만 쓰기 허용. [PLATFORMS.md](docs/PLATFORMS.md).
 8. **0.1.8 (CI 개선)**: 일반 및 수동 실험실 CI는 빌드·테스트만 수행하고 빌드 결과물은 업로드하지 않는다. 실물 테스트는 로컬 빌드를 사용한다.
-9. macOS, Linux, Windows 실사용 검증, A3004T, 코드 서명 및 웹사이트 변경.
+9. **0.1.9 (Node.js 개발 환경 통일)**: Node.js 24.x를 로컬과 CI의 공통 기준으로 설정하고 관련 문서와 회귀 테스트를 갱신한다.
+10. macOS, Linux, Windows 실사용 검증, A3004T, 코드 서명 및 웹사이트 변경.
 
 TFTP는 512바이트 기본 블록, ACK 재시도, 서버 TID 고정, 마지막 빈 블록, 에러 처리, 최대 크기 제한을 지원합니다. 옵션 협상(OACK), RRQ 서버, 제조사 사설 핸드셰이크는 구현하지 않았습니다. 최종 ACK는 플래시 완료가 아닙니다. 실제 설치에 엔진을 사용하기 전에 제조사 복구 프로토콜 검증이 필수입니다.

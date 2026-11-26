@@ -126,7 +126,7 @@ pub fn prepare(code: &str) -> Result<VerifiedFirmware, Error> {
     crate::devices::find(code).ok_or(Error::Unsupported)?;
     let client = Client::builder().https_only(true).redirect(Policy::none()).no_proxy()
         .connect_timeout(Duration::from_secs(10)).timeout(Duration::from_secs(180))
-        .user_agent("SmartSafeHub-Installer/0.1.8").build().map_err(|_| Error::Transport)?;
+        .user_agent("SmartSafeHub-Installer/0.1.9").build().map_err(|_| Error::Transport)?;
     prepare_with(code, |url, limit| get(&client, url, limit), now)
 }
 

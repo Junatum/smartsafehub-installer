@@ -1,4 +1,4 @@
-# Windows 네트워크 테스트 및 복구 (0.1.8)
+# Windows 네트워크 테스트 및 복구 (0.1.9)
 
 macOS/Linux는 별도의 보조 IP 방식입니다. [PLATFORMS.md](PLATFORMS.md)를 참고하세요.
 

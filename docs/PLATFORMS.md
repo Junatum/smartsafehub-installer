@@ -1,10 +1,12 @@
-# macOS / Linux 실험실 지원 (0.1.8)
+# macOS / Linux 실험실 지원 (0.1.9)
 
 AX3000SE 여분 기기의 실물 검증을 위한 개발판이다. 일반 빌드와 AX3000SM의 실제 쓰기 잠금은 유지된다. 공통 Hub API, SHA-256, TFTP 및 부팅 확인은 Windows와 같다. 운영 중인 공유기, 원격 접속 중인 PC, 관리형 네트워크에서 테스트하지 않는다.
 
+공통 개발 환경은 Node.js 24.x이다. nvm 사용 시 프로젝트 루트에서 `nvm install` 및 `nvm use`로 `.nvmrc`의 버전을 적용한다. 아래 명령 실행 전 `node -v`로 v24.x를 확인한다.
+
 ## macOS (Apple Silicon / Intel)
 
-Xcode Command Line Tools, Rust stable, Node.js 22가 필요하다. macOS는 시스템 WKWebView를 사용한다. 개발 도구 안내: https://v2.tauri.app/start/prerequisites/.
+Xcode Command Line Tools, Rust stable, Node.js 24.x가 필요하다. macOS는 시스템 WKWebView를 사용한다. 개발 도구 안내: https://v2.tauri.app/start/prerequisites/.
 
 ```sh
 xcode-select --install # 미설치인 경우에만
@@ -28,7 +30,7 @@ npm run build:macos -- --features lab-transfer
 
 ## Linux (Ubuntu 24.04 x64 우선, 기타 배포판 미검증)
 
-GUI 데스크톱 세션, WebKitGTK 4.1 및 동작하는 polkit 그래픽 인증 에이전트가 필요하다. Ubuntu 개발 환경 예:
+Node.js 24.x, Rust stable, GUI 데스크톱 세션, WebKitGTK 4.1 및 동작하는 polkit 그래픽 인증 에이전트가 필요하다. Ubuntu 개발 환경 예:
 
 ```sh
 sudo apt-get install libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev iproute2 iputils-ping pkexec xdg-utils
