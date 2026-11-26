@@ -1,0 +1,176 @@
+use serde::{Deserialize, Serialize};
+use std::sync::{Mutex, atomic::{AtomicBool, Ordering}};
+
+// Serializes UI requests and the normal-close recovery path. The Windows backend
+// also holds an exclusive file handle across its entire transaction (including rollback).
+static OPERATION: Mutex<()> = Mutex::new(());
+static ACTIVE: Mutex<Option<Request>> = Mutex::new(None);
+static CLOSING: AtomicBool = AtomicBool::new(false);
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status { pub pending: bool, pub elevated: bool, pub supported: bool, #[serde(default)] pub peer_mac: Option<String>, #[serde(default)] pub boot_source: Option<String> }
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Request { pub model: String, index: u32, guid: String, mac: String }
+impl Request {
+    fn valid(&self) -> bool {
+        let guid = self.guid.as_bytes();
+        let mac = self.mac.as_bytes();
+        self.index > 0 && installer_engine::devices::find(&self.model).is_some() &&
+            guid.len() == 36 && guid.iter().enumerate().all(|(i,b)| if [8,13,18,23].contains(&i) { *b == b'-' } else { b.is_ascii_hexdigit() }) &&
+            mac.len() == 17 && mac.iter().enumerate().all(|(i,b)| if i % 3 == 2 { *b == b'-' } else { b.is_ascii_hexdigit() })
+    }
+}
+fn serialized(op: &str, req: Option<&Request>) -> Result<Status,String> {
+    let _guard = OPERATION.lock().map_err(|_| "네트워크 작업 잠금 오류".to_string())?;
+    if op == "apply" && CLOSING.load(Ordering::SeqCst) { return Err("프로그램 종료 중입니다.".into()); }
+    let result = backend(op,req);
+    if result.is_ok() && matches!(op,"apply"|"restore") {
+        *ACTIVE.lock().map_err(|_| "설치 세션 잠금 오류".to_string())? = if op == "apply" { req.cloned() } else { None };
+    }
+    result
+}
+pub fn status() -> Result<Status,String> { serialized("status",None) }
+pub fn apply(req: Request) -> Result<Status,String> {
+    if !req.valid() { return Err("올바른 모델과 유선 어댑터를 선택해 주세요.".into()); }
+    serialized("apply",Some(&req))
+}
+pub fn restore() -> Result<Status,String> { serialized("restore",None) }
+
+fn check_session(req: &Request) -> Result<(),String> {
+    if ACTIVE.lock().map_err(|_| "설치 세션 잠금 오류".to_string())?.as_ref() != Some(req) { return Err("현재 실행에서 임시 IP를 다시 적용하세요. 이전 복구 기록은 먼저 복원해야 합니다.".into()); }
+    Ok(())
+}
+pub fn probe(req: &Request) -> Result<Status,String> {
+    if !req.valid() { return Err("잘못된 어댑터 또는 모델입니다.".into()); }
+    let _guard = OPERATION.lock().map_err(|_| "네트워크 작업 잠금 오류".to_string())?;
+    if CLOSING.load(Ordering::SeqCst) { return Err("프로그램 종료 중입니다.".into()); }
+    check_session(req)?;
+    for attempt in 0..5 {
+        let result = backend("probe",Some(req))?;
+        if result.peer_mac.is_some() || attempt == 4 { return Ok(result); }
+        std::thread::sleep(std::time::Duration::from_millis(750));
+    }
+    unreachable!()
+}
+/// Keep the same operation lock from the final native probe through post-ACK settling, restore and observation.
+/// Restore/apply cannot run concurrently with transfer.
+pub fn with_recovery<T>(req: &Request, expected_mac: &str, work: impl FnOnce(&RecoverySession)->Result<T,String>) -> Result<T,String> {
+    if !req.valid() { return Err("잘못된 어댑터 또는 모델입니다.".into()); }
+    let _guard = OPERATION.lock().map_err(|_| "네트워크 작업 잠금 오류".to_string())?;
+    if CLOSING.load(Ordering::SeqCst) { return Err("프로그램 종료 중입니다.".into()); }
+    check_session(req)?;
+    let s = backend("probe",Some(req))?;
+    if !s.pending || !s.elevated || !s.supported || !s.peer_mac.as_deref().is_some_and(|m| m.eq_ignore_ascii_case(expected_mac)) {
+        return Err("복구 대상 연결이 달라졌습니다. 다시 확인하세요.".into());
+    }
+    work(&RecoverySession { request:req })
+}
+
+/// Only constructed within with_recovery, so callers cannot restore or probe outside the lock.
+pub struct RecoverySession<'a> { request: &'a Request }
+impl RecoverySession<'_> {
+    pub fn restore(&self) -> Result<(),String> {
+        let result = backend("restore",None)?;
+        if result.pending { return Err("복구 기록이 남아 있습니다.".into()); }
+        *ACTIVE.lock().map_err(|_| "설치 세션 잠금 오류".to_string())? = None;
+        Ok(())
+    }
+    pub fn boot_source(&self, expected_mac: &str) -> Result<Option<std::net::Ipv4Addr>,String> {
+        boot_source(self.request,expected_mac)
+    }
+}
+fn boot_source(req: &Request, expected_mac: &str) -> Result<Option<std::net::Ipv4Addr>,String> {
+    let s = backend("boot",Some(req))?;
+    if s.pending || !s.supported || !s.elevated || !s.peer_mac.as_deref().is_some_and(|m| m.eq_ignore_ascii_case(expected_mac)) { return Ok(None); }
+    Ok(s.boot_source.and_then(|ip| ip.parse().ok()))
+}
+/// A second check at browser launch, using the same fixed route and peer.
+pub fn check_boot_target(req: &Request, mac: &str) -> Result<bool,String> {
+    let _guard = OPERATION.try_lock().map_err(|_| "다른 네트워크 작업이 진행 중입니다.".to_string())?;
+    if CLOSING.load(Ordering::SeqCst) { return Ok(false); }
+    let Some(source) = boot_source(req,mac)? else { return Ok(false); };
+    if installer_engine::boot::probe(source) != installer_engine::boot::Evidence::SmartSafeHubShell { return Ok(false); }
+    Ok(boot_source(req,mac)? == Some(source))
+}
+
+#[cfg(target_os = "windows")]
+pub fn close() -> Result<(),String> {
+    let _guard = OPERATION.try_lock().map_err(|_| "네트워크 또는 펌웨어 전송이 진행 중입니다. 완료될 때까지 기다려 주세요.".to_string())?;
+    CLOSING.store(true,Ordering::SeqCst);
+    let result = backend("status",None).and_then(|s| {
+        if s.pending && s.elevated { backend("restore",None).map(|_| ()) }
+        else { Ok(()) }
+    });
+    if result.is_err() { CLOSING.store(false,Ordering::SeqCst); }
+    result
+}
+
+// Holding this handle for the entire GUI lifetime prevents another instance from
+// restoring an active session. The PS operation lock covers orphaned child processes.
+#[cfg(target_os = "windows")]
+pub fn instance_lock() -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound,"LOCALAPPDATA"))?).join("SmartSafeHub/Installer");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).share_mode(0).open(dir.join("instance.lock"))
+}
+#[cfg(target_os = "windows")]
+fn backend(op: &str, req: Option<&Request>) -> Result<Status,String> {
+    use std::{os::windows::process::CommandExt, path::PathBuf, process::Command};
+    let root = std::env::var_os("SystemRoot").ok_or("Windows 경로 오류")?;
+    let exe = PathBuf::from(root.as_os_str()).join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    let mut cmd = Command::new(exe);
+    cmd.args(["-NoLogo","-NoProfile","-NonInteractive","-Command",include_str!("windows/network.ps1")]).env("PSModulePath", PathBuf::from(root.as_os_str()).join("System32/WindowsPowerShell/v1.0/Modules")).creation_flags(0x08000000)
+        .env("SSHUB_OPERATION",op).env_remove("SSHUB_MODEL").env_remove("SSHUB_INDEX").env_remove("SSHUB_GUID").env_remove("SSHUB_MAC");
+    if let Some(r) = req { cmd.env("SSHUB_MODEL",&r.model).env("SSHUB_INDEX",r.index.to_string()).env("SSHUB_GUID",&r.guid).env("SSHUB_MAC",&r.mac); }
+    let out = cmd.output().map_err(|_| "Windows 네트워크 작업을 시작할 수 없습니다.".to_string())?;
+    if !out.status.success() { return Err("Windows 네트워크 작업이 중단되었습니다. 복구 상태를 확인하세요.".into()); }
+    decode(&out.stdout)
+}
+#[cfg(not(target_os = "windows"))]
+fn backend(op: &str, _: Option<&Request>) -> Result<Status,String> {
+    if op == "status" { Ok(Status { pending:false, elevated:false, supported:false, peer_mac:None, boot_source:None }) }
+    else { Err("실제 네트워크 변경은 Windows에서만 지원합니다.".into()) }
+}
+#[cfg(any(target_os = "windows",test))]
+fn decode(bytes: &[u8]) -> Result<Status,String> {
+    let v: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| "네트워크 작업 결과를 확인할 수 없습니다. 복구 상태를 다시 확인하세요.".to_string())?;
+    if let Some(code) = v.get("error").and_then(|x| x.as_str()) {
+        return Err(match code {
+            "ADMIN_REQUIRED" => "배포용 EXE를 다시 실행하고 Windows 관리자 권한 요청을 승인해 주세요.",
+            "PENDING_REQUIRED" => "설치용 임시 IP를 먼저 적용하세요.",
+            "BAD_PEER" => "복구 대상의 네트워크 주소를 확인하지 못했습니다.",
+            "PENDING_RESTORE" => "이전 네트워크 설정을 먼저 복원해 주세요.",
+            "UNSUPPORTED_CONFIG" => "일반 DHCP 또는 활성·영구 설정이 일치하는 고정 IP 유선 연결만 지원합니다. 특수 경로 및 혼합 설정은 변경하지 않습니다.",
+            "ADDRESS_IN_USE" | "SUBNET_CONFLICT" => "테스트 IP 또는 대역이 이미 사용 중입니다. 다른 네트워크 연결을 확인하세요.",
+            "ADAPTER_CHANGED" | "ADAPTER_MISSING" | "BAD_IDENTITY" => "유선 어댑터가 변경되었거나 연결되지 않았습니다. 같은 어댑터를 다시 연결하세요.",
+            "CONFIG_CHANGED" | "BAD_JOURNAL" => "기존 설정과 복구 기록이 일치하지 않아 자동 복원을 중단했습니다. 수동 확인이 필요합니다.",
+            "APPLY_ROLLED_BACK" => "임시 IP 적용에 실패하여 기존 네트워크 설정으로 복원했습니다.",
+            "ROLLBACK_FAILED" | "RESTORE_VERIFY_FAILED" => "복원을 확인하지 못했습니다. 복구 기록은 유지됩니다. 다시 복원해 주세요.",
+            _ => "네트워크 작업에 실패했습니다. 복구 상태를 확인해 주세요.",
+        }.into());
+    }
+    serde_json::from_value(v).map_err(|_| "네트워크 상태 응답이 올바르지 않습니다.".into())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn reject_invalid_requests() {
+        let mut r = Request { model:"iptime-ax3000sm".into(), index:4, guid:"11111111-2222-3333-4444-555555555555".into(), mac:"00-11-22-33-44-55".into() };
+        assert!(r.valid()); r.index=0; assert!(!r.valid()); r.index=4;
+        r.model="iptime-a3004t".into(); assert!(!r.valid()); r.model="iptime-ax3000se".into();
+        r.guid="; whoami".into(); assert!(!r.valid());
+    }
+    #[test] fn orphaned_session_cannot_probe() {
+        let r = Request { model:"iptime-ax3000se".into(), index:4, guid:"11111111-2222-3333-4444-555555555555".into(), mac:"00-11-22-33-44-55".into() };
+        assert!(check_session(&r).is_err());
+        assert!(with_recovery(&r,"02-22-33-44-55-66",|_| -> Result<(),String> { panic!("must not run") }).is_err());
+    }
+    #[test] fn decode_fails_closed() {
+        assert!(decode(b"{}").is_err()); assert!(decode(b"not json").is_err());
+        assert!(decode(br#"{"error":"ADMIN_REQUIRED"}"#).unwrap_err().contains("관리자"));
+        assert!(decode(br#"{"pending":true,"elevated":true,"supported":true}"#).unwrap().pending);
+    }
+}

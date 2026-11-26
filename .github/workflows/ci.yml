@@ -1,0 +1,47 @@
+name: Installer CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test -p installer-engine
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - run: npm test
+      - name: Mock Windows network transactions (no real NIC changes)
+        shell: powershell
+        run: .\tests\network-windows.ps1
+      - run: npm run build
+      - run: cargo test -p smartsafehub-installer
+      - name: Check explicit lab feature (no hardware transfer)
+        run: cargo check -p smartsafehub-installer --features lab-transfer
+      - run: npm run build:windows
+      - name: Verify embedded release UAC manifest
+        shell: powershell
+        run: .\tests\uac-manifest.ps1 -Executable target/release/smartsafehub-installer.exe
+      - name: Prepare unsigned development executable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item target/release/smartsafehub-installer.exe out/SmartSafeHub-Installer.exe
+          (Get-FileHash out/SmartSafeHub-Installer.exe -Algorithm SHA256).Hash.ToLower() | Set-Content out/SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SmartSafeHub-Installer-dev-windows-x64
+          path: out/
+          if-no-files-found: error

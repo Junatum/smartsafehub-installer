@@ -1,0 +1,88 @@
+//! Post-ACK observation. Never retries a firmware write or changes the router.
+use crate::network::{self, Request, RecoverySession};
+use installer_engine::boot::{self, Evidence};
+use serde::Serialize;
+use std::{sync::Mutex, time::{Duration, Instant}};
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Report {
+    pub expected_version: String,
+    pub expected_model: String,
+    pub expected_sha256: String,
+    pub peer_mac: String,
+    pub network_restored: bool,
+    pub observation: &'static str,
+    pub detail: String,
+}
+#[derive(Clone)]
+struct Context { request: Request, mac: String, ready: bool }
+static CONTEXT: Mutex<Option<Context>> = Mutex::new(None);
+
+pub fn clear() -> Result<(),String> {
+    *CONTEXT.lock().map_err(|_| "설치 확인 상태 오류")? = None;
+    Ok(())
+}
+pub fn complete(session: &RecoverySession<'_>, request: &Request, mac: &str,
+    info: &installer_engine::firmware::FirmwareInfo,
+    progress: impl Fn(&'static str, u64)) -> Report {
+    let mut report = Report { expected_version:info.version.clone(), expected_model:request.model.clone(), expected_sha256:info.sha256.clone(), peer_mac:mac.into(), network_restored:false, observation:"restore_failed", detail:String::new() };
+    // The last ACK is not a flash-complete signal. No close, restore or new transfer
+    // may occur during this conservative settling interval (network lock is held).
+    let start = Instant::now();
+    while start.elapsed() < boot::SETTLE {
+        progress("settling", boot::SETTLE.saturating_sub(start.elapsed()).as_secs());
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    progress("restoring",0);
+    if let Err(error) = session.restore() { report.detail=error; return report; }
+    report.network_restored = true;
+    report.observation = "no_route";
+    let start = Instant::now();
+    let mut consecutive = 0;
+    let mut previous_source = None;
+    while start.elapsed() < boot::POLL {
+        progress("checking",boot::POLL.saturating_sub(start.elapsed()).as_secs());
+        let source = match session.boot_source(mac) {
+            Ok(Some(source)) => source,
+            Ok(None) => { consecutive=0; std::thread::sleep(Duration::from_secs(3)); continue; },
+            Err(error) => { report.detail=error; consecutive=0; std::thread::sleep(Duration::from_secs(3)); continue; }
+        };
+        let evidence = boot::probe(source);
+        if !matches!(session.boot_source(mac),Ok(Some(s)) if s==source) { consecutive=0; std::thread::sleep(Duration::from_secs(3)); continue; }
+        match evidence {
+            Evidence::SmartSafeHubShell => {
+                consecutive=if previous_source==Some(source) { consecutive+1 } else {1};
+                previous_source=Some(source);
+                if consecutive>=2 {
+                    report.observation="shell_ready";
+                    report.detail.clear();
+                    if let Ok(mut c)=CONTEXT.lock() { *c=Some(Context{request:request.clone(),mac:mac.into(),ready:true}); }
+                    return report;
+                }
+            },
+            other => {
+                consecutive=0;
+                report.observation=match other { Evidence::NoResponse=>"no_http", Evidence::Redirect=>"redirect", _=>"other_page" };
+            }
+        }
+        std::thread::sleep(Duration::from_secs(3));
+    }
+    report
+}
+
+/// No arbitrary URL, credentials or TLS exceptions. Explorer delegates to the
+/// existing desktop shell; the operator must explicitly request this action.
+pub fn open() -> Result<(),String> {
+    let context = CONTEXT.lock().map_err(|_| "설치 확인 상태 오류")?.clone().ok_or("확인된 공유기 웹사이트가 없습니다.")?;
+    if !context.ready || !network::check_boot_target(&context.request,&context.mac)? { return Err("공유기 연결이 달라졌습니다. 브라우저에서 직접 확인하세요.".into()); }
+    #[cfg(target_os = "windows")]
+    {
+        let root=std::env::var_os("SystemRoot").ok_or("Windows 경로 오류")?;
+        std::process::Command::new(std::path::PathBuf::from(root).join("explorer.exe"))
+            .arg(boot::URL).spawn().map_err(|_| "브라우저 실행 실패: 주소를 직접 입력하세요.".to_string())?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    Err("Windows에서만 지원합니다.".into())
+}

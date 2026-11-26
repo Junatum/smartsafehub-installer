@@ -1,0 +1,62 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {initial, canApplyNetwork, demoDevices, demoAdapters} from '../src/model.ts';
+const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+const s={...initial(),step:3,device:demoDevices[0].code,consent:true,adapter:1,connected:true};
+const ready={supported:true,elevated:true,pending:false};
+test('temporary IP requires Windows, elevation, explicit consent and selected connected adapter',()=>{
+ assert.equal(canApplyNetwork(s,demoDevices,demoAdapters,false,ready,true),true);
+ for(const v of [null,{...ready,elevated:false},{...ready,supported:false},{...ready,pending:true}]) assert.equal(canApplyNetwork(s,demoDevices,demoAdapters,false,v,true),false);
+ assert.equal(canApplyNetwork(s,demoDevices,demoAdapters,true,ready,true),false);
+ assert.equal(canApplyNetwork(s,demoDevices,demoAdapters,false,ready,false),false);
+ for(const patch of [{step:2},{consent:false},{connected:false},{device:'other'},{adapter:null}]) assert.equal(canApplyNetwork({...s,...patch},demoDevices,demoAdapters,false,ready,true),false);
+ assert.equal(canApplyNetwork(s,demoDevices,[{...demoAdapters[0],status:'Down'}],false,ready,true),false);
+});
+test('fixed backend validates identity and persists backup before applying IP',()=>{
+ const p=read('src-tauri/src/windows/network.ps1');
+ const apply=p.slice(p.indexOf('function Apply {'));
+ assert.ok(apply.indexOf('Check-Baseline $s')<apply.indexOf('Write-Journal @{'));
+ assert.ok(apply.indexOf('Write-Journal @{')<apply.indexOf("Set-Address $i 'static' 'active'"));
+ assert.match(p,/\$f\.Flush\(\$true\)/); assert.match(p,/\[IO.File\]::Move\(\$tmp,\$journal\)/);
+ assert.match(p,/Guid-Of \$_\) -eq \$id -and \$_\.MacAddress -eq \$mac/);
+ assert.match(p,/\[IO.FileShare\]::None/);
+ assert.match(p,/throw 'SUBNET_CONFLICT'/);
+ assert.doesNotMatch(p,/Invoke-Expression|Set-DnsClientServerAddress|Disable-NetAdapter|netsh.*reset/i);
+});
+test('rollback preserves journal on failure and close blocks queued mutations',()=>{
+ const p=read('src-tauri/src/windows/network.ps1'); const r=p.slice(p.indexOf('function Restore {'),p.indexOf('function Apply {'));
+ assert.ok(r.indexOf('RESTORE_VERIFY_FAILED')<r.lastIndexOf('Remove-Item -LiteralPath $journal'));
+ assert.match(p,/try \{ Restore \} catch \{ throw 'ROLLBACK_FAILED' \}/);
+ assert.match(p,/if \(Test-Path -LiteralPath \$journal\) \{ throw 'PENDING_RESTORE' \}/);
+ const rust=read('src-tauri/src/network.rs');assert.match(rust,/CLOSING\.load/);assert.match(rust,/\.share_mode\(0\)/);
+ const main=read('src-tauri/src/main.rs');assert.match(main,/network::close\(\)/);assert.match(main,/api\.prevent_close\(\)/);
+});
+test('static alias is active-only and never overwrites the original IP, DHCP, DNS or gateway',()=>{
+ const p=read('src-tauri/src/windows/network.ps1');
+ const add=p.slice(p.indexOf('function Add-TestAddress'),p.indexOf('function Remove-TestAddress'));
+ const remove=p.slice(p.indexOf('function Remove-TestAddress'),p.indexOf('function Restore-Static'));
+ assert.match(add,/New-NetIPAddress -InterfaceIndex \$i -AddressFamily IPv4 -IPAddress \$ip -PrefixLength \$prefix -SkipAsSource \$true -PolicyStore ActiveStore/);
+ assert.match(remove,/Remove-NetIPAddress -InterfaceIndex \$i -AddressFamily IPv4 -IPAddress \$ip -PrefixLength \$prefix -PolicyStore ActiveStore/);
+ assert.doesNotMatch(add+remove,/Set-Address|DefaultGateway|Set-NetIPInterface|Set-DnsClientServerAddress|PersistentStore/);
+ const apply=p.slice(p.indexOf('function Apply {'));
+ assert.ok(apply.indexOf('schema=2')<apply.indexOf('Add-TestAddress $i'));
+ const restore=p.slice(p.indexOf('function Restore-Static'),p.indexOf('function Write-Journal'));
+ assert.ok(restore.indexOf('Static-Unchanged')<restore.indexOf('Remove-TestAddress $i'));
+ assert.match(restore,/RESTORE_VERIFY_FAILED/);
+ assert.match(p,/if \(\$j.schema -eq 1\) \{ Check-Baseline \$j.original \}/);
+ assert.match(p,/elseif \(\$j.schema -eq 2 -and \$j.mode -eq 'static-alias'\)/);
+});
+test('release requests UAC from Windows before startup; debug and other platforms retain default manifest',()=>{
+ const m=read('src-tauri/windows-app-manifest.xml');
+ assert.match(m,/<requestedExecutionLevel level="requireAdministrator" uiAccess="false"\/>/);
+ assert.match(m,/Microsoft\.Windows\.Common-Controls/);
+ const build=read('src-tauri/build.rs');
+ assert.match(build,/CARGO_CFG_TARGET_OS.*Ok\("windows"\)/);
+ assert.match(build,/PROFILE.*Ok\("release"\)/);
+ assert.match(build,/\.app_manifest\(include_str!\("windows-app-manifest.xml"\)\)/);
+ assert.match(build,/else \{\s*tauri_build::build\(\)/);
+ assert.match(read('.github/workflows/ci.yml'),/uac-manifest\.ps1 -Executable target\/release\/smartsafehub-installer.exe/);
+ assert.match(read('tests/uac-manifest.ps1'),/requestedExecutionLevel/);
+ assert.match(read('src-tauri/src/windows/network.ps1'),/function Apply \{\s*Require-Admin/);
+});

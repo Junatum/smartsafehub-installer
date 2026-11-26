@@ -1,0 +1,95 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod platform;
+mod network;
+mod firmware;
+mod boot;
+use tauri::Emitter;
+use serde::Serialize;
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeviceDto { lab_transfer: bool, code: &'static str, model: &'static str, profile: &'static str, recovery_verified: bool }
+#[tauri::command]
+fn list_devices() -> Vec<DeviceDto> {
+    installer_engine::devices::DEVICES.iter().map(|d| DeviceDto { lab_transfer: transfer_enabled(d.code), code:d.code, model:d.model, profile:d.profile, recovery_verified:d.recovery_verified }).collect()
+}
+#[tauri::command]
+async fn list_adapters() -> Result<Vec<platform::Adapter>, String> {
+    tauri::async_runtime::spawn_blocking(platform::list_adapters).await.map_err(|_| "네트워크 조회 작업이 중단되었습니다.".to_string())?
+}
+#[tauri::command]
+fn platform_info() -> &'static str { std::env::consts::OS }
+#[tauri::command]
+async fn network_status() -> Result<network::Status,String> {
+    tauri::async_runtime::spawn_blocking(network::status).await.map_err(|_| "네트워크 상태 조회 중단".to_string())?
+}
+#[tauri::command]
+async fn network_apply(request: network::Request) -> Result<network::Status,String> {
+    tauri::async_runtime::spawn_blocking(move || network::apply(request)).await.map_err(|_| "네트워크 변경 중단".to_string())?
+}
+#[tauri::command]
+async fn network_restore() -> Result<network::Status,String> {
+    tauri::async_runtime::spawn_blocking(network::restore).await.map_err(|_| "네트워크 복원 중단".to_string())?
+}
+#[tauri::command]
+async fn firmware_prepare(code: String) -> Result<installer_engine::firmware::FirmwareInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || firmware::prepare(&code)).await.map_err(|_| "펌웨어 준비 작업 중단".to_string())?
+}
+#[tauri::command]
+fn firmware_clear() -> Result<(), String> { boot::clear()?; firmware::clear() }
+fn transfer_enabled(code: &str) -> bool {
+    cfg!(target_os = "windows") && installer_engine::recovery::transfer_allowed(code, cfg!(feature = "lab-transfer"))
+}
+#[tauri::command]
+async fn recovery_probe(request: network::Request) -> Result<network::Status,String> {
+    tauri::async_runtime::spawn_blocking(move || network::probe(&request)).await.map_err(|_| "복구 연결 확인 중단".to_string())?
+}
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TransferProgress { acknowledged: usize, total: usize }
+#[tauri::command]
+async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, expected_mac: String, confirmed: bool) -> Result<boot::Report,String> {
+    if !confirmed || !transfer_enabled(&request.model) { return Err("검증되지 않은 모델 또는 일반 빌드에서는 실제 전송이 잠겨 있습니다.".into()); }
+    tauri::async_runtime::spawn_blocking(move || network::with_recovery(&request,&expected_mac,|session| {
+        boot::clear()?;
+        let image = firmware::take_for_transfer(&request.model)?;
+        let info = image.info();
+        let total = info.size_bytes;
+        let mut last = 0;
+        installer_engine::recovery::transfer(&request.model,&image,cfg!(feature = "lab-transfer"),|acknowledged| {
+            if acknowledged.saturating_sub(last) >= 65536 || acknowledged == total {
+                last=acknowledged;
+                let _ = app.emit("recovery-progress", TransferProgress { acknowledged, total });
+            }
+        }).map_err(|e| format!("TFTP 전송 결과를 확인하지 못했습니다 ({:?}). 전원을 끄지 말고 장치 상태를 확인하세요. 자동 재전송하지 않습니다.",e.kind()))?;
+        drop(image);
+        Ok(boot::complete(session,&request,&expected_mac,&info,|stage,remaining| {
+            let _ = app.emit("boot-progress", BootProgress { stage, remaining });
+        }))
+    })).await.map_err(|_| "전송 작업이 중단되었습니다. 전원을 끄지 말고 장치 상태를 확인하세요.".to_string())?
+}
+#[derive(Clone, Serialize)]
+struct BootProgress { stage: &'static str, remaining: u64 }
+#[tauri::command]
+async fn boot_open() -> Result<(),String> {
+    tauri::async_runtime::spawn_blocking(boot::open).await.map_err(|_| "브라우저 실행 작업 중단".to_string())?
+}
+fn main() {
+    #[cfg(target_os = "windows")]
+    let _instance = network::instance_lock().expect("Another installer is running or the recovery directory is inaccessible");
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, firmware_clear, recovery_probe, recovery_transfer, boot_open])
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                #[cfg(target_os = "windows")]
+                {
+                    // Reject close during an operation; otherwise restore the network.
+                    let result = network::close();
+                    if let Err(e) = result { api.prevent_close(); let _ = window.emit("network-restore-error", e); }
+                }
+                #[cfg(not(target_os = "windows"))]
+                let _ = (window,api);
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("SmartSafeHub Installer failed to start");
+}

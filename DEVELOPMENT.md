@@ -1,0 +1,21 @@
+# Development
+
+## Architecture
+
+- `src/`: Preact UI, `model.ts`의 순수 상태 전이, 브라우저 시뮬레이션.
+- `engine/`: OS 중립 Rust 크레이트, ipTIME 모델 카탈로그 및 TFTP WRQ, HTTPS 다운로드, SHA-256 검증.
+- `src-tauri/`: 로컬 IPC, OS별 플랫폼 계층. Windows는 고정된 PowerShell/netsh 명령으로 조회 및 제한된 DHCP/고정 IP 트랜잭션을 수행. 다른 OS는 명시적으로 미지원 오류.
+- `tests/`: Node 테스트. 엔진과 플랫폼 모듈의 Rust 단위 테스트는 소스에 포함.
+
+## Milestones
+
+1. **0.1.0**: 기반 프로젝트, UI, 읽기 전용 조회, TFTP 단위 엔진, Windows CI.
+2. **0.1.1 (부분 구현)** Windows 네트워크 트랜잭션: 안정적인 인터페이스 GUID/LUID 확인, 관리자 권한 요청, 기존 DHCP/IPv4/경로/DNS 상태 저장, 복구 저널 및 강제종료 후 복원. 다른 어댑터는 수정 금지. DHCP/고정 IP 각각 실물/VM 검증. 사용자 지정 복구 프로필 허용 금지. 현재 일반 DHCP에 한정, 관리자 수동 실행, ActiveStore 테스트 IP, 종료 및 다음 실행 복구를 구현. 0.1.2에서 일반 고정 IP의 ActiveStore 보조 주소 방식과 release EXE 시작 시 UAC 매니페스트를 추가. 기존 schema 1 DHCP 기록과 호환. 실제 Windows 검증은 후속 작업. [NETWORK.md](docs/NETWORK.md).
+   고정 IP 보조 주소는 SkipAsSource=true이므로 이후 복구 통신은 반드시 해당 설치용 주소에 명시적으로 bind한다(기존 TFTP 엔진은 local 인자를 받음). Release UI 전체가 승격되므로 원격 콘텐츠 및 임의 명령 IPC 금지.
+3. 실물 AX3000SM/SE 복구 모드 조사: OEM 복구 도우미 패킷 및 기존 수동 설치 방법 비교. 장치별 TFTP 방향과 주소 확정. 실제 기기 모델 식별이 확실하지 않으면 전송 금지.
+4. **0.1.3 (클라이언트 구현)**: Stable Factory 다운로드 및 해시/크기 검증, 엄격한 URL 제한, 인메모리 캐시. 인터넷 분리 전에 다운로드. 0.1.4에서는 Hub 1.4.213의 기존 Firmware Resolve API에 `purpose: install` POST로 연동. 0.1.4에서 별도 운영 키 의존성을 제거하고 고정 HTTPS 서버와 SHA-256을 검증 기준으로 사용한다. 서버와 해시가 함께 변조되는 위협은 별도의 독립 릴리스 서명 없이 방어할 수 없다. [HUB-API.md](docs/HUB-API.md).
+5. **0.1.5 (복구 주소 후보 검색 및 실험실 전송)**: Windows ARP 후보 검색, 전송 직전 동일 어댑터/저널/MAC 재검사, 검증된 펌웨어 일회성 소비, 명시적인 소스 IP 및 TFTP 파일명, ACK 진행률, 전송 중 복원/종료 차단. AX3000SE 실험실 feature만 허용; AX3000SM은 프로토콜 검증 필요. [RECOVERY.md](docs/RECOVERY.md).
+6. **0.1.6 (설치 후 검증)**: ACK 후 120초 대기, 기존 네트워크 복원, 선택한 NIC에서 동일 MAC 및 공개 웹 UI 확인, 명시적 모델/버전 실물 대조. 실제 재부팅 증명 및 자동 모델/릴리스 식별은 추후 공개 검증 계약이 필요. [HARDWARE-TEST.md](docs/HARDWARE-TEST.md).
+7. Windows 실사용 검증, 코드 서명, 웹사이트 변경. 이후 A3004T와 macOS/Linux.
+
+TFTP는 512바이트 기본 블록, ACK 재시도, 서버 TID 고정, 마지막 빈 블록, 에러 처리, 최대 크기 제한을 지원합니다. 옵션 협상(OACK), RRQ 서버, 제조사 사설 핸드셰이크는 구현하지 않았습니다. 최종 ACK는 플래시 완료가 아닙니다. 실제 설치에 엔진을 사용하기 전에 제조사 복구 프로토콜 검증이 필수입니다.

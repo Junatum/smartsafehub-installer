@@ -1,0 +1,224 @@
+//! Stable Factory downloads only. HTTPS metadata and bounded, SHA-256 verified bytes.
+//! No flash, no disk cache, no URL or digest supplied by the frontend.
+use reqwest::{blocking::Client, redirect::Policy, Url};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{io::Read, time::{Duration, SystemTime, UNIX_EPOCH}};
+
+const ORIGIN: &str = "https://www.smartsafehub.com";
+const MAX_MANIFEST: usize = 32 * 1024;
+const MAX_TTL: u64 = 900;
+const MAX_FUTURE_SKEW: u64 = 60;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error { Unsupported, Transport, Http, TooLarge, Format, Policy, Expired, Size, Hash, Clock }
+impl Error {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Unsupported => "지원하지 않는 공유기입니다.",
+            Self::Transport => "서버 연결 또는 다운로드에 실패했습니다. 인터넷 연결을 확인하세요.",
+            Self::Http => "설치용 펌웨어 서버 응답이 올바르지 않습니다. 아직 서비스를 사용할 수 없을 수 있습니다.",
+            Self::TooLarge | Self::Size => "펌웨어 또는 설치 정보의 크기가 올바르지 않습니다.",
+            Self::Format => "설치 정보 형식이 올바르지 않습니다.",
+            Self::Policy => "선택한 모델의 정식 최초 설치용 펌웨어가 아닙니다.",
+            Self::Expired => "설치 정보가 만료되었거나 PC 시간이 맞지 않습니다. 다시 다운로드하세요.",
+            Self::Hash => "펌웨어 무결성 확인에 실패했습니다.",
+            Self::Clock => "PC 시간을 확인해 주세요.",
+        }
+    }
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    schema: u32, device_code: String, profile: String,
+    channel: String, image_kind: String, build_id: String, version: String,
+    filename: String, size_bytes: usize, sha256: String, issued_at: u64,
+    expires_at: u64, download_url: String,
+}
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FirmwareInfo {
+    pub device_code: String, pub version: String, pub filename: String,
+    pub size_bytes: usize, pub expires_at: u64, pub sha256: String,
+}
+// Fields private: only successful verification can construct this type.
+pub struct VerifiedFirmware { manifest: Manifest, bytes: Vec<u8> }
+impl VerifiedFirmware {
+    pub fn info(&self) -> FirmwareInfo {
+        let m = &self.manifest;
+        FirmwareInfo { device_code: m.device_code.clone(), version: m.version.clone(), filename: m.filename.clone(), size_bytes: m.size_bytes, expires_at: m.expires_at, sha256: m.sha256.clone() }
+    }
+    /// Transport must use this method, not an unverified path or UI value.
+    /// No IPC exposes these bytes; model and expiry are checked again before use.
+    pub fn bytes_for(&self, code: &str) -> Result<&[u8], Error> {
+        if code != self.manifest.device_code { return Err(Error::Policy); }
+        check_time(&self.manifest, now()?)?;
+        Ok(&self.bytes)
+    }
+}
+fn now() -> Result<u64, Error> { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).map_err(|_| Error::Clock) }
+fn safe_segment(s: &str, max: usize) -> bool {
+    !s.is_empty() && s.len() <= max && s != "." && s != ".." && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+fn check_time(m: &Manifest, timestamp: u64) -> Result<(), Error> {
+    if m.issued_at > timestamp.saturating_add(MAX_FUTURE_SKEW) || m.expires_at <= timestamp || m.expires_at <= m.issued_at || m.expires_at - m.issued_at > MAX_TTL { return Err(Error::Expired); }
+    Ok(())
+}
+fn valid_version(s: &str) -> bool {
+    let parts: Vec<_> = s.split('.').collect();
+    parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.len() <= 10 && p.bytes().all(|b| b.is_ascii_digit()) && (p.len() == 1 || !p.starts_with('0')))
+}
+fn download_url(m: &Manifest) -> Result<Url, Error> {
+    let url = Url::parse(&m.download_url).map_err(|_| Error::Policy)?;
+    let expected = format!("/firmware/download/{}/stable/{}/{}/", m.device_code, m.build_id, m.filename);
+    if url.scheme() != "https" || url.host_str() != Some("www.smartsafehub.com") || url.port().is_some() || !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() || url.path() != expected || url.as_str() != m.download_url { return Err(Error::Policy); }
+    let mut q = url.query_pairs();
+    match (q.next(), q.next()) {
+        (Some((name, value)), None) if name == "token" && !value.is_empty() && value.len() <= 2048 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b)) => Ok(url.clone()),
+        _ => Err(Error::Policy),
+    }
+}
+fn verify_manifest(raw: &[u8], code: &str, timestamp: u64) -> Result<Manifest, Error> {
+    let device = crate::devices::find(code).ok_or(Error::Unsupported)?;
+    if raw.len() > MAX_MANIFEST { return Err(Error::TooLarge); }
+    let m: Manifest = serde_json::from_slice(raw).map_err(|_| Error::Format)?;
+    if m.schema != 1 || m.device_code != code || m.profile != device.profile || m.channel != "stable" || m.image_kind != "factory" || !safe_segment(&m.build_id, 128) || !valid_version(&m.version) || !safe_segment(&m.filename, 200) || !device.accepts_filename(&m.filename) || m.filename.contains("sysupgrade") || m.filename.contains("initramfs") || m.sha256.len() != 64 || !m.sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) { return Err(Error::Policy); }
+    if m.size_bytes == 0 || m.size_bytes > crate::tftp::MAX_IMAGE { return Err(Error::Size); }
+    check_time(&m, timestamp)?;
+    download_url(&m)?;
+    Ok(m)
+}
+fn read_bounded(reader: impl Read, limit: usize) -> Result<Vec<u8>, Error> {
+    let mut bytes = Vec::new();
+    reader.take(limit as u64 + 1).read_to_end(&mut bytes).map_err(|_| Error::Transport)?;
+    if bytes.len() > limit { return Err(Error::TooLarge); }
+    Ok(bytes)
+}
+enum Fetch { Resolve(String), Download(Url) }
+fn build_request(client: &Client, fetch: Fetch) -> reqwest::blocking::RequestBuilder {
+    let request = match fetch {
+        Fetch::Resolve(code) => client.post(format!("{ORIGIN}/api/v1/firmware/resolve"))
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
+            .body(serde_json::json!({"schema":1,"device_code":code,"channel":"stable","purpose":"install"}).to_string()),
+        Fetch::Download(url) => client.get(url),
+    };
+    request.header("Accept-Encoding", "identity")
+}
+fn get(client: &Client, fetch: Fetch, limit: usize) -> Result<Vec<u8>, Error> {
+    let response = build_request(client, fetch).send().map_err(|_| Error::Transport)?;
+    if response.status() != reqwest::StatusCode::OK { return Err(Error::Http); }
+    if response.headers().get("content-encoding").is_some_and(|v| v.as_bytes() != b"identity") { return Err(Error::Http); }
+    if response.content_length().is_some_and(|n| n > limit as u64) { return Err(Error::TooLarge); }
+    read_bounded(response, limit)
+}
+fn prepare_with(code: &str, mut fetch: impl FnMut(Fetch, usize) -> Result<Vec<u8>, Error>, mut clock: impl FnMut() -> Result<u64, Error>) -> Result<VerifiedFirmware, Error> {
+    crate::devices::find(code).ok_or(Error::Unsupported)?;
+    let raw = fetch(Fetch::Resolve(code.to_owned()), MAX_MANIFEST)?;
+    let m = verify_manifest(&raw, code, clock()?)?;
+    let bytes = fetch(Fetch::Download(download_url(&m)?), m.size_bytes)?;
+    if bytes.len() != m.size_bytes { return Err(Error::Size); }
+    if format!("{:x}", Sha256::digest(&bytes)) != m.sha256 { return Err(Error::Hash); }
+    check_time(&m, clock()?)?;
+    Ok(VerifiedFirmware { manifest: m, bytes })
+}
+pub fn prepare(code: &str) -> Result<VerifiedFirmware, Error> {
+    crate::devices::find(code).ok_or(Error::Unsupported)?;
+    let client = Client::builder().https_only(true).redirect(Policy::none()).no_proxy()
+        .connect_timeout(Duration::from_secs(10)).timeout(Duration::from_secs(180))
+        .user_agent("SmartSafeHub-Installer/0.1.6").build().map_err(|_| Error::Transport)?;
+    prepare_with(code, |url, limit| get(&client, url, limit), now)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const CODE: &str = "iptime-ax3000sm";
+    const IMAGE: &[u8] = b"test firmware bytes, not a real image";
+    const NOW: u64 = 1_800_000_000;
+    fn manifest() -> Manifest {
+        let filename = "openwrt-iptime_ax3000sm-squashfs-factory.bin";
+        Manifest { schema:1, device_code:CODE.into(), profile:"iptime_ax3000sm".into(), channel:"stable".into(), image_kind:"factory".into(), build_id:"build-1".into(), version:"1.0.0".into(), filename:filename.into(), size_bytes:IMAGE.len(), sha256:format!("{:x}",Sha256::digest(IMAGE)), issued_at:NOW, expires_at:NOW+900, download_url:format!("{ORIGIN}/firmware/download/{CODE}/stable/build-1/{filename}/?token=abc:123") }
+    }
+    fn run(m: &Manifest, image: &[u8]) -> Result<VerifiedFirmware, Error> {
+        let raw = serde_json::to_vec(m).unwrap(); let mut calls = 0;
+        prepare_with(CODE,|_,_| { calls+=1; Ok(if calls==1 {raw.clone()} else {image.to_vec()}) },||Ok(NOW))
+    }
+    #[test] fn existing_resolve_api_uses_post_and_download_uses_get() {
+        let client = Client::builder().https_only(true).build().unwrap();
+        let request = build_request(&client, Fetch::Resolve(CODE.into())).build().unwrap();
+        assert_eq!(request.method(), reqwest::Method::POST);
+        assert_eq!(request.url().as_str(), format!("{ORIGIN}/api/v1/firmware/resolve"));
+        assert_eq!(request.headers()["content-type"], "application/json");
+        let body: serde_json::Value = serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
+        assert_eq!(body, serde_json::json!({"schema":1,"device_code":CODE,"channel":"stable","purpose":"install"}));
+        let download = build_request(&client, Fetch::Download(download_url(&manifest()).unwrap())).build().unwrap();
+        assert_eq!(download.method(), reqwest::Method::GET);
+        assert!(download.body().is_none());
+    }
+    #[test] fn request_sequence_uses_resolve_before_download() {
+        let raw = serde_json::to_vec(&manifest()).unwrap();
+        let mut calls = 0;
+        let result = prepare_with(CODE, |request, limit| {
+            calls += 1;
+            match request {
+                Fetch::Resolve(code) => { assert_eq!(calls, 1); assert_eq!(code, CODE); assert_eq!(limit, MAX_MANIFEST); Ok(raw.clone()) },
+                Fetch::Download(url) => { assert_eq!(calls, 2); assert_eq!(url, download_url(&manifest()).unwrap()); assert_eq!(limit, IMAGE.len()); Ok(IMAGE.to_vec()) },
+            }
+        }, || Ok(NOW)).unwrap();
+        assert_eq!(calls, 2);
+        assert_eq!(result.bytes, IMAGE);
+    }
+    #[test] fn valid_factory_and_verified_bytes() {
+        let v=run(&manifest(),IMAGE).unwrap(); assert_eq!(v.bytes,IMAGE); assert_eq!(v.info().device_code,CODE); assert_eq!(v.info().size_bytes,IMAGE.len()); assert_eq!(v.bytes_for("iptime-ax3000se"),Err(Error::Policy));
+    }
+    #[test] fn hub_sha256_fixture_interoperability() {
+        let fixture: serde_json::Value=serde_json::from_str(include_str!("../tests/fixtures/installer-sha256.json")).unwrap();
+        let raw=serde_json::to_vec(&fixture["manifest"]).unwrap();
+        let bytes=fixture["image"].as_str().unwrap().as_bytes();
+        let mut calls=0;
+        let v=prepare_with("iptime-ax3000se",|_,_|{calls+=1;Ok(if calls==1{raw.clone()}else{bytes.to_vec()})},||Ok(NOW)).unwrap();
+        assert_eq!(v.info().version,"1.2.3");assert_eq!(v.bytes,bytes);
+    }
+    #[test] fn invalid_manifest_never_requests_image() {
+        for raw in [b"{}".to_vec(), b"not json".to_vec(), b"{\"key_id\":\"test\",\"payload\":\"abc\",\"signature\":\"xyz\"}".to_vec()] {
+            let mut calls=0;
+            let result=prepare_with(CODE,|_,_|{calls+=1;Ok(raw.clone())},||Ok(NOW));
+            assert_eq!(result.err(),Some(Error::Format)); assert_eq!(calls,1);
+        }
+    }
+    #[test] fn rejects_missing_extra_duplicate_and_malformed_fields() {
+        let mut m=serde_json::to_value(manifest()).unwrap();
+        m.as_object_mut().unwrap().remove("sha256");
+        assert_eq!(verify_manifest(&serde_json::to_vec(&m).unwrap(),CODE,NOW).err(),Some(Error::Format));
+        let mut m=serde_json::to_value(manifest()).unwrap();m["signature"]="unexpected".into();
+        assert_eq!(verify_manifest(&serde_json::to_vec(&m).unwrap(),CODE,NOW).err(),Some(Error::Format));
+        let duplicate=serde_json::to_string(&manifest()).unwrap().replacen("{", "{\"schema\":1,",1);
+        assert_eq!(verify_manifest(duplicate.as_bytes(),CODE,NOW).err(),Some(Error::Format));
+        let mut m=manifest();m.sha256="bad".into();assert_eq!(run(&m,IMAGE).err(),Some(Error::Policy));
+        let mut m=manifest();m.sha256="a".repeat(64);assert_eq!(run(&m,IMAGE).err(),Some(Error::Hash));
+    }
+    #[test] fn rejects_wrong_model_profile_channel_and_image_kind() {
+        let changes: [fn(&mut Manifest);7]=[|m|m.device_code="iptime-ax3000se".into(),|m|m.profile="iptime_ax3000se".into(),|m|m.channel="beta".into(),|m|m.image_kind="sysupgrade".into(),|m|m.filename="iptime_ax3000sm-squashfs-sysupgrade.bin".into(),|m|m.filename="../iptime_ax3000sm-squashfs-factory.bin".into(),|m|m.schema=2];
+        for change in changes {let mut m=manifest();change(&mut m);assert_eq!(run(&m,IMAGE).err(),Some(Error::Policy));}
+    }
+    #[test] fn rejects_foreign_insecure_and_mismatched_urls() {
+        for change in ["http://www.smartsafehub.com/", "https://evil.test/", "https://www.smartsafehub.com.evil.test/", "https://user@www.smartsafehub.com/", "https://www.smartsafehub.com:444/", "https://www.smartsafehub.com/"] {let mut m=manifest();m.download_url=m.download_url.replace(&format!("{ORIGIN}/"),change);if change==format!("{ORIGIN}/") {m.download_url.push_str("&token=other");}assert_eq!(run(&m,IMAGE).err(),Some(Error::Policy));}
+        let mut m=manifest();m.download_url=m.download_url.replace("/stable/","/beta/");assert_eq!(run(&m,IMAGE).err(),Some(Error::Policy));
+    }
+    #[test] fn size_hash_and_expiry_fail_closed() {
+        assert_eq!(run(&manifest(),b"short").err(),Some(Error::Size));
+        let mut bad=IMAGE.to_vec();bad[0]^=1;assert_eq!(run(&manifest(),&bad).err(),Some(Error::Hash));
+        let mut m=manifest();m.size_bytes=crate::tftp::MAX_IMAGE+1;assert_eq!(run(&m,IMAGE).err(),Some(Error::Size));
+        let mut m=manifest();m.expires_at=NOW;assert_eq!(run(&m,IMAGE).err(),Some(Error::Expired));
+        let mut m=manifest();m.expires_at=NOW+901;assert_eq!(run(&m,IMAGE).err(),Some(Error::Expired));
+        let mut m=manifest();m.issued_at=NOW+61;assert_eq!(run(&m,IMAGE).err(),Some(Error::Expired));
+        let raw=serde_json::to_vec(&manifest()).unwrap();let mut calls=0;let mut ticks=0;
+        assert_eq!(prepare_with(CODE,|_,_|{calls+=1;Ok(if calls==1{raw.clone()}else{IMAGE.to_vec()})},||{ticks+=1;Ok(if ticks==1{NOW}else{NOW+900})}).err(),Some(Error::Expired));
+    }
+    #[test] fn read_limits_and_unsupported_device() {
+        assert_eq!(read_bounded(&b"1234"[..],3).err(),Some(Error::TooLarge));assert_eq!(read_bounded(&b"123"[..],3).unwrap(),b"123");
+        assert_eq!(verify_manifest(&vec![0;MAX_MANIFEST+1],CODE,NOW).err(),Some(Error::TooLarge));
+        assert_eq!(prepare_with("iptime-a3004t",|_,_|panic!("unsupported device must prevent requests"),||Ok(NOW)).err(),Some(Error::Unsupported));
+    }
+}

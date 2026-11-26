@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {canTransfer,initial,demoDevices} from '../src/model.ts';
+const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+const device={...demoDevices[1],labTransfer:true};
+const s={...initial(),step:3,device:device.code,consent:true,connected:true,adapter:1};
+const net={supported:true,elevated:true,pending:true};
+const mac='02-22-33-44-55-66';
+test('lab transfer requires an active network session, fresh firmware, peer and explicit consent',()=>{
+ assert.equal(canTransfer(s,device,net,mac,true,true,true),true);
+ assert.equal(canTransfer(s,{...device,labTransfer:false},net,mac,true,true,true),false);
+ for(const n of [null,{...net,pending:false},{...net,elevated:false},{...net,supported:false}])assert.equal(canTransfer(s,device,n,mac,true,true,true),false);
+ for(const flags of [[false,true,true],[true,false,true],[true,true,false]])assert.equal(canTransfer(s,device,net,mac,...flags),false);
+ for(const p of ['', 'bad'])assert.equal(canTransfer(s,device,net,p,true,true,true),false);
+ assert.equal(canTransfer({...s,device:demoDevices[0].code},device,net,mac,true,true,true),false);
+});
+test('profile fixes source, target and wire filename; only documented SE can be tested',()=>{
+ const e=read('engine/src/recovery.rs');
+ assert.match(e,/"iptime-ax3000se" => true/);assert.match(e,/"iptime-ax3000sm" => false/);
+ assert.match(e,/Ipv4Addr::new\(192,168,0,100\)/);assert.match(e,/Ipv4Addr::new\(192,168,0,1\)/);
+ assert.match(e,/filename:"ipTIME_FIRM_WARE"/);assert.match(e,/firmware\.bytes_for\(code\)/);
+ assert.match(e,/tftp::upload\(SocketAddr::from\(\(p.local,0\)\)/);
+ assert.match(read('src-tauri/src/main.rs'),/cfg!\(feature = "lab-transfer"\)/);
+ assert.doesNotMatch(read('.github/workflows/ci.yml'),/build:windows.*lab-transfer/);
+});
+test('discovery is ARP candidate only; validates journal, adapter, source and route before lookup',()=>{
+ const p=read('src-tauri/src/windows/network.ps1');const probe=p.slice(p.indexOf('function Probe {'),p.indexOf('try {\n    [IO.Directory]'));
+ assert.ok(probe.indexOf('Read-Journal')<probe.indexOf('Get-PeerMac $i'));
+ assert.ok(probe.indexOf('Check-Overlap $i')<probe.indexOf('Get-PeerMac $i'));
+ assert.match(probe,/\$j\.model -ne \$env:SSHUB_MODEL/);assert.match(probe,/\$_.state -eq 'Preferred'/);
+ assert.match(probe,/Get-NetNeighbor -InterfaceIndex \$i/);assert.match(probe,/\$_.State -eq 'Reachable'/);
+ assert.match(p,/\$j.ip -notin @\('192.168.1.2','192.168.0.100'\)/);
+ assert.match(p,/State -eq 'Permanent'\)\.Count -ne 0/);
+ assert.doesNotMatch(probe,/Set-Address|Write-Journal|tftp|upload/i);
+});
+test('transfer rechecks peer under network lock and consumes image; final ACK is not installed',()=>{
+ const n=read('src-tauri/src/network.rs'), m=read('src-tauri/src/main.rs'), f=read('src-tauri/src/firmware.rs'), ui=read('src/main.tsx');
+ const block=n.slice(n.indexOf('pub fn with_recovery'),n.indexOf('pub struct RecoverySession'));
+ assert.ok(block.indexOf('OPERATION.lock()')<block.indexOf('backend("probe",Some(req))'));
+ assert.ok(block.indexOf('eq_ignore_ascii_case(expected_mac)')<block.indexOf('work(&RecoverySession'));
+ assert.match(block,/check_session\(req\)\?/);assert.match(n,/OPERATION\.try_lock\(\)/);
+ assert.match(m,/if !confirmed \|\| !transfer_enabled/);assert.match(m,/network::with_recovery/);
+ assert.match(f,/cache.take\(\)/);assert.match(m,/recovery-progress/);
+ assert.match(ui,/플래시 및 재부팅 성공은 아직 확인되지 않았습니다/);
+ assert.match(ui,/자동 재전송하지 않습니다/);
+});

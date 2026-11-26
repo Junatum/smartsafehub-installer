@@ -1,0 +1,135 @@
+# Windows PowerShell 5.1 parser and mocked transaction tests. Never touches a real NIC.
+$ErrorActionPreference = 'Stop'
+$path = Join-Path $PSScriptRoot '../src-tauri/src/windows/network.ps1'
+$tokens = $null; $errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors)
+if ($errors.Count) { throw ($errors | Out-String) }
+# Load function definitions only, not the entrypoint. Replace all OS-facing functions.
+foreach ($fn in $ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst]},$false)) {
+    . ([scriptblock]::Create($fn.Extent.Text))
+}
+$ip='192.168.0.100'; $peerIp='192.168.0.1'; $prefix=24
+$dir=Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('D'))
+[IO.Directory]::CreateDirectory($dir) | Out-Null
+$journal=Join-Path $dir 'network-recovery.json'
+$env:SSHUB_MODEL='iptime-ax3000sm'; $env:SSHUB_INDEX='4'; $env:SSHUB_GUID='11111111-2222-3333-4444-555555555555'; $env:SSHUB_MAC='00-11-22-33-44-55'
+function Assert($ok,$msg) { if (!$ok) { throw "Assertion failed: $msg" } }
+function Assert-Throws([scriptblock]$f,$expected) {
+    try { & $f } catch { if ($_.Exception.Message -eq $expected) { return }; throw }
+    throw "Expected $expected"
+}
+function Admin { return $script:admin }
+function Resolve-Adapter($id,$mac) {
+    if ($script:missing) { throw 'ADAPTER_MISSING' }
+    return [pscustomobject]@{ifIndex=4; Status='Up'; InterfaceGuid=$env:SSHUB_GUID; MacAddress=$env:SSHUB_MAC}
+}
+function Snapshot($i) {
+    if ($script:mode -eq 'boot') {
+        return @{addresses=@(@{ip='192.168.1.20';prefix=24;state='Preferred'})}
+    }
+    if ($script:mode -eq 'fixed') {
+        $original=@{ip='10.0.0.2';prefix=24;origin='Manual';state='Preferred';skip=$false}
+        $secondary=@{ip='10.0.0.3';prefix=24;origin='Manual';state='Preferred';skip=$true}
+        $saved=@($original,$secondary)
+        if ($script:existingTarget) { $saved+=@{ip=$ip;prefix=24;origin='Manual';state='Preferred';skip=$false} }
+        $addresses=@($saved)
+        if ($script:alias) {
+            $state=if ($script:dadFail) {'Duplicate'} else {'Preferred'}
+            $addresses+=@{ip=$ip;prefix=24;origin='Manual';state=$state;skip=(!$script:aliasChanged)}
+        }
+        if ($script:manualChange) { $addresses+=@{ip='10.0.0.9';prefix=24;origin='Manual';state='Preferred';skip=$false} }
+        $routes=@(@{destination='0.0.0.0/0';nextHop='10.0.0.1';protocol='NetMgmt';metric=15})
+        if ($script:specialRoute) { $routes+=@{destination='10.1.0.0/16';nextHop='10.0.0.1';protocol='NetMgmt';metric=10} }
+        $dns=if ($script:dnsChanged) {@('8.8.8.8','1.1.1.1')} else {@('1.1.1.1','8.8.8.8')}
+        if ($script:noGateway) { $routes=@(); $dns=@() }
+        $savedDhcp=if ($script:mixed) {'Enabled'} else {'Disabled'}
+        return @{dhcp='Disabled';persistentDhcp=$savedDhcp;addresses=$addresses;persistentAddresses=@($saved | ForEach-Object {$_.ip});persistentAddressRecords=$saved;routes=$routes;persistentRoutes=$routes;persistentRouteCount=$routes.Count;dns=@($dns)}
+    }
+    $addresses=@(); $routes=@()
+    if ($script:mode -eq 'static') { $addresses=@(@{ip=$ip;prefix=24;origin='Manual';state='Preferred'}); if ($script:probeRoute) { $routes=@(@{destination='192.168.0.0/24';nextHop='0.0.0.0';protocol='Local';metric=256}) } }
+    if ($script:mode -eq 'custom') { $addresses=@(@{ip='10.0.0.2';prefix=24;origin='Manual';state='Preferred'}) }
+    $dhcp=if ($script:mode -eq 'dhcp') {'Enabled'} else {'Disabled'}
+    return @{dhcp=$dhcp;persistentDhcp='Enabled';addresses=$addresses;persistentAddresses=@();routes=$routes;persistentRouteCount=0;dns=@('1.1.1.1')}
+}
+function Get-NetRoute { if ($script:conflict) { [pscustomobject]@{InterfaceIndex=8;NextHop='0.0.0.0';DestinationPrefix='192.168.0.0/24'} } }
+function Get-NetIPAddress { }
+function Find-NetRoute {
+    $index=if ($script:wrongBootNic) {8} else {4}
+    $prefix=if ($script:wrongBootRoute) {'0.0.0.0/0'} else {'192.168.1.0/24'}
+    [pscustomobject]@{IPAddress='192.168.1.20';InterfaceIndex=$index}
+    [pscustomobject]@{DestinationPrefix=$prefix;InterfaceIndex=$index;NextHop='0.0.0.0';Protocol='Local'}
+}
+function Start-Sleep { param($Milliseconds) }
+function Get-PeerMac($i) { Assert ($i -eq 4) 'ARP selected interface'; if ($script:peerAvailable) { '02-22-33-44-55-66' } }
+function Get-NetNeighbor { if ($script:peerReachable) { [pscustomobject]@{State='Reachable';LinkLayerAddress='02-22-33-44-55-66'} } }
+function Set-Address($i,$mode,$store) {
+    Assert (Test-Path -LiteralPath $journal) 'write-ahead journal exists'
+    Assert ($i -eq 4) 'only target interface'
+    $script:writes++
+    if ($mode -eq 'static') { $script:mode='static'; if ($script:applyFail) { throw 'NETSH_FAILED' } }
+    else { if ($script:restoreFail) { throw 'NETSH_FAILED' }; $script:mode='dhcp' }
+}
+function Add-TestAddress($i) {
+    Assert (Test-Path -LiteralPath $journal) 'static journal exists before write'
+    Assert ($i -eq 4 -and $script:mode -eq 'fixed') 'only target static adapter'
+    $script:writes++; $script:alias=$true
+    if ($script:applyFail) { throw 'ADD_FAILED' }
+}
+function Remove-TestAddress($i) {
+    Assert (Test-Path -LiteralPath $journal) 'static journal exists during restore'
+    Assert ($i -eq 4 -and $script:mode -eq 'fixed') 'only target static adapter'
+    $script:writes++
+    if ($script:restoreFail) { throw 'REMOVE_FAILED' }
+    $script:alias=$false
+}
+function Reset-Case {
+    if (Test-Path -LiteralPath $journal) { Remove-Item -LiteralPath $journal -Force }
+    $script:admin=$true; $script:missing=$false; $script:mode='dhcp'; $script:conflict=$false; $script:applyFail=$false; $script:restoreFail=$false; $script:writes=0
+    $script:wrongBootNic=$false; $script:wrongBootRoute=$false; $script:bootSource=$null; $script:peerIp='192.168.0.1'
+    $script:probeRoute=$false; $script:peerAvailable=$false; $script:peerReachable=$false; $script:ip='192.168.0.100'
+    $script:alias=$false; $script:aliasChanged=$false; $script:manualChange=$false; $script:specialRoute=$false; $script:mixed=$false; $script:dnsChanged=$false; $script:existingTarget=$false; $script:dadFail=$false; $script:noGateway=$false
+}
+try {
+    Reset-Case; Apply; Assert ($script:mode -eq 'static') 'apply'; Assert (Test-Path $journal) 'pending'; Assert-Throws {Apply} 'PENDING_RESTORE'; Restore; Assert ($script:mode -eq 'dhcp' -and !(Test-Path $journal)) 'restore'; Restore; Assert ($script:writes -eq 2) 'idempotence'
+    Reset-Case; $script:applyFail=$true; Assert-Throws {Apply} 'APPLY_ROLLED_BACK'; Assert ($script:mode -eq 'dhcp' -and !(Test-Path $journal)) 'rollback'
+    Reset-Case; $script:applyFail=$true; $script:restoreFail=$true; Assert-Throws {Apply} 'ROLLBACK_FAILED'; Assert (Test-Path $journal) 'failed rollback preserves journal'; $script:restoreFail=$false; Restore; Assert (!(Test-Path $journal)) 'retry'
+    Reset-Case; Apply; $script:missing=$true; Assert-Throws {Restore} 'ADAPTER_MISSING'; Assert (Test-Path $journal) 'missing adapter preserves journal'; $script:missing=$false; Restore
+    Reset-Case; Apply; $script:mode='custom'; Assert-Throws {Restore} 'CONFIG_CHANGED'; Assert ($script:writes -eq 1 -and (Test-Path $journal)) 'manual change preserved'
+    Reset-Case; $script:mode='custom'; Assert-Throws {Apply} 'UNSUPPORTED_CONFIG'; Assert ($script:writes -eq 0 -and !(Test-Path $journal)) 'mixed static/DHCP rejected'
+    Reset-Case; $script:admin=$false; Assert-Throws {Apply} 'ADMIN_REQUIRED'; Assert ($script:writes -eq 0) 'no elevation, no mutation'
+    Reset-Case; $script:conflict=$true; Assert-Throws {Apply} 'SUBNET_CONFLICT'; Assert ($script:writes -eq 0) 'subnet overlap rejected'
+    Reset-Case; $script:mode='fixed'; $before=Snapshot 4; Apply
+    Assert ($script:alias -and $script:mode -eq 'fixed' -and (Test-Path $journal)) 'static alias applied'
+    Assert ((Read-Journal).schema -eq 2) 'static journal schema'
+    Assert (Static-Unchanged (Snapshot 4) $before) 'original IPs, gateways, DNS preserved'
+    Restore; Assert (!$script:alias -and !(Test-Path $journal) -and (Static-Unchanged (Snapshot 4) $before)) 'static exact restore'; Restore; Assert ($script:writes -eq 2) 'static idempotence'
+    Reset-Case; $script:mode='fixed'; $script:applyFail=$true; Assert-Throws {Apply} 'APPLY_ROLLED_BACK'; Assert (!$script:alias -and !(Test-Path $journal)) 'static partial apply rolled back'
+    Reset-Case; $script:mode='fixed'; $script:applyFail=$true; $script:restoreFail=$true; Assert-Throws {Apply} 'ROLLBACK_FAILED'; Assert ($script:alias -and (Test-Path $journal)) 'static failed rollback retained'; $script:restoreFail=$false; Restore
+    Reset-Case; $script:mode='fixed'; Apply; $script:missing=$true; Assert-Throws {Restore} 'ADAPTER_MISSING'; Assert (Test-Path $journal) 'static unplug retained'; $script:missing=$false; Restore
+    Reset-Case; $script:mode='fixed'; Apply; $script:alias=$false; Restore; Assert ($script:writes -eq 1 -and !(Test-Path $journal)) 'reboot removed alias already'
+    Reset-Case; $script:mode='fixed'; Apply; $script:manualChange=$true; Assert-Throws {Restore} 'CONFIG_CHANGED'; Assert ($script:writes -eq 1 -and (Test-Path $journal)) 'new static IP preserved'; $script:manualChange=$false; Restore
+    Reset-Case; $script:mode='fixed'; Apply; $script:dnsChanged=$true; Assert-Throws {Restore} 'CONFIG_CHANGED'; Assert ($script:writes -eq 1 -and (Test-Path $journal)) 'DNS order change preserved'; $script:dnsChanged=$false; Restore
+    Reset-Case; $script:mode='fixed'; Apply; $script:aliasChanged=$true; Assert-Throws {Restore} 'CONFIG_CHANGED'; Assert ($script:writes -eq 1 -and (Test-Path $journal)) 'modified alias not removed'; $script:aliasChanged=$false; Restore
+    Reset-Case; $script:mode='fixed'; $script:specialRoute=$true; Assert-Throws {Apply} 'UNSUPPORTED_CONFIG'; Assert ($script:writes -eq 0) 'custom route rejected'
+    Reset-Case; $script:mode='fixed'; $script:mixed=$true; Assert-Throws {Apply} 'UNSUPPORTED_CONFIG'; Assert ($script:writes -eq 0) 'mixed store rejected'
+    Reset-Case; $script:mode='fixed'; $script:admin=$false; Assert-Throws {Apply} 'ADMIN_REQUIRED'; Assert ($script:writes -eq 0) 'static without privilege rejected'
+    Reset-Case; $script:mode='fixed'; $script:noGateway=$true; Apply; Restore; Assert ($script:writes -eq 2 -and !(Test-Path $journal)) 'no default route or DNS supported'
+    Reset-Case; $script:mode='fixed'; $script:existingTarget=$true; Assert-Throws {Apply} 'ADDRESS_IN_USE'; Assert ($script:writes -eq 0 -and !(Test-Path $journal)) 'existing test address never removed'
+    Reset-Case; $script:mode='fixed'; $script:dadFail=$true; Assert-Throws {Apply} 'APPLY_ROLLED_BACK'; Assert (!$script:alias -and !(Test-Path $journal)) 'duplicate address detection rolled back'
+    Reset-Case; Assert-Throws {Probe} 'PENDING_REQUIRED'
+    Reset-Case; Apply; $script:probeRoute=$true; $script:peerAvailable=$true; $script:peerReachable=$true
+    Assert ((Probe) -eq '02-22-33-44-55-66') 'reachable peer candidate'; Assert ($script:writes -eq 1) 'probe does not change IP'
+    $script:peerAvailable=$false; Assert ($null -eq (Probe)) 'missing peer'; $script:peerAvailable=$true; $script:peerReachable=$false; Assert ($null -eq (Probe)) 'unreachable neighbor'
+    $script:peerReachable=$true; $script:conflict=$true; Assert-Throws {Probe} 'SUBNET_CONFLICT'; $script:conflict=$false
+    $script:probeRoute=$false; Assert-Throws {Probe} 'CONFIG_CHANGED'; Restore
+    Reset-Case; $script:ip='192.168.1.2'; Apply; $legacy=Read-Journal; $legacy.PSObject.Properties.Remove('model'); Remove-Item -LiteralPath $journal; Write-Journal $legacy; $script:ip='192.168.0.100'; Restore; Assert (!(Test-Path $journal) -and $script:mode -eq 'dhcp') 'legacy address journal restored'
+    Reset-Case; $script:mode='boot'; $script:peerAvailable=$true; $script:peerReachable=$true
+    Assert ((Boot-Candidate) -eq '02-22-33-44-55-66' -and $script:bootSource -eq '192.168.1.20' -and $script:writes -eq 0) 'boot route and MAC verified without mutation'
+    $script:wrongBootNic=$true; Assert ($null -eq (Boot-Candidate)) 'boot rejects other NIC'; $script:wrongBootNic=$false
+    $script:wrongBootRoute=$true; Assert ($null -eq (Boot-Candidate)) 'boot rejects default route'; $script:wrongBootRoute=$false
+    $script:conflict=$true; Assert-Throws {Boot-Candidate} 'SUBNET_CONFLICT'; $script:conflict=$false
+    $script:peerAvailable=$false; Assert ($null -eq (Boot-Candidate)) 'boot without ARP response'; $script:peerAvailable=$true
+    $script:peerReachable=$false; Assert ($null -eq (Boot-Candidate)) 'boot without reachable neighbor'
+    Reset-Case; Apply; Assert-Throws {Boot-Candidate} 'PENDING_RESTORE'; Restore
+    Write-Output 'Windows network mocked transaction and discovery tests passed.'
+} finally { Remove-Item -LiteralPath $dir -Recurse -Force }

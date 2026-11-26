@@ -1,0 +1,50 @@
+# SmartSafeHub Installer
+
+Windows 10/11 x64용 SmartSafeHub 설치 프로그램의 개발판(0.1.6). Tauri 2, Rust, Preact, TypeScript, Vite를 사용합니다. 장기적으로 macOS/Linux를 지원하도록 공통 엔진과 OS 계층을 분리했습니다.
+
+**주의: 네트워크 변경을 실제로 수행하는 개발판입니다. 일반 빌드의 실제 전송은 잠겨 있으며 공개 배포용이 아닙니다. 별도 AX3000SE 실험실 빌드만 실제 전송을 테스트할 수 있습니다. 여분의 PC와 유선 어댑터로 테스트하세요.**
+
+## 현재 범위
+
+- ipTIME AX3000SM / AX3000SE 모델 선택 및 제품 이미지
+- 6단계 한국어 설치 마법사와 명시적 시뮬레이션
+- Windows 물리 유선 어댑터 조회, DHCP 및 일반 고정 IP 연결의 임시 IPv4 적용/복원 (고정 PowerShell 및 netsh 명령)
+- 복구 주소 후보 자동 검색(ARP), 모델별 전송 정책, AX3000SE 실험실 전용 TFTP WRQ 전송 및 진행률
+- Stable Factory 다운로드, HTTPS 기반 SHA-256/크기 검사 및 메모리 캐시 (Hub API 배포 필요)
+- 전송 후 처리 대기, PC 설정 자동 복원, 공개 웹 UI 확인, 모델·버전 수동 대조
+- Windows x64 단일 EXE 개발 빌드 워크플로 및 수동 AX3000SE 실험실 빌드
+
+A3004T, Xiaomi AX3000T, GL-MT300N-V2는 이번 범위에 포함되지 않습니다.
+
+## 개발
+
+Node.js 22, npm, Rust stable이 필요합니다. Windows의 Tauri 빌드에는 Microsoft C++ Build Tools와 WebView2가 필요합니다. [공식 환경 안내](https://v2.tauri.app/start/prerequisites/).
+
+```sh
+npm install
+npm test
+npm run check
+npm run dev
+```
+
+브라우저 http://127.0.0.1:1420 에서 시뮬레이션을 실행합니다. 네이티브 개발은 `npm run tauri dev`, 공통 엔진 테스트는 `cargo test -p installer-engine`입니다. macOS/Linux 네이티브 빌드는 운영체제별 Tauri 개발 의존성이 필요하며 지원 대상이 아닙니다.
+
+Windows에서:
+
+```powershell
+npm run build:windows
+```
+
+결과: `target/release/smartsafehub-installer.exe` (Cargo workspace의 기본 target 경로). GitHub Actions의 Installer CI에서도 개발용 EXE와 SHA-256을 아티팩트로 생성합니다. MSI나 설치 프로그램 자체는 만들지 않습니다. WebView2 Runtime이 없는 PC에서는 별도 런타임 설치가 필요할 수 있습니다. 현재는 서명되지 않은 개발용 EXE입니다.
+
+## 제한 및 다음 단계
+
+- 실물 기기에서 복구 IP, RESET/LED 절차, TFTP 방향, 대상 기기 식별, 쓰기 후 부팅을 검증해야 합니다.
+- 최초 설치용 다운로드/무결성 검증 클라이언트를 구현했습니다. Hub 1.4.213의 기존 Firmware Resolve API에 `purpose: install`로 요청합니다. 서버 배포가 필요하며 별도 운영 키는 필요하지 않습니다. 기존 Sysupgrade 응답은 사용하지 않습니다. [HUB-API.md](docs/HUB-API.md)
+- Windows 배포용 EXE는 시작 시 UAC를 자동 요청합니다. 일반 고정 IP는 기존 설정을 보존하면서 보조 주소를 추가합니다. 혼합 설정·특수 경로와 방화벽 변경은 지원하지 않습니다. 개발 모드에는 자동 승격을 적용하지 않습니다.
+- 강제 종료 후 복구 기록이 남으면 동일한 관리자 계정으로 배포용 EXE를 다시 실행하여 복원을 선택해야 합니다. 자세한 검증 및 수동 복구: [NETWORK.md](docs/NETWORK.md).
+- 일반 빌드는 전송이 잠겨 있습니다. AX3000SE만 명시적인 `lab-transfer` Cargo feature로 실물 검증용 빌드를 만들 수 있습니다. 이 빌드는 공개 배포하지 않습니다. 최종 ACK는 설치/부팅 성공을 보장하지 않습니다. 실물 검증은 [HARDWARE-TEST.md](docs/HARDWARE-TEST.md), 복구 프로필은 [RECOVERY.md](docs/RECOVERY.md)를 참고하세요.
+- npm/Cargo lockfile은 현재 오프라인 작업 환경에서 생성하지 못했습니다. 첫 정상 빌드 후 두 lockfile을 커밋하고 CI를 `npm ci`, `cargo ... --locked`로 변경하세요.
+- 이 소스의 배포 라이선스는 별도 결정이 필요합니다. 허가되지 않은 재배포를 전제하지 않습니다.
+
+상세 계획: [DEVELOPMENT.md](DEVELOPMENT.md), [검증 계획](docs/HARDWARE.md), [Hub API 계약 초안](docs/HUB-API.md).

@@ -1,0 +1,1 @@
+{"identifier":"main","description":"Local installer window only; no shell, filesystem or external navigation plugins.","windows":["main"],"permissions":["core:default"]}

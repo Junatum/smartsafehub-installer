@@ -1,0 +1,35 @@
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Device {
+    pub code: &'static str,
+    pub model: &'static str,
+    pub profile: &'static str,
+    pub image_suffix: &'static str,
+    // Recovery IPs and transport direction must be validated on physical hardware.
+    pub recovery_verified: bool,
+}
+pub const DEVICES: [Device; 2] = [
+    Device { code: "iptime-ax3000sm", model: "ipTIME AX3000SM", profile: "iptime_ax3000sm", image_suffix: "iptime_ax3000sm-squashfs-factory.bin", recovery_verified: false },
+    Device { code: "iptime-ax3000se", model: "ipTIME AX3000SE", profile: "iptime_ax3000se", image_suffix: "iptime_ax3000se-squashfs-factory.bin", recovery_verified: false },
+];
+pub fn find(code: &str) -> Option<&'static Device> { DEVICES.iter().find(|d| d.code == code) }
+impl Device {
+    pub fn accepts_filename(&self, name: &str) -> bool {
+        !name.contains('/') && !name.contains('\\') && !name.contains('\0') &&
+        name.ends_with(self.image_suffix) &&
+        (name == self.image_suffix || name.strip_suffix(self.image_suffix).is_some_and(|p| p.ends_with('-')))
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn catalog_is_fail_closed() {
+        assert!(find("iptime-a3004t").is_none());
+        for d in DEVICES { assert!(!d.recovery_verified); assert!(d.accepts_filename(&format!("openwrt-{}", d.image_suffix))); }
+    }
+    #[test] fn wrong_model_and_sysupgrade_rejected() {
+        let d = find("iptime-ax3000sm").unwrap();
+        assert!(!d.accepts_filename(DEVICES[1].image_suffix));
+        assert!(!d.accepts_filename("iptime_ax3000sm-squashfs-sysupgrade.bin"));
+        assert!(!d.accepts_filename("../iptime_ax3000sm-squashfs-factory.bin"));
+    }
+}

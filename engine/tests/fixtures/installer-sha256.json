@@ -1,0 +1,18 @@
+{
+  "manifest": {
+    "schema": 1,
+    "device_code": "iptime-ax3000se",
+    "profile": "iptime_ax3000se",
+    "channel": "stable",
+    "image_kind": "factory",
+    "build_id": "test-build",
+    "version": "1.2.3",
+    "filename": "openwrt-iptime_ax3000se-squashfs-factory.bin",
+    "size_bytes": 55,
+    "sha256": "d79d4b576eb306c91af2949568cf22449162ba6e67b6618a55dbc37858cd160b",
+    "issued_at": 1800000000,
+    "expires_at": 1800000900,
+    "download_url": "https://www.smartsafehub.com/firmware/download/iptime-ax3000se/stable/test-build/openwrt-iptime_ax3000se-squashfs-factory.bin/?token=.abc%3A123%3Adef"
+  },
+  "image": "Synthetic SHA-256 contract fixture; not a router image."
+}

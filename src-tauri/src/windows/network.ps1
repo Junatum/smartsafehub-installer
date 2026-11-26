@@ -1,0 +1,290 @@
+# Fixed Windows backend; operation and identity are data, never executable text.
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$ip = '192.168.0.100'
+$peerIp = '192.168.0.1'
+$peerMac = $null
+$bootSource = $null
+$prefix = 24
+$dir = Join-Path $env:LOCALAPPDATA 'SmartSafeHub\Installer'
+$journal = Join-Path $dir 'network-recovery.json'
+$lock = $null
+function Admin {
+    $p = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+    return $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+function Require-Admin { if (!(Admin)) { throw 'ADMIN_REQUIRED' } }
+function Physical { @(Get-NetAdapter -Physical | Where-Object { $_.ifType -eq 6 -and $_.HardwareInterface }) }
+function Guid-Of($a) { ([guid]$a.InterfaceGuid).ToString('D') }
+function Resolve-Adapter($id, $mac) {
+    if ($id -notmatch '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$' -or $mac -notmatch '^([0-9A-Fa-f]{2}-){5}[0-9A-Fa-f]{2}$') { throw 'BAD_IDENTITY' }
+    $found = @(Physical | Where-Object { (Guid-Of $_) -eq $id -and $_.MacAddress -eq $mac })
+    if ($found.Count -ne 1) { throw 'ADAPTER_MISSING' }
+    return $found[0]
+}
+function Address-Record($a) { @{ip=[string]$a.IPAddress; prefix=[int]$a.PrefixLength; origin=[string]$a.PrefixOrigin; state=[string]$a.AddressState; skip=[bool]$a.SkipAsSource} }
+function Route-Record($r) { @{destination=[string]$r.DestinationPrefix; nextHop=[string]$r.NextHop; protocol=[string]$r.Protocol; metric=[int]$r.RouteMetric} }
+function Snapshot($i) {
+    $active = Get-NetIPInterface -InterfaceIndex $i -AddressFamily IPv4 -PolicyStore ActiveStore
+    $persistent = Get-NetIPInterface -InterfaceIndex $i -AddressFamily IPv4 -PolicyStore PersistentStore
+    if (@($active).Count -ne 1 -or @($persistent).Count -ne 1) { throw 'UNSUPPORTED_CONFIG' }
+    $addresses = @(Get-NetIPAddress -AddressFamily IPv4 -PolicyStore ActiveStore | Where-Object InterfaceIndex -eq $i | ForEach-Object { Address-Record $_ })
+    $savedAddressRecords = @(Get-NetIPAddress -AddressFamily IPv4 -PolicyStore PersistentStore | Where-Object InterfaceIndex -eq $i | ForEach-Object { Address-Record $_ })
+    $savedAddresses = @($savedAddressRecords | ForEach-Object { $_.ip })
+    $routes = @(Get-NetRoute -AddressFamily IPv4 -PolicyStore ActiveStore | Where-Object InterfaceIndex -eq $i | ForEach-Object { Route-Record $_ })
+    $savedRoutes = @(Get-NetRoute -AddressFamily IPv4 -PolicyStore PersistentStore | Where-Object InterfaceIndex -eq $i | ForEach-Object { Route-Record $_ })
+    $dns = @((Get-DnsClientServerAddress -InterfaceIndex $i -AddressFamily IPv4).ServerAddresses | Where-Object { $_ })
+    return @{dhcp=[string]$active.Dhcp; persistentDhcp=[string]$persistent.Dhcp; addresses=$addresses; persistentAddresses=$savedAddresses; routes=$routes; persistentRouteCount=$savedRoutes.Count; dns=$dns; persistentAddressRecords=$savedAddressRecords; persistentRoutes=$savedRoutes}
+}
+function Check-Baseline($s) {
+    if ($s.dhcp -ne 'Enabled' -or $s.persistentDhcp -ne 'Enabled' -or @($s.persistentAddresses).Count -ne 0 -or $s.persistentRouteCount -ne 0 -or @($s.addresses | Where-Object { $_.origin -notin @('Dhcp','WellKnown') }).Count -ne 0 -or @($s.routes | Where-Object { $_.protocol -notin @('Dhcp','Local') }).Count -ne 0) { throw 'UNSUPPORTED_CONFIG' }
+    if (@($s.addresses | Where-Object ip -eq $ip).Count -ne 0) { throw 'ADDRESS_IN_USE' }
+}
+# Static connections are never replaced: add only one ActiveStore address, and
+# remove only that exact address on recovery. Preserve existing routing and DNS.
+function Address-Keys($items) {
+    @($items | Where-Object { $_ -and $_.origin -ne 'WellKnown' } | ForEach-Object { "$($_.ip)/$($_.prefix)|$($_.origin)|$($_.skip)" } | Sort-Object)
+}
+function Route-Keys($items) {
+    @($items | Where-Object { $_ -and $_.protocol -ne 'Local' } | ForEach-Object { "$($_.destination)|$($_.nextHop)|$($_.protocol)|$($_.metric)" } | Sort-Object)
+}
+function Same-List($left,$right) {
+    # Compare cardinality as well as each value; DNS ordering matters.
+    if (@($left).Count -ne @($right).Count) { return $false }
+    for ($k=0; $k -lt @($left).Count; $k++) { if ($left[$k] -cne $right[$k]) { return $false } }
+    return $true
+}
+function Check-StaticBaseline($s) {
+    if ($s.dhcp -ne 'Disabled' -or $s.persistentDhcp -ne 'Disabled' -or $null -eq $s.persistentAddressRecords -or $null -eq $s.persistentRoutes -or $null -eq $s.dns) { throw 'UNSUPPORTED_CONFIG' }
+    $manual = @($s.addresses | Where-Object { $_.origin -ne 'WellKnown' })
+    if ($manual.Count -lt 1 -or @($manual | Where-Object { $_.origin -ne 'Manual' }).Count -ne 0 -or @($s.persistentAddressRecords | Where-Object { $_.origin -ne 'Manual' }).Count -ne 0) { throw 'UNSUPPORTED_CONFIG' }
+    if (@($s.addresses | Where-Object ip -eq $ip).Count -ne 0 -or @($s.persistentAddresses | Where-Object { $_ -eq $ip }).Count -ne 0) { throw 'ADDRESS_IN_USE' }
+    if (!(Same-List @(Address-Keys $s.addresses) @(Address-Keys $s.persistentAddressRecords))) { throw 'UNSUPPORTED_CONFIG' }
+    # Ordinary static routes: default gateway(s) and OS-generated local routes.
+    # VPN/custom host or network routes are not validated by this release.
+    if (@(@($s.routes) + @($s.persistentRoutes) | Where-Object { $_ -and $_.protocol -ne 'Local' -and ($_.destination -ne '0.0.0.0/0' -or $_.protocol -ne 'NetMgmt') }).Count -ne 0) { throw 'UNSUPPORTED_CONFIG' }
+    if (!(Same-List @(Route-Keys $s.routes) @(Route-Keys $s.persistentRoutes))) { throw 'UNSUPPORTED_CONFIG' }
+}
+function Static-Unchanged($s,$original) {
+    return ($s.dhcp -eq 'Disabled' -and $s.persistentDhcp -eq 'Disabled' -and
+        (Same-List @(Address-Keys @($s.addresses | Where-Object ip -ne $ip)) @(Address-Keys $original.addresses)) -and
+        (Same-List @(Address-Keys $s.persistentAddressRecords) @(Address-Keys $original.persistentAddressRecords)) -and
+        (Same-List @(Route-Keys $s.routes) @(Route-Keys $original.routes)) -and
+        (Same-List @(Route-Keys $s.persistentRoutes) @(Route-Keys $original.persistentRoutes)) -and
+        (Same-List @($s.dns) @($original.dns)))
+}
+function Add-TestAddress($i) {
+    New-NetIPAddress -InterfaceIndex $i -AddressFamily IPv4 -IPAddress $ip -PrefixLength $prefix -SkipAsSource $true -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
+}
+function Remove-TestAddress($i) {
+    Remove-NetIPAddress -InterfaceIndex $i -AddressFamily IPv4 -IPAddress $ip -PrefixLength $prefix -PolicyStore ActiveStore -Confirm:$false -ErrorAction Stop
+}
+function Restore-Static($i,$original) {
+    $s = Snapshot $i
+    if (!(Static-Unchanged $s $original)) { throw 'CONFIG_CHANGED' }
+    $temp = @($s.addresses | Where-Object ip -eq $ip)
+    if ($temp.Count -gt 1 -or @($temp | Where-Object { $_.prefix -ne $prefix -or $_.origin -ne 'Manual' -or $_.skip -ne $true }).Count -ne 0) { throw 'CONFIG_CHANGED' }
+    if ($temp.Count -eq 1) { Remove-TestAddress $i }
+    $s = Snapshot $i
+    if (!(Static-Unchanged $s $original) -or @($s.addresses | Where-Object ip -eq $ip).Count -ne 0) { throw 'RESTORE_VERIFY_FAILED' }
+}
+function Write-Journal($data) {
+    # Flush before any network mutation; rename a complete file on the same volume.
+    $tmp = "$journal.tmp"
+    $bytes = [Text.UTF8Encoding]::new($false).GetBytes(($data | ConvertTo-Json -Depth 8 -Compress))
+    $f = [IO.File]::Open($tmp, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try { $f.Write($bytes,0,$bytes.Length); $f.Flush($true) } finally { $f.Dispose() }
+    [IO.File]::Move($tmp,$journal)
+}
+function Read-Journal {
+    $j = Get-Content -LiteralPath $journal -Raw -Encoding UTF8 | ConvertFrom-Json
+    # Legacy 0.1.1–0.1.4 journals used 192.168.1.2. Never accept an arbitrary address.
+    if ($j.prefix -ne $prefix -or $j.ip -notin @('192.168.1.2','192.168.0.100')) { throw 'BAD_JOURNAL' }
+    if ($j.ip -eq '192.168.0.100' -and $j.model -notin @('iptime-ax3000sm','iptime-ax3000se')) { throw 'BAD_JOURNAL' }
+    $script:ip = [string]$j.ip
+    if ($j.schema -eq 1) { Check-Baseline $j.original }
+    elseif ($j.schema -eq 2 -and $j.mode -eq 'static-alias') { Check-StaticBaseline $j.original }
+    else { throw 'BAD_JOURNAL' }
+    return $j
+}
+function Set-Address($i, $mode, $store) {
+    $exe = Join-Path $env:SystemRoot 'System32\netsh.exe'
+    $args = @('interface','ipv4','set','address',"name=$i","source=$mode","store=$store")
+    if ($mode -eq 'static') { $args += @("address=$ip",'mask=255.255.255.0','gateway=none') }
+    & $exe @args | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'NETSH_FAILED' }
+}
+function Restore {
+    if (!(Test-Path -LiteralPath $journal)) { return }
+    Require-Admin
+    $j = Read-Journal
+    $a = Resolve-Adapter $j.guid $j.mac
+    $i = [uint32]$a.ifIndex
+    if ($j.schema -eq 2) {
+        Restore-Static $i $j.original
+        Remove-Item -LiteralPath $journal -Force
+        return
+    }
+    $s = Snapshot $i
+    # Do not overwrite a user's later manual configuration or unrelated persistent settings.
+    if (@($s.addresses | Where-Object { $_.origin -notin @('Dhcp','WellKnown') -and ($_.origin -ne 'Manual' -or $_.ip -ne $ip -or $_.prefix -ne $prefix) }).Count -ne 0 -or @($s.persistentAddresses | Where-Object { $_ -ne $ip }).Count -ne 0 -or $s.persistentRouteCount -ne 0 -or @($s.routes | Where-Object { $_.protocol -notin @('Dhcp','Local') }).Count -ne 0) { throw 'CONFIG_CHANGED' }
+    if ($s.persistentDhcp -ne 'Enabled' -or @($s.persistentAddresses).Count -ne 0) {
+        # Only repair persistent state if it contains our exact test address or
+        # the active interface still bears our exact manual address.
+        if (@($s.persistentAddresses | Where-Object { $_ -eq $ip }).Count -eq 0 -and @($s.addresses | Where-Object { $_.ip -eq $ip -and $_.origin -eq 'Manual' }).Count -eq 0) { throw 'CONFIG_CHANGED' }
+        Set-Address $i 'dhcp' 'persistent'
+    }
+    if ($s.dhcp -ne 'Enabled' -or @($s.addresses | Where-Object { $_.ip -eq $ip -and $_.origin -eq 'Manual' }).Count -ne 0) { Set-Address $i 'dhcp' 'active' }
+    $s = Snapshot $i
+    if ($s.dhcp -ne 'Enabled' -or $s.persistentDhcp -ne 'Enabled' -or @($s.persistentAddresses).Count -ne 0 -or @($s.addresses | Where-Object { $_.ip -eq $ip -and $_.origin -eq 'Manual' }).Count -ne 0) { throw 'RESTORE_VERIFY_FAILED' }
+    Remove-Item -LiteralPath $journal -Force
+}
+function Check-Overlap($i) {
+    # Conservative: reject other interfaces with a route overlapping the test /24.
+    foreach ($r in @(Get-NetRoute -AddressFamily IPv4 -PolicyStore ActiveStore | Where-Object { $_.InterfaceIndex -ne $i -and $_.DestinationPrefix -ne '0.0.0.0/0' })) {
+        $parts = $r.DestinationPrefix.Split('/')
+        $bits = [Math]::Min([int]$parts[1],24)
+        $left = [Net.IPAddress]::Parse($parts[0]).GetAddressBytes()
+        $right = [Net.IPAddress]::Parse($ip).GetAddressBytes()
+        $match = $true
+        for ($b=0; $b -lt $bits; $b++) { $n=[int][Math]::Floor($b/8); $m=128 -shr ($b%8); if (($left[$n] -band $m) -ne ($right[$n] -band $m)) { $match=$false; break } }
+        if ($match) { throw 'SUBNET_CONFLICT' }
+    }
+}
+function Apply {
+    Require-Admin
+    if (Test-Path -LiteralPath $journal) { throw 'PENDING_RESTORE' }
+    if ($env:SSHUB_MODEL -notin @('iptime-ax3000sm','iptime-ax3000se')) { throw 'BAD_MODEL' }
+    $a = Resolve-Adapter $env:SSHUB_GUID $env:SSHUB_MAC
+    $i = [uint32]$a.ifIndex
+    if ($i -ne [uint32]$env:SSHUB_INDEX -or [string]$a.Status -ne 'Up') { throw 'ADAPTER_CHANGED' }
+    $s = Snapshot $i
+    $static = $s.dhcp -eq 'Disabled'
+    if ($static) { Check-StaticBaseline $s } else { Check-Baseline $s }
+    if (@(Get-NetIPAddress -AddressFamily IPv4 -PolicyStore ActiveStore | Where-Object { $_.IPAddress -eq $ip }).Count -ne 0) { throw 'ADDRESS_IN_USE' }
+    Check-Overlap $i
+    $original = $s
+    if ($static) {
+        Write-Journal @{schema=2; model=$env:SSHUB_MODEL; mode='static-alias'; guid=(Guid-Of $a); mac=[string]$a.MacAddress; ip=$ip; prefix=$prefix; original=$s}
+    } else {
+        Write-Journal @{schema=1; model=$env:SSHUB_MODEL; guid=(Guid-Of $a); mac=[string]$a.MacAddress; ip=$ip; prefix=$prefix; original=$s}
+    }
+    try {
+        if ($static) {
+            Add-TestAddress $i
+            $ready = $false
+            for ($n=0; $n -lt 20; $n++) {
+                $s = Snapshot $i
+                if (!(Static-Unchanged $s $original)) { throw 'CONFIG_CHANGED' }
+                if (@($s.addresses | Where-Object { $_.ip -eq $ip -and $_.prefix -eq $prefix -and $_.origin -eq 'Manual' -and $_.skip -eq $true -and $_.state -eq 'Preferred' }).Count -eq 1) { $ready=$true; break }
+                Start-Sleep -Milliseconds 500
+            }
+            if (!$ready) { throw 'APPLY_VERIFY_FAILED' }
+            return
+        }
+        Set-Address $i 'static' 'active'
+        $ready = $false
+        for ($n=0; $n -lt 20; $n++) {
+            $s = Snapshot $i
+            if ($s.persistentDhcp -ne 'Enabled' -or @($s.persistentAddresses).Count -ne 0 -or $s.persistentRouteCount -ne 0) { throw 'PERSISTENT_CHANGED' }
+            if ($s.dhcp -eq 'Disabled' -and @($s.addresses | Where-Object { $_.origin -notin @('WellKnown') }).Count -eq 1 -and @($s.addresses | Where-Object { $_.ip -eq $ip -and $_.prefix -eq $prefix -and $_.origin -eq 'Manual' -and $_.state -eq 'Preferred' }).Count -eq 1 -and @($s.routes | Where-Object destination -eq '0.0.0.0/0').Count -eq 0) { $ready=$true; break }
+            Start-Sleep -Milliseconds 500
+        }
+        if (!$ready) { throw 'APPLY_VERIFY_FAILED' }
+    } catch {
+        try { Restore } catch { throw 'ROLLBACK_FAILED' }
+        throw 'APPLY_ROLLED_BACK'
+    }
+}
+function Get-PeerMac($i) {
+    # Windows IPv4 ARP resolution with the selected source address. No TFTP WRQ/RRQ
+    # is sent during discovery. Invalidate only the selected dynamic neighbor
+    # before SendARP, and never remove a configured permanent entry.
+    $prior = @(Get-NetNeighbor -InterfaceIndex $i -AddressFamily IPv4 -IPAddress $peerIp -ErrorAction SilentlyContinue)
+    if ($prior.Count -gt 1 -or @($prior | Where-Object State -eq 'Permanent').Count -ne 0) { throw 'CONFIG_CHANGED' }
+    if ($prior.Count -eq 1) { Remove-NetNeighbor -InputObject $prior[0] -Confirm:$false -ErrorAction Stop }
+    # Require Reachable on the selected interface as well; still only a candidate.
+    if (!('SshubArp' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class SshubArp {
+    [DllImport("iphlpapi.dll", ExactSpelling=true)]
+    public static extern uint SendARP(uint dest, uint src, [Out] byte[] mac, ref uint len);
+}
+'@
+    }
+    $dest = [BitConverter]::ToUInt32(([Net.IPAddress]::Parse($peerIp)).GetAddressBytes(),0)
+    $src = [BitConverter]::ToUInt32(([Net.IPAddress]::Parse($ip)).GetAddressBytes(),0)
+    $buf = New-Object byte[] 6; [uint32]$len = 6
+    if ([SshubArp]::SendARP($dest,$src,$buf,[ref]$len) -ne 0 -or $len -ne 6) { return $null }
+    return (($buf | ForEach-Object { $_.ToString('X2') }) -join '-')
+}
+function Probe {
+    Require-Admin
+    if (!(Test-Path -LiteralPath $journal)) { throw 'PENDING_REQUIRED' }
+    $j = Read-Journal
+    if ($j.ip -ne '192.168.0.100' -or $j.model -ne $env:SSHUB_MODEL -or $j.guid -ne $env:SSHUB_GUID -or $j.mac -ne $env:SSHUB_MAC) { throw 'CONFIG_CHANGED' }
+    $a = Resolve-Adapter $j.guid $j.mac
+    $i = [uint32]$a.ifIndex
+    if ($i -ne [uint32]$env:SSHUB_INDEX -or [string]$a.Status -ne 'Up') { throw 'ADAPTER_CHANGED' }
+    $s = Snapshot $i
+    if (@($s.addresses | Where-Object { $_.ip -eq $ip -and $_.prefix -eq $prefix -and $_.origin -eq 'Manual' -and $_.state -eq 'Preferred' }).Count -ne 1) { throw 'CONFIG_CHANGED' }
+    if ($j.schema -eq 2) {
+        if (!(Static-Unchanged $s $j.original) -or @($s.addresses | Where-Object { $_.ip -eq $ip -and $_.skip -eq $true }).Count -ne 1) { throw 'CONFIG_CHANGED' }
+    } elseif ($s.dhcp -ne 'Disabled' -or $s.persistentDhcp -ne 'Enabled' -or @($s.persistentAddresses).Count -ne 0 -or $s.persistentRouteCount -ne 0 -or @($s.addresses | Where-Object { $_.origin -notin @('WellKnown') }).Count -ne 1 -or @($s.routes | Where-Object { $_.protocol -ne 'Local' }).Count -ne 0) { throw 'CONFIG_CHANGED' }
+    Check-Overlap $i
+    # Reject custom more-specific routes even on the selected interface.
+    if (@($s.routes | Where-Object { $_.destination -eq '192.168.0.0/24' -and $_.nextHop -eq '0.0.0.0' -and $_.protocol -eq 'Local' }).Count -ne 1) { throw 'CONFIG_CHANGED' }
+    $mac = Get-PeerMac $i
+    if (!$mac) { return $null }
+    if ($mac -notmatch '^([0-9A-F]{2}-){5}[0-9A-F]{2}$' -or $mac -eq '00-00-00-00-00-00' -or $mac -eq $j.mac -or ([Convert]::ToInt32($mac.Substring(0,2),16) -band 1)) { throw 'BAD_PEER' }
+    $n = @(Get-NetNeighbor -InterfaceIndex $i -AddressFamily IPv4 -IPAddress $peerIp -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Reachable' -and $_.LinkLayerAddress -eq $mac })
+    if ($n.Count -eq 1) { return $mac }
+    return $null
+}
+# Read-only check after network restoration. No DHCP renewal, new aliases or route changes.
+function Boot-Candidate {
+    Require-Admin
+    if (Test-Path -LiteralPath $journal) { throw 'PENDING_RESTORE' }
+    $a = Resolve-Adapter $env:SSHUB_GUID $env:SSHUB_MAC
+    $i = [uint32]$a.ifIndex
+    if ($i -ne [uint32]$env:SSHUB_INDEX -or [string]$a.Status -ne 'Up') { throw 'ADAPTER_CHANGED' }
+    $script:peerIp = '192.168.1.1'
+    # Check-Overlap uses the current /24. Never probe through another interface.
+    $script:ip = '192.168.1.2'
+    Check-Overlap $i
+    $found = @(Find-NetRoute -RemoteIPAddress $peerIp -ErrorAction Stop)
+    $source = @($found | Where-Object { $_.IPAddress -and $_.InterfaceIndex -eq $i })
+    $route = @($found | Where-Object { $_.DestinationPrefix -and $_.InterfaceIndex -eq $i })
+    if ($source.Count -ne 1 -or $route.Count -ne 1 -or $route[0].DestinationPrefix -ne '192.168.1.0/24' -or $route[0].NextHop -ne '0.0.0.0' -or $route[0].Protocol -ne 'Local') { return $null }
+    $src = [string]$source[0].IPAddress
+    if ($src -notmatch '^192\.168\.1\.[0-9]{1,3}$' -or $src -in @('192.168.1.0','192.168.1.1','192.168.1.255')) { return $null }
+    $s = Snapshot $i
+    if (@($s.addresses | Where-Object { $_.ip -eq $src -and $_.prefix -eq 24 -and $_.state -eq 'Preferred' }).Count -ne 1) { return $null }
+    $script:ip = $src
+    $mac = Get-PeerMac $i
+    if (!$mac -or $mac -notmatch '^([0-9A-F]{2}-){5}[0-9A-F]{2}$' -or $mac -eq $env:SSHUB_MAC) { return $null }
+    $n = @(Get-NetNeighbor -InterfaceIndex $i -AddressFamily IPv4 -IPAddress $peerIp -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Reachable' -and $_.LinkLayerAddress -eq $mac })
+    if ($n.Count -ne 1) { return $null }
+    $script:bootSource = $src
+    return $mac
+}
+try {
+    [IO.Directory]::CreateDirectory($dir) | Out-Null
+    $lock = [IO.File]::Open((Join-Path $dir 'network-operation.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    switch ($env:SSHUB_OPERATION) {
+        'status' { }
+        'apply' { Apply }
+        'restore' { Restore }
+        'probe' { $peerMac = Probe }
+        'boot' { $peerMac = Boot-Candidate }
+        default { throw 'BAD_OPERATION' }
+    }
+    @{pending=(Test-Path -LiteralPath $journal); elevated=(Admin); supported=$true; peerMac=$peerMac; bootSource=$bootSource} | ConvertTo-Json -Compress
+} catch {
+    # Only fixed codes cross IPC; do not expose paths, addresses, or PowerShell internals.
+    $code = $_.Exception.Message
+    if ($code -notmatch '^[A-Z_]+$') { $code='NETWORK_OPERATION_FAILED' }
+    @{error=$code} | ConvertTo-Json -Compress
+} finally { if ($null -ne $lock) { $lock.Dispose() } }

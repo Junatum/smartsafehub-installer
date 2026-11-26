@@ -1,0 +1,42 @@
+name: AX3000SE lab build (NOT FOR DISTRIBUTION)
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: 'Type AX3000SE-LAB to build an unsigned test executable'
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  lab:
+    if: inputs.confirmation == 'AX3000SE-LAB'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm install --no-audit --no-fund
+      - run: npm test
+      - run: cargo test -p installer-engine
+      - name: Mock Windows network transactions
+        shell: powershell
+        run: .\tests\network-windows.ps1
+      - run: npm run build:windows -- --features lab-transfer
+      - name: Verify UAC manifest
+        shell: powershell
+        run: .\tests\uac-manifest.ps1 -Executable target/release/smartsafehub-installer.exe
+      - name: Prepare explicitly labeled lab executable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item target/release/smartsafehub-installer.exe out/SmartSafeHub-Installer-AX3000SE-LAB.exe
+          (Get-FileHash out/SmartSafeHub-Installer-AX3000SE-LAB.exe -Algorithm SHA256).Hash.ToLower() | Set-Content out/SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AX3000SE-LAB-NOT-FOR-DISTRIBUTION
+          path: out/
+          retention-days: 7
+          if-no-files-found: error
