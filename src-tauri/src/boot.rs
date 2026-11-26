@@ -83,6 +83,13 @@ pub fn open() -> Result<(),String> {
             .arg(boot::URL).spawn().map_err(|_| "브라우저 실행 실패: 주소를 직접 입력하세요.".to_string())?;
         Ok(())
     }
-    #[cfg(not(target_os = "windows"))]
-    Err("Windows에서만 지원합니다.".into())
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        #[cfg(target_os = "macos")] let opener = "/usr/bin/open";
+        #[cfg(target_os = "linux")] let opener = "/usr/bin/xdg-open";
+        std::process::Command::new(opener).arg(boot::URL).spawn().map_err(|_| "브라우저 실행 실패: 주소를 직접 입력하세요.".to_string())?;
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    Err("현재 운영체제에서는 브라우저 실행을 지원하지 않습니다.".into())
 }

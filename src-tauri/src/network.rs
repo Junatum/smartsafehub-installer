@@ -10,11 +10,11 @@ static CLOSING: AtomicBool = AtomicBool::new(false);
 #[serde(rename_all = "camelCase")]
 pub struct Status { pub pending: bool, pub elevated: bool, pub supported: bool, #[serde(default)] pub peer_mac: Option<String>, #[serde(default)] pub boot_source: Option<String> }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Request { pub model: String, index: u32, guid: String, mac: String }
 impl Request {
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         let guid = self.guid.as_bytes();
         let mac = self.mac.as_bytes();
         self.index > 0 && installer_engine::devices::find(&self.model).is_some() &&
@@ -95,12 +95,13 @@ pub fn check_boot_target(req: &Request, mac: &str) -> Result<bool,String> {
     Ok(boot_source(req,mac)? == Some(source))
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub fn close() -> Result<(),String> {
     let _guard = OPERATION.try_lock().map_err(|_| "네트워크 또는 펌웨어 전송이 진행 중입니다. 완료될 때까지 기다려 주세요.".to_string())?;
     CLOSING.store(true,Ordering::SeqCst);
     let result = backend("status",None).and_then(|s| {
         if s.pending && s.elevated { backend("restore",None).map(|_| ()) }
+        else if s.pending && cfg!(any(target_os = "macos", target_os = "linux")) { Err("복구 기록이 남아 있습니다. 인증 도구를 확인하고 복원하세요.".into()) }
         else { Ok(()) }
     });
     if result.is_err() { CLOSING.store(false,Ordering::SeqCst); }
@@ -129,10 +130,14 @@ fn backend(op: &str, req: Option<&Request>) -> Result<Status,String> {
     if !out.status.success() { return Err("Windows 네트워크 작업이 중단되었습니다. 복구 상태를 확인하세요.".into()); }
     decode(&out.stdout)
 }
-#[cfg(not(target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub fn instance_lock() -> std::io::Result<std::fs::File> { crate::unix_network::instance_lock() }
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn backend(op: &str, req: Option<&Request>) -> Result<Status,String> { crate::unix_network::backend(op,req) }
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
 fn backend(op: &str, _: Option<&Request>) -> Result<Status,String> {
     if op == "status" { Ok(Status { pending:false, elevated:false, supported:false, peer_mac:None, boot_source:None }) }
-    else { Err("실제 네트워크 변경은 Windows에서만 지원합니다.".into()) }
+    else { Err("현재 운영체제에서는 실제 네트워크 변경을 지원하지 않습니다.".into()) }
 }
 #[cfg(any(target_os = "windows",test))]
 fn decode(bytes: &[u8]) -> Result<Status,String> {

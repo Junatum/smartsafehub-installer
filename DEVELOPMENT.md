@@ -4,7 +4,7 @@
 
 - `src/`: Preact UI, `model.ts`의 순수 상태 전이, 브라우저 시뮬레이션.
 - `engine/`: OS 중립 Rust 크레이트, ipTIME 모델 카탈로그 및 TFTP WRQ, HTTPS 다운로드, SHA-256 검증.
-- `src-tauri/`: 로컬 IPC, OS별 플랫폼 계층. Windows는 고정된 PowerShell/netsh 명령으로 조회 및 제한된 DHCP/고정 IP 트랜잭션을 수행. 다른 OS는 명시적으로 미지원 오류.
+- `src-tauri/`: 로컬 IPC, OS별 플랫폼 계층. Windows는 고정된 PowerShell/netsh 명령으로 조회 및 제한된 DHCP/고정 IP 트랜잭션을 수행. macOS/Linux는 unix_network 모듈에서 보조 주소, 필요 시 시스템 인증 및 scoped ARP를 처리한다.
 - `tests/`: Node 테스트. 엔진과 플랫폼 모듈의 Rust 단위 테스트는 소스에 포함.
 
 ## Milestones
@@ -16,6 +16,7 @@
 4. **0.1.3 (클라이언트 구현)**: Stable Factory 다운로드 및 해시/크기 검증, 엄격한 URL 제한, 인메모리 캐시. 인터넷 분리 전에 다운로드. 0.1.4에서는 Hub 1.4.213의 기존 Firmware Resolve API에 `purpose: install` POST로 연동. 0.1.4에서 별도 운영 키 의존성을 제거하고 고정 HTTPS 서버와 SHA-256을 검증 기준으로 사용한다. 서버와 해시가 함께 변조되는 위협은 별도의 독립 릴리스 서명 없이 방어할 수 없다. [HUB-API.md](docs/HUB-API.md).
 5. **0.1.5 (복구 주소 후보 검색 및 실험실 전송)**: Windows ARP 후보 검색, 전송 직전 동일 어댑터/저널/MAC 재검사, 검증된 펌웨어 일회성 소비, 명시적인 소스 IP 및 TFTP 파일명, ACK 진행률, 전송 중 복원/종료 차단. AX3000SE 실험실 feature만 허용; AX3000SM은 프로토콜 검증 필요. [RECOVERY.md](docs/RECOVERY.md).
 6. **0.1.6 (설치 후 검증)**: ACK 후 120초 대기, 기존 네트워크 복원, 선택한 NIC에서 동일 MAC 및 공개 웹 UI 확인, 명시적 모델/버전 실물 대조. 실제 재부팅 증명 및 자동 모델/릴리스 식별은 추후 공개 검증 계약이 필요. [HARDWARE-TEST.md](docs/HARDWARE-TEST.md).
-7. Windows 실사용 검증, 코드 서명, 웹사이트 변경. 이후 A3004T와 macOS/Linux.
+7. **0.1.7 (macOS/Linux 개발 지원)**: 유선 어댑터 조회, 보조 IPv4와 복구 기록, 필요한 시스템 명령만 관리자 권한 요청, ARP 및 부팅 확인, 플랫폼별 CI. AX3000SE 실험실 빌드만 쓰기 허용. [PLATFORMS.md](docs/PLATFORMS.md).
+8. macOS, Linux, Windows 실사용 검증, A3004T, 코드 서명 및 웹사이트 변경.
 
 TFTP는 512바이트 기본 블록, ACK 재시도, 서버 TID 고정, 마지막 빈 블록, 에러 처리, 최대 크기 제한을 지원합니다. 옵션 협상(OACK), RRQ 서버, 제조사 사설 핸드셰이크는 구현하지 않았습니다. 최종 ACK는 플래시 완료가 아닙니다. 실제 설치에 엔진을 사용하기 전에 제조사 복구 프로토콜 검증이 필수입니다.

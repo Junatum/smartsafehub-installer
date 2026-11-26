@@ -20,8 +20,10 @@ pub fn list_adapters() -> Result<Vec<Adapter>, String> {
     if !output.status.success() { return Err("유선 네트워크 어댑터를 조회할 수 없습니다.".into()); }
     parse_adapters(&output.stdout)
 }
-#[cfg(not(target_os = "windows"))]
-pub fn list_adapters() -> Result<Vec<Adapter>, String> { Err("실제 네트워크 조회는 Windows에서만 지원합니다.".into()) }
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub fn list_adapters() -> Result<Vec<Adapter>, String> { crate::unix_network::list_adapters() }
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+pub fn list_adapters() -> Result<Vec<Adapter>, String> { Err("현재 운영체제에서는 실제 네트워크 조회를 지원하지 않습니다.".into()) }
 #[cfg(any(target_os = "windows", test))]
 fn parse_adapters(bytes: &[u8]) -> Result<Vec<Adapter>, String> {
     let mut adapters: Vec<Adapter> = serde_json::from_slice(bytes).map_err(|_| "네트워크 조회 결과를 해석할 수 없습니다.".to_string())?;

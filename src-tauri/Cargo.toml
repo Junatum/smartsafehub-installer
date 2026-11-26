@@ -1,6 +1,6 @@
 [package]
 name = "smartsafehub-installer"
-version = "0.1.6"
+version = "0.1.7"
 edition = "2021"
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -13,3 +13,6 @@ installer-engine = { path = "../engine" }
 [features]
 # Never used by the normal CI artifact; explicit local hardware validation only.
 lab-transfer = []
+
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+libc = "0.2"

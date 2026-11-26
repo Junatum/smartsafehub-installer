@@ -3,6 +3,8 @@ mod platform;
 mod network;
 mod firmware;
 mod boot;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod unix_network;
 use tauri::Emitter;
 use serde::Serialize;
 #[derive(Serialize)]
@@ -37,7 +39,7 @@ async fn firmware_prepare(code: String) -> Result<installer_engine::firmware::Fi
 #[tauri::command]
 fn firmware_clear() -> Result<(), String> { boot::clear()?; firmware::clear() }
 fn transfer_enabled(code: &str) -> bool {
-    cfg!(target_os = "windows") && installer_engine::recovery::transfer_allowed(code, cfg!(feature = "lab-transfer"))
+    cfg!(any(target_os = "windows", target_os = "macos", target_os = "linux")) && installer_engine::recovery::transfer_allowed(code, cfg!(feature = "lab-transfer"))
 }
 #[tauri::command]
 async fn recovery_probe(request: network::Request) -> Result<network::Status,String> {
@@ -74,22 +76,33 @@ async fn boot_open() -> Result<(),String> {
     tauri::async_runtime::spawn_blocking(boot::open).await.map_err(|_| "브라우저 실행 작업 중단".to_string())?
 }
 fn main() {
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if unsafe { libc::geteuid() } == 0 { panic!("Run the GUI as a normal user, not root"); }
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     let _instance = network::instance_lock().expect("Another installer is running or the recovery directory is inaccessible");
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, firmware_clear, recovery_probe, recovery_transfer, boot_open])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                #[cfg(target_os = "windows")]
+                #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
                 {
                     // Reject close during an operation; otherwise restore the network.
                     let result = network::close();
                     if let Err(e) = result { api.prevent_close(); let _ = window.emit("network-restore-error", e); }
                 }
-                #[cfg(not(target_os = "windows"))]
+                #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
                 let _ = (window,api);
             }
         })
-        .run(tauri::generate_context!())
-        .expect("SmartSafeHub Installer failed to start");
+        .build(tauri::generate_context!())
+        .expect("SmartSafeHub Installer failed to start")
+        .run(|app,event| {
+            // macOS Cmd+Q and desktop exit paths must not bypass network cleanup.
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            if let tauri::RunEvent::ExitRequested { api, .. } = event {
+                if let Err(e)=network::close() { api.prevent_exit(); let _=app.emit("network-restore-error",e); }
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            let _=(app,event);
+        });
 }

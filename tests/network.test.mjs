@@ -5,7 +5,7 @@ import {initial, canApplyNetwork, demoDevices, demoAdapters} from '../src/model.
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 const s={...initial(),step:3,device:demoDevices[0].code,consent:true,adapter:1,connected:true};
 const ready={supported:true,elevated:true,pending:false};
-test('temporary IP requires Windows, elevation, explicit consent and selected connected adapter',()=>{
+test('temporary IP requires a supported backend, authorization, explicit consent and selected connected adapter',()=>{
  assert.equal(canApplyNetwork(s,demoDevices,demoAdapters,false,ready,true),true);
  for(const v of [null,{...ready,elevated:false},{...ready,supported:false},{...ready,pending:true}]) assert.equal(canApplyNetwork(s,demoDevices,demoAdapters,false,v,true),false);
  assert.equal(canApplyNetwork(s,demoDevices,demoAdapters,true,ready,true),false);

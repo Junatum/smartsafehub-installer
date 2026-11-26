@@ -1,0 +1,292 @@
+//! macOS/Linux lab backend. Only runtime IPv4 aliases are modified; GUI stays unprivileged.
+use crate::{network::{Request, Status}, platform::Adapter};
+use serde::{Deserialize, Serialize};
+use std::{fs::{self, File, OpenOptions}, io::{self, Write}, net::Ipv4Addr, os::unix::{fs::{OpenOptionsExt, PermissionsExt, MetadataExt, DirBuilderExt}, io::AsRawFd}, path::{Path, PathBuf}, process::{Command, Output}};
+const LOCAL: Ipv4Addr = Ipv4Addr::new(192,168,0,100);
+const REMOTE: Ipv4Addr = Ipv4Addr::new(192,168,0,1);
+const BOOT: Ipv4Addr = installer_engine::boot::TARGET;
+const PREFIX: u8 = 24;
+const IFCONFIG: &str = "/sbin/ifconfig";
+const ARP: &str = "/usr/sbin/arp";
+const IP_PATHS: &[&str] = &["/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip"];
+const PING_PATHS: &[&str] = &["/usr/bin/ping", "/bin/ping"];
+fn err(s: &str) -> String { s.into() }
+fn tool(paths: &[&'static str]) -> Result<&'static str,String> { paths.iter().copied().find(|p| Path::new(p).is_file()).ok_or_else(|| err("필요한 시스템 네트워크 도구가 없습니다.")) }
+fn command(exe: &str, args: &[&str]) -> Result<Output,String> {
+    Command::new(exe).args(args).env("LC_ALL","C").env_remove("LD_PRELOAD").env_remove("DYLD_INSERT_LIBRARIES").output().map_err(|_| err("시스템 네트워크 명령을 실행하지 못했습니다."))
+}
+fn read(exe: &str, args: &[&str]) -> Result<String,String> {
+    let o=command(exe,args)?;
+    if !o.status.success() { return Err(err("시스템 네트워크 조회에 실패했습니다.")); }
+    String::from_utf8(o.stdout).map_err(|_| err("네트워크 조회 결과를 읽을 수 없습니다."))
+}
+fn safe_name(s: &str) -> bool { !s.is_empty() && s.len()<16 && s.as_bytes()[0].is_ascii_alphabetic() && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b,b'_'|b'-'|b'.')) }
+fn mac_name(s: &str) -> bool { s.strip_prefix("en").is_some_and(|n| !n.is_empty() && n.bytes().all(|b|b.is_ascii_digit())) }
+fn normalize_mac(s: &str) -> Option<String> {
+    let bytes: Vec<u8> = s.split([':', '-']).map(|p| if p.is_empty() || p.len()>2 { None } else { u8::from_str_radix(p,16).ok() }).collect::<Option<_>>()?;
+    if bytes.len()!=6 || bytes[0]&1!=0 || bytes.iter().all(|b|*b==0) { return None; }
+    Some(bytes.iter().map(|b|format!("{b:02X}")).collect::<Vec<_>>().join("-"))
+}
+fn identity(index:u32, mac:&str)->String { format!("00000000-0000-0000-{:04x}-{}",index & 0xffff,mac.replace('-',"").to_ascii_lowercase()) }
+fn if_index(name:&str)->u32 { std::ffi::CString::new(name).ok().map(|n| unsafe { libc::if_nametoindex(n.as_ptr()) }).unwrap_or(0) }
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Address { ip: Ipv4Addr, prefix: u8 }
+#[derive(Debug)]
+struct Nic { name:String, index:u32, mac:String, up:bool, ethernet:bool, addresses:Vec<Address> }
+impl Nic { fn dto(&self)->Adapter { Adapter { index:self.index, name:self.name.clone(), description:format!("Ethernet ({})",self.name), status:if self.up {"Up"} else {"Down"}.into(), mac:self.mac.clone(), guid:identity(self.index,&self.mac) } } }
+fn contains(a:&Address, ip:Ipv4Addr)->bool { let mask=if a.prefix==0 {0} else {u32::MAX << (32-a.prefix.min(32))}; u32::from(a.ip)&mask == u32::from(ip)&mask }
+fn overlaps(a:&Address, ip:Ipv4Addr)->bool { contains(a,ip) || contains(&Address{ip,prefix:PREFIX},a.ip) }
+fn mask_prefix(s:&str)->Option<u8> { let n=u32::from_str_radix(s.strip_prefix("0x")?,16).ok()?; let p=n.count_ones() as u8; let expected=if p==0 {0} else {u32::MAX<<(32-p)}; (n==expected).then_some(p) }
+fn mac_ports(text:&str)->Vec<String> {
+    text.split("\n\n").filter_map(|block| {
+        let port=block.lines().find_map(|l|l.trim().strip_prefix("Hardware Port: "))?.to_ascii_lowercase();
+        let name=block.lines().find_map(|l|l.trim().strip_prefix("Device: "))?;
+        (mac_name(name) && (port.contains("ethernet") || port.contains("lan")) && !["wi-fi","wifi","wireless","airport","wlan","bridge","bluetooth"].iter().any(|s|port.contains(*s))).then(||name.to_owned())
+    }).collect()
+}
+fn mac_ifconfig(text:&str, ports:&[String], index:impl Fn(&str)->u32)->Result<Vec<Nic>,String> {
+    let mut nics:Vec<Nic>=vec![];
+    for l in text.lines() {
+        if !l.chars().next().is_some_and(char::is_whitespace) {
+            if let Some((name,_))=l.split_once(':') { nics.push(Nic{name:name.into(),index:index(name),mac:String::new(),up:false,ethernet:ports.iter().any(|p|p==name),addresses:vec![]}); }
+            continue;
+        }
+        let Some(n)=nics.last_mut() else {continue};
+        let t:Vec<_>=l.split_whitespace().collect();
+        match t.as_slice() {
+            ["ether", m,..] => n.mac=normalize_mac(m).unwrap_or_default(),
+            ["status:", "active",..] => n.up=true,
+            ["inet",ip,"netmask",mask,..] => n.addresses.push(Address{ip:ip.parse().map_err(|_|err("IPv4 주소 형식 오류"))?,prefix:mask_prefix(mask).ok_or("IPv4 마스크 형식 오류")?}),
+            ["inet",..] => return Err(err("IPv4 조회 형식 오류")),
+            _=>{}
+        }
+    }
+    Ok(nics)
+}
+fn linux_ifconfig(text:&str, physical:impl Fn(&str)->bool)->Result<Vec<Nic>,String> {
+    let values:Vec<serde_json::Value>=serde_json::from_str(text).map_err(|_|err("iproute2 JSON 조회 오류"))?;
+    values.iter().map(|v| {
+        let name=v["ifname"].as_str().ok_or("인터페이스 이름 오류")?;
+        let index=u32::try_from(v["ifindex"].as_u64().ok_or("인터페이스 인덱스 오류")?).map_err(|_|err("인터페이스 인덱스 오류"))?;
+        let mut addresses=vec![];
+        if let Some(items)=v["addr_info"].as_array() { for a in items { if a["family"]=="inet" {
+            let ip=a["local"].as_str().ok_or("IPv4 주소 오류")?.parse().map_err(|_|err("IPv4 주소 오류"))?;
+            let prefix=a["prefixlen"].as_u64().filter(|p|*p<=32).ok_or("IPv4 마스크 오류")? as u8;
+            addresses.push(Address{ip,prefix});
+        } } }
+        let up=v["operstate"]=="UP" && v["flags"].as_array().is_some_and(|a|a.iter().any(|s|s=="LOWER_UP"));
+        Ok(Nic{name:name.into(),index,mac:v["address"].as_str().and_then(normalize_mac).unwrap_or_default(),up,ethernet:safe_name(name)&&v["link_type"]=="ether"&&v.get("master").is_none()&&physical(name),addresses})
+    }).collect()
+}
+fn linux_physical(name:&str)->bool {
+    let base=Path::new("/sys/class/net").join(name);
+    base.join("device").exists() && !base.join("wireless").exists() && !base.join("phy80211").exists() && !base.join("master").exists() && fs::read_to_string(base.join("type")).is_ok_and(|v|v.trim()=="1")
+}
+fn nics()->Result<Vec<Nic>,String> {
+    #[cfg(target_os="macos")] { let ports=mac_ports(&read("/usr/sbin/networksetup",&["-listallhardwareports"])?); mac_ifconfig(&read(IFCONFIG,&["-a"])?,&ports,if_index) }
+    #[cfg(target_os="linux")] { linux_ifconfig(&read(tool(IP_PATHS)?,&["-j","address","show"])?,linux_physical) }
+}
+fn eligible(n:&Nic)->bool { n.ethernet && safe_name(&n.name) && n.index!=0 && !n.mac.is_empty() }
+pub fn list_adapters()->Result<Vec<Adapter>,String> { Ok(nics()?.iter().filter(|n|eligible(n)).map(Nic::dto).collect()) }
+fn selected<'a>(all:&'a[Nic],r:&Request)->Result<&'a Nic,String> {
+    all.iter().find(|n|eligible(n)&&n.index==r.index&&n.mac.eq_ignore_ascii_case(&r.mac)&&identity(n.index,&n.mac).eq_ignore_ascii_case(&r.guid)).ok_or_else(||err("같은 물리 유선 어댑터를 다시 연결하세요."))
+}
+fn original_safe(a:&Address, allow_same_subnet:bool)->bool {
+    a.prefix<=32 && (!overlaps(a,LOCAL) || (allow_same_subnet && a.prefix==PREFIX && a.ip!=LOCAL))
+}
+fn preflight(all:&[Nic], selected_name:&str)->Result<(),String> {
+    // macOS can safely remove a single exact IPv4 alias from an existing /24.
+    // Linux keeps this case locked: deleting a primary address can remove secondary addresses.
+    if all.iter().any(|n|n.addresses.iter().any(|a|!original_safe(a,cfg!(target_os="macos")&&n.name==selected_name))) { return Err(err("192.168.0.0/24 대역 또는 겹치는 주소가 이미 사용 중입니다. Wi-Fi/VPN 등 충돌 연결을 분리하세요.")); }
+    Ok(())
+}
+fn auth_available()->bool {
+    #[cfg(target_os="macos")] { ["/usr/bin/osascript",IFCONFIG,ARP,"/sbin/route","/sbin/ping","/usr/sbin/networksetup"].iter().all(|p|Path::new(p).is_file()) }
+    #[cfg(target_os="linux")] { Path::new("/usr/bin/pkexec").is_file() && tool(IP_PATHS).is_ok() && tool(PING_PATHS).is_ok() }
+}
+// Only fixed system binaries and validated ASCII tokens. No user-supplied shell or scripts.
+fn sync_dir(path:&Path)->io::Result<()> {
+    match File::open(path)?.sync_all() {
+        // Some macOS filesystems do not support fsync on directories. The record itself is synced.
+        #[cfg(target_os="macos")]
+        Err(e) if matches!(e.raw_os_error(),Some(libc::EINVAL) | Some(libc::ENOTSUP))=>Ok(()),
+        other=>other,
+    }
+}
+fn auth_marker()->Result<PathBuf,String>{Ok(directory().map_err(|_|err("복구 디렉터리 접근 오류"))?.join("authorization-in-flight"))}
+fn check_auth_marker()->Result<(),String>{
+    let p=auth_marker()?;
+    match fs::symlink_metadata(p){Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok(()),_=>Err(err("이전 관리자 권한 요청이 중단되었을 수 있습니다. 인증 창을 모두 닫고 docs/PLATFORMS.md의 복구 절차를 따르세요. 복구 기록은 유지됩니다."))}
+}
+fn auth_command(exe:&str,args:&[&str])->Result<Output,String>{
+    let p=auth_marker()?;
+    let mut f=OpenOptions::new().create_new(true).write(true).mode(0o600).open(&p).map_err(|_|err("이전 관리자 권한 요청 확인이 필요합니다."))?;
+    f.write_all(b"Authorization may still be running. See docs/PLATFORMS.md.\n").and_then(|_|f.sync_all()).and_then(|_|sync_dir(p.parent().unwrap())).map_err(|_|err("인증 기록 저장 실패"))?;
+    let result=command(exe,args)?;
+    // Only clear after the child has returned. A killed GUI leaves the marker for review.
+    fs::remove_file(p).map_err(|_|err("인증 기록 정리 실패"))?;Ok(result)
+}
+fn privileged(exe:&str,args:&[&str])->Result<(),String> {
+    if unsafe { libc::geteuid() }==0 { return Err(err("GUI를 root로 실행하지 마세요.")); }
+    #[cfg(target_os="macos")]
+    let o={
+        if ![IFCONFIG,ARP].contains(&exe) || !args.iter().all(|a|!a.is_empty()&&a.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'.'|b'_'|b'-'|b'/'))) { return Err(err("허용되지 않은 네트워크 명령")); }
+        // AppleScript receives individual tokens, and quotes every token before invoking the shell.
+        const SCRIPT:&str="on run argv\nset cmd to \"\"\nrepeat with a in argv\nset cmd to cmd & \" \" & quoted form of (contents of a)\nend repeat\ndo shell script cmd with administrator privileges\nend run";
+        let mut argv=vec!["-e",SCRIPT,"--",exe]; argv.extend_from_slice(args); auth_command("/usr/bin/osascript",&argv)?
+    };
+    #[cfg(target_os="linux")]
+    let o={ if !IP_PATHS.contains(&exe) {return Err(err("허용되지 않은 네트워크 명령"));} let mut argv=vec!["--disable-internal-agent",exe];argv.extend_from_slice(args);auth_command("/usr/bin/pkexec",&argv)? };
+    if !o.status.success() { return Err(err("관리자 권한이 거부되었거나 네트워크 명령이 실패했습니다.")); } Ok(())
+}
+fn alias(name:&str,add:bool)->Result<(),String> {
+    if !safe_name(name) {return Err(err("인터페이스 이름 오류"));}
+    #[cfg(target_os="macos")] { if !mac_name(name){return Err(err("인터페이스 이름 오류"));} if add {privileged(IFCONFIG,&[name,"inet","192.168.0.100","netmask","255.255.255.0","alias"])} else {privileged(IFCONFIG,&[name,"inet","192.168.0.100","-alias"])} }
+    #[cfg(target_os="linux")] { privileged(tool(IP_PATHS)?,&["address",if add{"add"}else{"del"},"192.168.0.100/24","dev",name]) }
+}
+fn directory()->io::Result<PathBuf> {
+    // Per-user recovery records, never stored in a privileged directory.
+    let home=std::env::var_os("HOME").ok_or_else(||io::Error::new(io::ErrorKind::NotFound,"HOME"))?;
+    let dir=PathBuf::from(home).join(".smartsafehub-installer");
+    match fs::DirBuilder::new().mode(0o700).create(&dir) {Ok(())=>{},Err(e) if e.kind()==io::ErrorKind::AlreadyExists=>{},Err(e)=>return Err(e)}
+    let m=fs::symlink_metadata(&dir)?;
+    if !m.is_dir() || m.uid()!=unsafe{libc::geteuid()} || m.permissions().mode()&0o077!=0 {return Err(io::Error::new(io::ErrorKind::PermissionDenied,"unsafe recovery directory"));}
+    Ok(dir)
+}
+pub fn instance_lock()->io::Result<File> {
+    let f=OpenOptions::new().create(true).truncate(false).read(true).write(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(directory()?.join("instance.lock"))?;
+    if unsafe{libc::flock(f.as_raw_fd(),libc::LOCK_EX|libc::LOCK_NB)}!=0 {return Err(io::Error::last_os_error());} Ok(f)
+}
+#[derive(Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Journal { schema:u8, request:Request, name:String, original:Vec<Address> }
+fn journal_path()->Result<PathBuf,String>{Ok(directory().map_err(|_|err("복구 디렉터리 접근 오류"))?.join("network-recovery.json"))}
+fn journal()->Result<Option<Journal>,String>{
+    let p=journal_path()?;
+    match fs::symlink_metadata(&p) {Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(None),Ok(m) if m.is_file()&&m.len()<65536=>{},_=>return Err(err("복구 기록 형식 오류"))}
+    let j:Journal=serde_json::from_slice(&fs::read(p).map_err(|_|err("복구 기록 읽기 오류"))?).map_err(|_|err("복구 기록 형식 오류"))?;
+    if j.schema!=1||!j.request.valid()||!safe_name(&j.name)||j.original.iter().any(|a|!original_safe(a,cfg!(target_os="macos"))){return Err(err("복구 기록 검증 실패"));} Ok(Some(j))
+}
+fn save(j:&Journal)->Result<(),String>{
+    let path=journal_path()?;
+    let bytes=serde_json::to_vec(j).map_err(|_|err("복구 기록 생성 오류"))?;
+    let tmp=path.with_extension("tmp");
+    // No privilege yet; persist before requesting the mutation.
+    let mut f=OpenOptions::new().create_new(true).write(true).mode(0o600).open(&tmp).map_err(|_|err("복구 임시 기록이 이미 있거나 생성에 실패했습니다."))?;
+    let result=(||->io::Result<()>{f.write_all(&bytes)?;f.sync_all()?;fs::hard_link(&tmp,&path)?;sync_dir(path.parent().unwrap())?;Ok(())})();
+    let _=fs::remove_file(tmp);result.map_err(|_|err("복구 기록 저장 실패"))
+}
+fn local_alias(n:&Nic)->Result<bool,String>{
+    let a:Vec<_>=n.addresses.iter().filter(|a|a.ip==LOCAL).collect();
+    match a.as_slice(){[]=>Ok(false),[a] if a.prefix==PREFIX=>Ok(true),_=>Err(err("설치용 IP가 수동 변경되어 자동 처리를 중단했습니다."))}
+}
+fn removal_safe(n:&Nic, linux:bool)->bool {
+    !linux || !n.addresses.iter().any(|a|a.ip!=LOCAL&&overlaps(a,LOCAL))
+}
+fn restore()->Result<(),String>{
+    check_auth_marker()?;
+    let Some(j)=journal()? else{return Ok(())};
+    let all=nics()?; let n=selected(&all,&j.request)?;
+    if n.name!=j.name{return Err(err("어댑터 이름이 변경되었습니다."));}
+    if local_alias(n)? {
+        // On Linux never delete an alias if new addresses appeared in that subnet.
+        if !removal_safe(n,cfg!(target_os="linux")){return Err(err("같은 대역의 다른 주소가 추가되어 자동 제거를 중단했습니다."));}
+        alias(&n.name,false)?;
+    }
+    let all=nics()?;let n=selected(&all,&j.request)?;
+    if local_alias(n)? {return Err(err("임시 IP 제거를 확인하지 못했습니다."));}
+    fs::remove_file(journal_path()?).map_err(|_|err("복구 기록을 정리하지 못했습니다."))?; Ok(())
+}
+fn route_ok(n:&Nic,source:Ipv4Addr,target:Ipv4Addr)->Result<bool,String>{
+    if !n.up||!n.addresses.iter().any(|a|a.ip==source&&contains(a,target)){return Ok(false);}
+    let target=target.to_string(); let source=source.to_string();
+    #[cfg(target_os="macos")] {
+        let route=read("/sbin/route",&["-n","get",&target])?;
+        Ok(route.lines().any(|l|l.trim().strip_prefix("interface:").is_some_and(|v|v.trim()==n.name))&&!route.lines().any(|l|l.trim().starts_with("flags:")&&l.contains("GATEWAY")))
+    }
+    #[cfg(target_os="linux")] {
+        let ip=tool(IP_PATHS)?;
+        for args in [vec!["-j","route","get",&target],vec!["-j","route","get",&target,"from",&source]] {
+            let rows:Vec<serde_json::Value>=serde_json::from_str(&read(ip,&args)?).map_err(|_|err("라우팅 조회 오류"))?;
+            if rows.len()!=1||rows[0]["dev"].as_str()!=Some(n.name.as_str())||rows[0].get("gateway").is_some()||rows[0].get("via").is_some(){return Ok(false);}
+        } Ok(true)
+    }
+}
+fn mac_neighbor(text:&str,name:&str,target:&str)->Option<String>{
+    for l in text.lines(){let p:Vec<_>=l.split_whitespace().collect();if p.len()>=6&&p[1].strip_prefix('(').and_then(|v|v.strip_suffix(')'))==Some(target)&&p[2]=="at"&&p[4]=="on"&&p[5]==name&&!p.iter().any(|s|matches!(*s,"permanent"|"static"|"published")){if let Some(m)=normalize_mac(p[3]){return Some(m);}}}None
+}
+fn neighbor(n:&Nic,target:Ipv4Addr)->Result<Option<String>,String>{
+    let t=target.to_string();
+    #[cfg(target_os="macos")] { let o=command(ARP,&["-n","-i",&n.name,&t])?;Ok(mac_neighbor(&String::from_utf8_lossy(&o.stdout),&n.name,&t)) }
+    #[cfg(target_os="linux")] {
+        let rows:Vec<serde_json::Value>=serde_json::from_str(&read(tool(IP_PATHS)?,&["-j","neigh","show","to",&t,"dev",&n.name])?).map_err(|_|err("ARP 조회 오류"))?;
+        Ok(rows.iter().find_map(|v|{if v["dst"].as_str()!=Some(t.as_str())||!v["state"].as_array().is_some_and(|s|s.iter().any(|a|matches!(a.as_str(),Some("REACHABLE"|"STALE"|"DELAY"|"PROBE")))){return None;}v["lladdr"].as_str().and_then(normalize_mac)}))
+    }
+}
+fn ping(source:Ipv4Addr,target:Ipv4Addr)->Result<bool,String>{
+    let s=source.to_string();let t=target.to_string();
+    #[cfg(target_os="macos")] let o=command("/sbin/ping",&["-n","-c","1","-W","1000","-t","2","-S",&s,&t])?;
+    #[cfg(target_os="linux")] let o=command(tool(PING_PATHS)?,&["-n","-c","1","-W","1","-w","2","-I",&s,&t])?;
+    Ok(o.status.success())
+}
+fn peer(n:&Nic,source:Ipv4Addr,target:Ipv4Addr,fresh:bool)->Result<Option<String>,String>{
+    if !route_ok(n,source,target)?{return Ok(None);}
+    let prior=neighbor(n,target)?;
+    // A cached dynamic entry is insufficient for recovery. Clear only that entry, not the ARP table.
+    if fresh&&prior.is_some(){
+        let t=target.to_string();
+        #[cfg(target_os="macos")] privileged(ARP,&["-d",&t,"ifscope",&n.name])?;
+        #[cfg(target_os="linux")] privileged(tool(IP_PATHS)?,&["neigh","del",&t,"dev",&n.name])?;
+        if neighbor(n,target)?.is_some(){return Ok(None);}
+    }
+    let _=ping(source,target)?; // ARP-only bootloaders need not answer ICMP.
+    if !route_ok(n,source,target)?{return Ok(None);}
+    Ok(neighbor(n,target)?.filter(|m|!m.eq_ignore_ascii_case(&n.mac)))
+}
+pub fn backend(op:&str,req:Option<&Request>)->Result<Status,String>{
+    let mut s=Status{pending:journal()?.is_some() || check_auth_marker().is_err(),elevated:auth_available(),supported:auth_available(),peer_mac:None,boot_source:None};
+    if op=="status" {return Ok(s);}
+    check_auth_marker()?;
+    if !s.supported {return Err(err("관리자 인증 도구가 필요합니다 (macOS osascript / Linux polkit)."));}
+    if op=="restore"{restore()?;s.pending=false;return Ok(s);}
+    let r=req.ok_or("어댑터 요청 없음")?;
+    let all=nics()?;let n=selected(&all,r)?;if !n.up{return Err(err("유선 연결을 확인하세요."));}
+    match op {
+        "apply"=>{
+            if s.pending{return Err(err("이전 복구 기록을 먼저 복원하세요."));}preflight(&all,&n.name)?;
+            save(&Journal{schema:1,request:r.clone(),name:n.name.clone(),original:n.addresses.clone()})?;
+            let changed=alias(&n.name,true).and_then(|_|{let all=nics()?;let n=selected(&all,r)?;if !local_alias(n)?||all.iter().filter(|x|x.name!=n.name).any(|x|x.addresses.iter().any(|a|overlaps(a,LOCAL)))||!route_ok(n,LOCAL,REMOTE)?{return Err(err("임시 IP 또는 경로 검증 실패"));}Ok(())});
+            if let Err(e)=changed{if restore().is_err(){return Err(format!("{e} 복구 기록을 유지했습니다. 기존 설정 복원을 실행하세요."));}return Err(e);}s.pending=true;
+        },
+        "probe"=>{
+            let j=journal()?.ok_or("임시 IP를 먼저 적용하세요.")?;
+            if j.request!=*r||j.name!=n.name||!local_alias(n)?||n.addresses.iter().filter(|a|a.ip!=LOCAL).any(|a|!original_safe(a,cfg!(target_os="macos")))||all.iter().filter(|x|x.name!=n.name).any(|x|x.addresses.iter().any(|a|overlaps(a,LOCAL))){return Err(err("복구 대상 주소 또는 어댑터가 변경되었습니다."));}
+            s.peer_mac=peer(n,LOCAL,REMOTE,true)?;
+        },
+        "boot"=>{
+            if s.pending{return Ok(s);}
+            let sources:Vec<_>=n.addresses.iter().filter(|a|a.ip!=BOOT&&contains(a,BOOT)&&a.ip.octets()[..3]==BOOT.octets()[..3]).collect();
+            if sources.len()!=1||all.iter().filter(|x|x.name!=n.name).any(|x|x.addresses.iter().any(|a|overlaps(a,BOOT))){return Ok(s);}
+            let source=sources[0].ip; s.peer_mac=peer(n,source,BOOT,false)?;if s.peer_mac.is_some(){s.boot_source=Some(source.to_string());}
+        },
+        _=>return Err(err("지원하지 않는 네트워크 작업")),
+    } Ok(s)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn mac_adapters_and_addresses(){let ports=mac_ports("Hardware Port: Wi-Fi\nDevice: en0\nEthernet Address: 00:11:22:33:44:55\n\nHardware Port: USB 10/100/1000 LAN\nDevice: en5\nEthernet Address: 02:11:22:33:44:55\n");assert_eq!(ports,vec!["en5"]);let n=mac_ifconfig("en0: flags=1\n\tether 00:11:22:33:44:55\n\tinet 192.168.0.4 netmask 0xffffff00 broadcast 192.168.0.255\n\tstatus: active\nen5: flags=1\n\tether 02:11:22:33:44:55\n\tstatus: active\n",&ports,|s|if s=="en5"{5}else{1}).unwrap();assert!(!eligible(&n[0]));assert!(eligible(&n[1]));assert!(preflight(&n,"en5").is_err());}
+    #[test] fn linux_physical_only(){let n=linux_ifconfig(r#"[{"ifname":"eth0","ifindex":2,"link_type":"ether","operstate":"UP","flags":["LOWER_UP"],"address":"02:11:22:33:44:55","addr_info":[{"family":"inet","local":"10.0.0.3","prefixlen":24}]},{"ifname":"wlan0","ifindex":3,"link_type":"ether","address":"02:11:22:33:44:56"}]"#,|s|s=="eth0").unwrap();assert!(eligible(&n[0]));assert!(!eligible(&n[1]));assert!(preflight(&n,"eth0").is_ok());}
+    #[test] fn overlap_and_mac(){assert!(overlaps(&Address{ip:"192.168.2.1".parse().unwrap(),prefix:16},LOCAL));assert!(!overlaps(&Address{ip:"192.168.1.1".parse().unwrap(),prefix:24},LOCAL));assert_eq!(normalize_mac("2:1:2:3:4:5").as_deref(),Some("02-01-02-03-04-05"));assert!(normalize_mac("ff:ff:ff:ff:ff:ff").is_none());assert!(mask_prefix("0xff00ff00").is_none());assert!(!safe_name("en0;id"));}
+    #[test] fn alias_removal_never_deletes_primary_or_unexpected_prefix(){
+        let mut n=Nic{name:"en5".into(),index:5,mac:"02-11-22-33-44-55".into(),up:true,ethernet:true,addresses:vec![Address{ip:LOCAL,prefix:24}]};
+        assert!(local_alias(&n).unwrap());assert!(removal_safe(&n,true));
+        n.addresses.push(Address{ip:"192.168.0.7".parse().unwrap(),prefix:24});
+        assert!(!removal_safe(&n,true));assert!(removal_safe(&n,false));
+        n.addresses[0].prefix=16;assert!(local_alias(&n).is_err());
+        n.addresses.remove(0);assert!(!local_alias(&n).unwrap());
+        assert!(original_safe(&n.addresses[0],true));assert!(!original_safe(&n.addresses[0],false));
+        assert!(!original_safe(&Address{ip:LOCAL,prefix:24},true));
+    }
+    #[test] fn scoped_dynamic_neighbor(){let s="? (192.168.0.1) at 2:11:22:33:44:55 on en5 ifscope [ethernet]";assert_eq!(mac_neighbor(s,"en5","192.168.0.1").as_deref(),Some("02-11-22-33-44-55"));assert!(mac_neighbor(s,"en0","192.168.0.1").is_none());assert!(mac_neighbor(&format!("{s} permanent"),"en5","192.168.0.1").is_none());}
+}
