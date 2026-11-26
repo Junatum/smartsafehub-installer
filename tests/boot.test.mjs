@@ -34,7 +34,7 @@ test('postboot HTTP observation uses fixed bounded local URL; no redirect or pro
 });
 test('lab workflow explicitly gated and not the normal build',()=>{
  const lab=read('.github/workflows/lab.yml'),ci=read('.github/workflows/ci.yml');
- assert.match(lab,/workflow_dispatch:/);assert.match(lab,/inputs\.confirmation == 'AX3000SE-LAB'/);
- assert.match(lab,/--features lab-transfer/);assert.match(lab,/name: AX3000SE lab build \(NOT FOR DISTRIBUTION\)/);
+ assert.match(lab,/workflow_dispatch:/);assert.match(lab,/inputs\.confirmation == 'IPTIME-LAB'/);
+ assert.match(lab,/--features lab-transfer/);assert.match(lab,/name: ipTIME AX3000SM\/SE lab build \(NOT FOR DISTRIBUTION\)/);
  assert.doesNotMatch(lab,/\n  push:|\n  pull_request:/);assert.doesNotMatch(ci,/build:windows.*lab-transfer/);
 });

@@ -126,7 +126,7 @@ pub fn prepare(code: &str) -> Result<VerifiedFirmware, Error> {
     crate::devices::find(code).ok_or(Error::Unsupported)?;
     let client = Client::builder().https_only(true).redirect(Policy::none()).no_proxy()
         .connect_timeout(Duration::from_secs(10)).timeout(Duration::from_secs(180))
-        .user_agent("SmartSafeHub-Installer/0.1.9").build().map_err(|_| Error::Transport)?;
+        .user_agent("SmartSafeHub-Installer/0.1.10").build().map_err(|_| Error::Transport)?;
     prepare_with(code, |url, limit| get(&client, url, limit), now)
 }
 
@@ -179,6 +179,7 @@ mod tests {
         let mut calls=0;
         let v=prepare_with("iptime-ax3000se",|_,_|{calls+=1;Ok(if calls==1{raw.clone()}else{bytes.to_vec()})},||Ok(NOW)).unwrap();
         assert_eq!(v.info().version,"1.2.3");assert_eq!(v.bytes,bytes);
+        assert_eq!(v.bytes_for("iptime-ax3000sm"),Err(Error::Policy));
     }
     #[test] fn invalid_manifest_never_requests_image() {
         for raw in [b"{}".to_vec(), b"not json".to_vec(), b"{\"key_id\":\"test\",\"payload\":\"abc\",\"signature\":\"xyz\"}".to_vec()] {

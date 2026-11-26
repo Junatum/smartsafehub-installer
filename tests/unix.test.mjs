@@ -39,7 +39,7 @@ test('recovery uses scoped dynamic ARP and explicit source route; boot remains r
 test('CI compiles all three OS families and lab binaries are opt-in only',()=>{
  const ci=read('.github/workflows/ci.yml'),lab=read('.github/workflows/lab.yml');
  for(const text of [ci,lab]){assert.match(text,/macos-15/);assert.match(text,/macos-15-intel/);assert.match(text,/ubuntu-24\.04/);assert.match(text,/libwebkit2gtk-4\.1-dev/);}
- assert.match(lab,/unix-lab:\s*if: inputs\.confirmation == 'AX3000SE-LAB'/);
+ assert.match(lab,/unix-lab:\s*if: inputs\.confirmation == 'IPTIME-LAB'/);
  assert.match(lab,/npm run \$\{\{ matrix\.script \}\} -- --features lab-transfer/);
  assert.doesNotMatch(ci,/npm run \$\{\{ matrix\.script \}\} -- --features lab-transfer/);
 });

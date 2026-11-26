@@ -10,7 +10,7 @@ test('native app exposes bounded network commands and local assets',()=>{
  assert.equal(config.bundle.active,false);assert.equal(config.build.frontendDist,'../dist');assert.ok(config.app.security.csp.includes("script-src 'self'"));
  assert.deepEqual(JSON.parse(read('src-tauri/capabilities/main.json')).permissions,['core:default']);
 });
-test('UI catalog matches Rust and recovery profiles are not enabled',()=>{
+test('UI catalog matches Rust and neither recovery profile is physically verified',()=>{
  const rust=read('engine/src/devices.rs');
  for(const d of demoDevices){assert.ok(rust.includes(`code: "${d.code}"`));assert.ok(rust.includes(`profile: "${d.profile}"`));assert.equal(d.recoveryVerified,false);}
  assert.equal((rust.match(/recovery_verified: false/g)||[]).length,2);
@@ -20,5 +20,6 @@ test('Windows discovery is read-only',()=>{
 });
 test('package versions are consistent',()=>{
  const v=JSON.parse(read('package.json')).version;assert.equal(JSON.parse(read('src-tauri/tauri.conf.json')).version,v);
+ const lock=JSON.parse(read('package-lock.json'));assert.equal(lock.version,v);assert.equal(lock.packages[''].version,v);
  for(const f of ['engine/Cargo.toml','src-tauri/Cargo.toml'])assert.ok(read(f).includes(`version = "${v}"`));
 });

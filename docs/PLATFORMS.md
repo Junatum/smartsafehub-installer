@@ -1,6 +1,6 @@
-# macOS / Linux 실험실 지원 (0.1.9)
+# macOS / Linux 실험실 지원 (0.1.10)
 
-AX3000SE 여분 기기의 실물 검증을 위한 개발판이다. 일반 빌드와 AX3000SM의 실제 쓰기 잠금은 유지된다. 공통 Hub API, SHA-256, TFTP 및 부팅 확인은 Windows와 같다. 운영 중인 공유기, 원격 접속 중인 PC, 관리형 네트워크에서 테스트하지 않는다.
+AX3000SM/SE 여분 기기의 실물 검증을 위한 개발판이다. 일반 빌드의 실제 쓰기 잠금은 유지된다. AX3000SM의 TFTP 프로필은 SE와 동일하다고 가정한 미검증 후보이다. 공통 Hub API, SHA-256, TFTP 및 부팅 확인은 Windows와 같다. 운영 중인 공유기, 원격 접속 중인 PC, 관리형 네트워크에서 테스트하지 않는다.
 
 공통 개발 환경은 Node.js 24.x이다. nvm 사용 시 프로젝트 루트에서 `nvm install` 및 `nvm use`로 `.nvmrc`의 버전을 적용한다. 아래 명령 실행 전 `node -v`로 v24.x를 확인한다.
 
@@ -19,7 +19,7 @@ cargo test -p smartsafehub-installer
 ./target/release/smartsafehub-installer
 ```
 
-위 일반 빌드에서는 임시 IP 적용/복원과 ARP 검색만 검증한다. 실제 AX3000SE 쓰기가 필요한 경우 정상 복원 후 앱을 닫고 다시 빌드한다.
+위 일반 빌드에서는 임시 IP 적용/복원과 ARP 검색만 검증한다. 실제 AX3000SM/SE 쓰기가 필요한 경우 정상 복원 후 앱을 닫고 다시 빌드한다.
 
 ```sh
 npm run build:macos -- --features lab-transfer
@@ -69,7 +69,7 @@ cargo test -p smartsafehub-installer
 
 ## CI 및 실물 검증
 
-기본 CI는 Windows, macOS ARM64 (`macos-15`), Intel (`macos-15-intel`), Ubuntu 24.04 x64를 각각 빌드하고 실제 NIC를 변경하지 않는 테스트를 실행한다. 수동 `AX3000SE-LAB` workflow는 같은 플랫폼에서 실험실 빌드를 검증한다. 일반 빌드는 실제 전송 잠금. 두 워크플로 모두 빌드 결과물을 업로드하지 않으므로 실물 검증에는 위 로컬 소스 빌드를 사용한다. Gatekeeper/OS 보안 정책은 우회하지 않는다.
+기본 CI는 Windows, macOS ARM64 (`macos-15`), Intel (`macos-15-intel`), Ubuntu 24.04 x64를 각각 빌드하고 실제 NIC를 변경하지 않는 테스트를 실행한다. 수동 `IPTIME-LAB` workflow는 같은 플랫폼에서 실험실 빌드를 검증한다. 일반 빌드는 실제 전송 잠금. 두 워크플로 모두 빌드 결과물을 업로드하지 않으므로 실물 검증에는 위 로컬 소스 빌드를 사용한다. Gatekeeper/OS 보안 정책은 우회하지 않는다.
 
 1. 일반 빌드에서 유선 어댑터 목록, 인증 취소, DHCP와 고정 IP의 보조 주소 추가 및 복원, 창 닫기, USB 분리 후 복구를 검사한다.
 2. 시험 장비 및 순정 복구 수단을 확보한 뒤 [HARDWARE-TEST.md](HARDWARE-TEST.md) 순서로 실험실 빌드를 검증한다.

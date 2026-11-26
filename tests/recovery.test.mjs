@@ -15,14 +15,29 @@ test('lab transfer requires an active network session, fresh firmware, peer and 
  for(const p of ['', 'bad'])assert.equal(canTransfer(s,device,net,p,true,true,true),false);
  assert.equal(canTransfer({...s,device:demoDevices[0].code},device,net,mac,true,true,true),false);
 });
-test('profile fixes source, target and wire filename; only documented SE can be tested',()=>{
+test('profile fixes source, target and wire filename; SM is experimental and lab only',()=>{
  const e=read('engine/src/recovery.rs');
  assert.match(e,/"iptime-ax3000se" => true/);assert.match(e,/"iptime-ax3000sm" => false/);
+ assert.match(e,/let lab_candidate = matches!\(code, "iptime-ax3000se" \| "iptime-ax3000sm"\)/);
+ assert.match(e,/\(lab && lab_candidate\)/);
  assert.match(e,/Ipv4Addr::new\(192,168,0,100\)/);assert.match(e,/Ipv4Addr::new\(192,168,0,1\)/);
  assert.match(e,/filename:"ipTIME_FIRM_WARE"/);assert.match(e,/firmware\.bytes_for\(code\)/);
  assert.match(e,/tftp::upload\(SocketAddr::from\(\(p.local,0\)\)/);
  assert.match(read('src-tauri/src/main.rs'),/cfg!\(feature = "lab-transfer"\)/);
  assert.doesNotMatch(read('.github/workflows/ci.yml'),/build:windows.*lab-transfer/);
+});
+test('AX3000SM 실험실 전송에도 모델, 펌웨어, 연결 및 명시적 동의가 필요하다',()=>{
+ const sm={...demoDevices[0],labTransfer:true};
+ const state={...s,device:sm.code};
+ assert.equal(canTransfer(state,sm,net,mac,true,true,true),true);
+ assert.equal(canTransfer(state,{...sm,labTransfer:false},net,mac,true,true,true),false);
+ assert.equal(canTransfer(state,sm,net,mac,false,true,true),false);
+ assert.equal(canTransfer(state,sm,net,mac,true,false,true),false);
+ assert.equal(canTransfer(state,sm,net,mac,true,true,false),false);
+ assert.equal(canTransfer(state,sm,{...net,pending:false},mac,true,true,true),false);
+ assert.equal(canTransfer(state,device,net,mac,true,true,true),false);
+ assert.equal(canTransfer(state,sm,net,'',true,true,true),false);
+ assert.match(read('src/main.tsx'),/AX3000SM의 TFTP 프로토콜은 아직 확인되지 않았으며/);
 });
 test('discovery is ARP candidate only; validates journal, adapter, source and route before lookup',()=>{
  const p=read('src-tauri/src/windows/network.ps1');const probe=p.slice(p.indexOf('function Probe {'),p.indexOf('try {\n    [IO.Directory]'));
