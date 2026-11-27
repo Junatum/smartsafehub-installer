@@ -32,9 +32,9 @@ test('postboot HTTP observation uses fixed bounded local URL; no redirect or pro
  assert.match(part,/Find-NetRoute/);assert.match(part,/Check-Overlap/);assert.match(part,/192\.168\.1\.0\/24/);
  assert.doesNotMatch(part,/Set-Address|Add-TestAddress|New-NetIPAddress|Write-Journal/);
 });
-test('lab workflow explicitly gated and not the normal build',()=>{
- const lab=read('.github/workflows/lab.yml'),ci=read('.github/workflows/ci.yml');
- assert.match(lab,/workflow_dispatch:/);assert.match(lab,/inputs\.confirmation == 'IPTIME-LAB'/);
- assert.match(lab,/--features lab-transfer/);assert.match(lab,/name: ipTIME AX3000SM\/SE lab build \(NOT FOR DISTRIBUTION\)/);
- assert.doesNotMatch(lab,/\n  push:|\n  pull_request:/);assert.doesNotMatch(ci,/build:windows.*lab-transfer/);
+test('default build includes transfer without a separate feature or workflow',()=>{
+ for(const file of ['src-tauri/Cargo.toml','src-tauri/src/main.rs','engine/src/recovery.rs','src/main.tsx','src/model.ts','.github/workflows/ci.yml','package.json']){
+  assert.doesNotMatch(read(file),/lab-transfer|labTransfer|lab_transfer|IPTIME-LAB/,file);
+ }
+ assert.match(read('src-tauri/src/main.rs'),/recovery::transfer\(&request.model,&image,\|acknowledged\|/);
 });

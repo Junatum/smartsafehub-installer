@@ -40,9 +40,6 @@ jobs:
 
       - run: cargo test -p smartsafehub-installer
 
-      - name: Check explicit lab feature (no hardware transfer)
-        run: cargo check -p smartsafehub-installer --features lab-transfer
-
       - run: npm run build:windows
 
       - name: Verify embedded release UAC manifest
@@ -85,7 +82,5 @@ jobs:
       - run: npm run build
 
       - run: cargo test -p smartsafehub-installer
-
-      - run: cargo check -p smartsafehub-installer --features lab-transfer
 
       - run: npm run ${{ matrix.script }}

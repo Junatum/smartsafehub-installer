@@ -22,4 +22,5 @@ test('package versions are consistent',()=>{
  const v=JSON.parse(read('package.json')).version;assert.equal(JSON.parse(read('src-tauri/tauri.conf.json')).version,v);
  const lock=JSON.parse(read('package-lock.json'));assert.equal(lock.version,v);assert.equal(lock.packages[''].version,v);
  for(const f of ['engine/Cargo.toml','src-tauri/Cargo.toml'])assert.ok(read(f).includes(`version = "${v}"`));
+ for(const name of ['installer-engine','smartsafehub-installer'])assert.ok(read('Cargo.lock').includes(`name = "${name}"\nversion = "${v}"`));
 });

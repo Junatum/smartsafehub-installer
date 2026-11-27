@@ -2,7 +2,7 @@
 
 ## Development toolchain
 
-Node.js 24.x, npm 및 Rust stable을 사용한다. nvm 사용 시 `nvm install`, `nvm use`로 `.nvmrc`를 적용하고 `node -v`로 확인한다. CI의 일반 및 실험실 워크플로는 같은 `.nvmrc`를 읽는다. npm은 `engine-strict=true`와 `engines.node`로 다른 Node.js 메이저 버전에서의 의존성 설치를 거부한다. Node.js 24의 기본 TypeScript 타입 제거 기능을 사용하므로 `npm test`에 실험적 플래그가 필요하지 않다.
+Node.js 24.x, npm 및 Rust stable을 사용한다. nvm 사용 시 `nvm install`, `nvm use`로 `.nvmrc`를 적용하고 `node -v`로 확인한다. CI는 `.nvmrc`를 읽는다. npm은 `engine-strict=true`와 `engines.node`로 다른 Node.js 메이저 버전에서의 의존성 설치를 거부한다. Node.js 24의 기본 TypeScript 타입 제거 기능을 사용하므로 `npm test`에 실험적 플래그가 필요하지 않다.
 
 ## Architecture
 
@@ -24,6 +24,7 @@ Node.js 24.x, npm 및 Rust stable을 사용한다. nvm 사용 시 `nvm install`,
 8. **0.1.8 (CI 개선)**: 일반 및 수동 실험실 CI는 빌드·테스트만 수행하고 빌드 결과물은 업로드하지 않는다. 실물 테스트는 로컬 빌드를 사용한다.
 9. **0.1.9 (Node.js 개발 환경 통일)**: Node.js 24.x를 로컬과 CI의 공통 기준으로 설정하고 관련 문서와 회귀 테스트를 갱신한다.
 10. **0.1.10 (AX3000SM 실험실 전송)**: AX3000SM도 `lab-transfer`에서만 SE와 동일한 미검증 후보 프로필로 전송할 수 있다. 양 모델의 실물 검증 상태는 변경하지 않으며 일반 빌드는 전송 잠금을 유지한다.
-10. macOS, Linux, Windows 실사용 검증, A3004T, 코드 서명 및 웹사이트 변경.
+11. **0.1.11 (기본 설치 통합)**: AX3000SM/SE의 전송을 기본 빌드로 통합하고 별도 실험실 feature와 워크플로를 제거한다. 기존 설치 동의, 모델·펌웨어·연결 검증 및 복원 정책은 유지한다. 실물 검증 상태는 그대로 두고 검증 완료 후 공개 배포한다.
+12. macOS, Linux, Windows 실사용 검증, A3004T, 코드 서명 및 웹사이트 변경.
 
-TFTP는 512바이트 기본 블록, ACK 재시도, 서버 TID 고정, 마지막 빈 블록, 에러 처리, 최대 크기 제한을 지원합니다. 옵션 협상(OACK), RRQ 서버, 제조사 사설 핸드셰이크는 구현하지 않았습니다. 최종 ACK는 플래시 완료가 아닙니다. 실제 설치에 엔진을 사용하기 전에 제조사 복구 프로토콜 검증이 필수입니다.
+TFTP는 512바이트 기본 블록, ACK 재시도, 서버 TID 고정, 마지막 빈 블록, 에러 처리, 최대 크기 제한을 지원합니다. 옵션 협상(OACK), RRQ 서버, 제조사 사설 핸드셰이크는 구현하지 않았습니다. 최종 ACK는 플래시 완료가 아닙니다. 공개 배포 전에 제조사 복구 프로토콜 및 실제 설치를 검증해야 합니다.

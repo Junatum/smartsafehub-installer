@@ -9,10 +9,10 @@ use tauri::Emitter;
 use serde::Serialize;
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct DeviceDto { lab_transfer: bool, code: &'static str, model: &'static str, profile: &'static str, recovery_verified: bool }
+struct DeviceDto { transfer_supported: bool, code: &'static str, model: &'static str, profile: &'static str, recovery_verified: bool }
 #[tauri::command]
 fn list_devices() -> Vec<DeviceDto> {
-    installer_engine::devices::DEVICES.iter().map(|d| DeviceDto { lab_transfer: transfer_enabled(d.code), code:d.code, model:d.model, profile:d.profile, recovery_verified:d.recovery_verified }).collect()
+    installer_engine::devices::DEVICES.iter().map(|d| DeviceDto { transfer_supported: transfer_enabled(d.code), code:d.code, model:d.model, profile:d.profile, recovery_verified:d.recovery_verified }).collect()
 }
 #[tauri::command]
 async fn list_adapters() -> Result<Vec<platform::Adapter>, String> {
@@ -39,7 +39,7 @@ async fn firmware_prepare(code: String) -> Result<installer_engine::firmware::Fi
 #[tauri::command]
 fn firmware_clear() -> Result<(), String> { boot::clear()?; firmware::clear() }
 fn transfer_enabled(code: &str) -> bool {
-    cfg!(any(target_os = "windows", target_os = "macos", target_os = "linux")) && installer_engine::recovery::transfer_allowed(code, cfg!(feature = "lab-transfer"))
+    cfg!(any(target_os = "windows", target_os = "macos", target_os = "linux")) && installer_engine::recovery::transfer_allowed(code)
 }
 #[tauri::command]
 async fn recovery_probe(request: network::Request) -> Result<network::Status,String> {
@@ -50,14 +50,14 @@ async fn recovery_probe(request: network::Request) -> Result<network::Status,Str
 struct TransferProgress { acknowledged: usize, total: usize }
 #[tauri::command]
 async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, expected_mac: String, confirmed: bool) -> Result<boot::Report,String> {
-    if !confirmed || !transfer_enabled(&request.model) { return Err("검증되지 않은 모델 또는 일반 빌드에서는 실제 전송이 잠겨 있습니다.".into()); }
+    if !confirmed || !transfer_enabled(&request.model) { return Err("지원되지 않는 기기 또는 환경이거나 설치 확인이 필요합니다.".into()); }
     tauri::async_runtime::spawn_blocking(move || network::with_recovery(&request,&expected_mac,|session| {
         boot::clear()?;
         let image = firmware::take_for_transfer(&request.model)?;
         let info = image.info();
         let total = info.size_bytes;
         let mut last = 0;
-        installer_engine::recovery::transfer(&request.model,&image,cfg!(feature = "lab-transfer"),|acknowledged| {
+        installer_engine::recovery::transfer(&request.model,&image,|acknowledged| {
             if acknowledged.saturating_sub(last) >= 65536 || acknowledged == total {
                 last=acknowledged;
                 let _ = app.emit("recovery-progress", TransferProgress { acknowledged, total });

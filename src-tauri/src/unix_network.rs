@@ -1,4 +1,4 @@
-//! macOS/Linux lab backend. Only runtime IPv4 aliases are modified; GUI stays unprivileged.
+//! macOS/Linux network backend. Only runtime IPv4 aliases are modified; GUI stays unprivileged.
 use crate::{network::{Request, Status}, platform::Adapter};
 use serde::{Deserialize, Serialize};
 use std::{fs::{self, File, OpenOptions}, io::{self, Write}, net::Ipv4Addr, os::unix::{fs::{OpenOptionsExt, PermissionsExt, MetadataExt, DirBuilderExt}, io::AsRawFd}, path::{Path, PathBuf}, process::{Command, Output}};

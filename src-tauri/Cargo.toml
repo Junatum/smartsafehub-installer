@@ -1,6 +1,6 @@
 [package]
 name = "smartsafehub-installer"
-version = "0.1.10"
+version = "0.1.11"
 edition = "2021"
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -9,10 +9,6 @@ tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 installer-engine = { path = "../engine" }
-
-[features]
-# Never enabled in the normal CI release build; explicit local hardware validation only.
-lab-transfer = []
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 libc = "0.2"

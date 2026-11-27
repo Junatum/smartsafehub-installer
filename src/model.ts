@@ -1,4 +1,4 @@
-export type Device = {code:string; model:string; profile:string; recoveryVerified:boolean; labTransfer?:boolean};
+export type Device = {code:string; model:string; profile:string; recoveryVerified:boolean; transferSupported?:boolean};
 export type Adapter = {index:number; name:string; description:string; status:string; mac:string; guid:string};
 export const demoDevices: Device[] = [
   {code:'iptime-ax3000sm',model:'ipTIME AX3000SM',profile:'iptime_ax3000sm',recoveryVerified:false},
@@ -35,7 +35,7 @@ export function isFirmwareReady(info:FirmwareInfo|null, code:string, now:number)
 }
 
 export function canTransfer(s:Wizard, device:Device|undefined, status:NetworkStatus|null, peer:string, confirmed:boolean, firmwareReady:boolean, active:boolean):boolean {
-  return s.step===3 && s.consent && s.connected && active && firmwareReady && confirmed && device?.code===s.device && device.labTransfer===true && status?.pending===true && status.elevated && status.supported && /^([0-9A-Fa-f]{2}-){5}[0-9A-Fa-f]{2}$/.test(peer);
+  return s.step===3 && s.consent && s.connected && active && firmwareReady && confirmed && device?.code===s.device && device.transferSupported===true && status?.pending===true && status.elevated && status.supported && /^([0-9A-Fa-f]{2}-){5}[0-9A-Fa-f]{2}$/.test(peer);
 }
 
 export type BootReport = {expectedVersion:string; expectedModel:string; expectedSha256:string; peerMac:string; networkRestored:boolean; observation:string; detail:string};

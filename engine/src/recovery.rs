@@ -1,5 +1,5 @@
 //! Documented recovery candidates. An ARP reply is not proof of bootloader or model.
-use crate::{devices, firmware::VerifiedFirmware, tftp};
+use crate::{firmware::VerifiedFirmware, tftp};
 use std::{net::{Ipv4Addr, SocketAddr}, io};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Profile {
@@ -12,21 +12,19 @@ pub struct Profile {
 pub fn profile(code: &str) -> Option<Profile> {
     let documented_wrq = match code {
         "iptime-ax3000se" => true,
-        "iptime-ax3000sm" => false, // Lab candidate only; OEM wizard documented, raw WRQ still needs capture.
+        "iptime-ax3000sm" => false, // OEM wizard documented, raw WRQ still needs capture.
         _ => return None,
     };
     Some(Profile { local: Ipv4Addr::new(192,168,0,100), remote: Ipv4Addr::new(192,168,0,1), port:69, filename:"ipTIME_FIRM_WARE", documented_wrq })
 }
-/// Lab builds allow the documented SE protocol and the experimental SM candidate.
-/// Neither model is physically verified; normal builds stay locked.
-pub fn transfer_allowed(code: &str, lab: bool) -> bool {
-    let Some(p) = profile(code) else { return false; };
-    let lab_candidate = matches!(code, "iptime-ax3000se" | "iptime-ax3000sm");
-    (lab && lab_candidate) || (p.documented_wrq && devices::find(code).is_some_and(|d| d.recovery_verified))
+/// Only explicitly supported profiles may transfer. Physical validation is a release
+/// requirement, not a separate build mode. Neither model is marked verified yet.
+pub fn transfer_allowed(code: &str) -> bool {
+    profile(code).is_some()
 }
 /// No frontend supplied address, filename, or bytes. Final ACK is not flash completion.
-pub fn transfer(code: &str, firmware: &VerifiedFirmware, lab: bool, progress: impl FnMut(usize)) -> io::Result<()> {
-    if !transfer_allowed(code, lab) { return Err(io::Error::new(io::ErrorKind::PermissionDenied,"unverified recovery profile")); }
+pub fn transfer(code: &str, firmware: &VerifiedFirmware, progress: impl FnMut(usize)) -> io::Result<()> {
+    if !transfer_allowed(code) { return Err(io::Error::new(io::ErrorKind::PermissionDenied,"unsupported recovery profile")); }
     let p = profile(code).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput,"unsupported device"))?;
     let bytes = firmware.bytes_for(code).map_err(|e| io::Error::new(io::ErrorKind::InvalidData,e.message()))?;
     tftp::upload(SocketAddr::from((p.local,0)), SocketAddr::from((p.remote,p.port)),p.filename,bytes,tftp::Options::default(),progress)
@@ -34,22 +32,20 @@ pub fn transfer(code: &str, firmware: &VerifiedFirmware, lab: bool, progress: im
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test] fn profiles_and_gate() {
+    #[test] fn supported_profiles_and_unsupported_models() {
         let p=profile("iptime-ax3000se").unwrap();
         assert_eq!(p.local, Ipv4Addr::new(192,168,0,100));
         assert_eq!(p.remote, Ipv4Addr::new(192,168,0,1));
         assert_eq!(p.filename,"ipTIME_FIRM_WARE");
-        assert!(!transfer_allowed("iptime-ax3000se",false));
-        assert!(transfer_allowed("iptime-ax3000se",true));
+        assert!(transfer_allowed("iptime-ax3000se"));
         let sm=profile("iptime-ax3000sm").unwrap();
         assert!(!sm.documented_wrq);
         assert!(p.documented_wrq);
         assert_eq!((sm.local,sm.remote,sm.port,sm.filename),(p.local,p.remote,p.port,p.filename));
-        assert!(!transfer_allowed("iptime-ax3000sm",false));
-        assert!(transfer_allowed("iptime-ax3000sm",true));
-        assert!(!transfer_allowed("iptime-a3004t",true));
-        assert!(!transfer_allowed("iptime-a3004t",false));
-        assert!(!transfer_allowed("unknown",true));
+        assert!(transfer_allowed("iptime-ax3000sm"));
+        assert!(!transfer_allowed("iptime-a3004t"));
+        assert!(!transfer_allowed("unknown"));
+        assert!(!transfer_allowed(""));
         assert!(profile("iptime-a3004t").is_none());
     }
 }

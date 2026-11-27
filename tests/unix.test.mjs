@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 const u=read('src-tauri/src/unix_network.rs');
-test('macOS and Linux are native targets, with unprivileged GUI and explicit lab gate',()=>{
+test('macOS and Linux are native targets, with unprivileged GUI and supported-model transfer',()=>{
  const m=read('src-tauri/src/main.rs'),n=read('src-tauri/src/network.rs');
  assert.match(m,/cfg!\(any\(target_os = "windows", target_os = "macos", target_os = "linux"\)\) && installer_engine::recovery::transfer_allowed/);
  assert.match(m,/libc::geteuid\(\) \} == 0/); assert.match(m,/RunEvent::ExitRequested/);assert.match(m,/api\.prevent_exit\(\)/);
@@ -36,10 +36,8 @@ test('recovery uses scoped dynamic ARP and explicit source route; boot remains r
  const b=u.slice(u.indexOf('"boot"=>{'),u.indexOf('_=>return Err',u.indexOf('"boot"=>{')));
  assert.match(b,/peer\(n,source,BOOT,false\)/);assert.doesNotMatch(b,/alias\(|privileged\(/);
 });
-test('CI compiles all three OS families and lab binaries are opt-in only',()=>{
- const ci=read('.github/workflows/ci.yml'),lab=read('.github/workflows/lab.yml');
- for(const text of [ci,lab]){assert.match(text,/macos-15/);assert.match(text,/macos-15-intel/);assert.match(text,/ubuntu-24\.04/);assert.match(text,/libwebkit2gtk-4\.1-dev/);}
- assert.match(lab,/unix-lab:\s*if: inputs\.confirmation == 'IPTIME-LAB'/);
- assert.match(lab,/npm run \$\{\{ matrix\.script \}\} -- --features lab-transfer/);
- assert.doesNotMatch(ci,/npm run \$\{\{ matrix\.script \}\} -- --features lab-transfer/);
+test('CI compiles all three OS families using default builds',()=>{
+ const ci=read('.github/workflows/ci.yml');
+ assert.match(ci,/macos-15/);assert.match(ci,/macos-15-intel/);assert.match(ci,/ubuntu-24\.04/);assert.match(ci,/libwebkit2gtk-4\.1-dev/);
+ assert.match(ci,/npm run \$\{\{ matrix\.script \}\}\s*$/m);
 });
