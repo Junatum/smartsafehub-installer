@@ -41,3 +41,17 @@ test('CI compiles all three OS families using default builds',()=>{
  assert.match(ci,/macos-15/);assert.match(ci,/macos-15-intel/);assert.match(ci,/ubuntu-24\.04/);assert.match(ci,/libwebkit2gtk-4\.1-dev/);
  assert.match(ci,/npm run \$\{\{ matrix\.script \}\}\s*$/m);
 });
+
+
+test('운영체제 전용 도구는 해당 플랫폼에서만 컴파일하고 파서의 교차 플랫폼 테스트는 유지한다',()=>{
+ const groups=[
+  ['#[cfg(target_os = "linux")]', ['const IP_PATHS:', 'const PING_PATHS:', 'fn tool(', 'fn linux_physical(']],
+  ['#[cfg(target_os = "macos")]', ['const IFCONFIG:', 'const ARP:', 'fn if_index(']],
+  ['#[cfg(any(target_os = "linux", test))]', ['fn linux_ifconfig(']],
+  ['#[cfg(any(target_os = "macos", test))]', ['fn mac_name(', 'fn mask_prefix(', 'fn mac_ports(', 'fn mac_ifconfig(', 'fn mac_neighbor(']],
+ ];
+ for(const [cfg,items] of groups)for(const item of items)assert.ok(u.includes(`${cfg}\n${item}`),item);
+ assert.match(u,/\#\[test\] fn linux_physical_only\(/);
+ assert.match(u,/\#\[test\] fn mac_adapters_and_addresses\(/);
+ assert.match(u,/\#\[test\] fn scoped_dynamic_neighbor\(/);
+});

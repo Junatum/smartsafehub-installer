@@ -6,11 +6,16 @@ const LOCAL: Ipv4Addr = Ipv4Addr::new(192,168,0,100);
 const REMOTE: Ipv4Addr = Ipv4Addr::new(192,168,0,1);
 const BOOT: Ipv4Addr = installer_engine::boot::TARGET;
 const PREFIX: u8 = 24;
+#[cfg(target_os = "macos")]
 const IFCONFIG: &str = "/sbin/ifconfig";
+#[cfg(target_os = "macos")]
 const ARP: &str = "/usr/sbin/arp";
+#[cfg(target_os = "linux")]
 const IP_PATHS: &[&str] = &["/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip"];
+#[cfg(target_os = "linux")]
 const PING_PATHS: &[&str] = &["/usr/bin/ping", "/bin/ping"];
 fn err(s: &str) -> String { s.into() }
+#[cfg(target_os = "linux")]
 fn tool(paths: &[&'static str]) -> Result<&'static str,String> { paths.iter().copied().find(|p| Path::new(p).is_file()).ok_or_else(|| err("필요한 시스템 네트워크 도구가 없습니다.")) }
 fn command(exe: &str, args: &[&str]) -> Result<Output,String> {
     Command::new(exe).args(args).env("LC_ALL","C").env_remove("LD_PRELOAD").env_remove("DYLD_INSERT_LIBRARIES").output().map_err(|_| err("시스템 네트워크 명령을 실행하지 못했습니다."))
@@ -21,6 +26,7 @@ fn read(exe: &str, args: &[&str]) -> Result<String,String> {
     String::from_utf8(o.stdout).map_err(|_| err("네트워크 조회 결과를 읽을 수 없습니다."))
 }
 fn safe_name(s: &str) -> bool { !s.is_empty() && s.len()<16 && s.as_bytes()[0].is_ascii_alphabetic() && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b,b'_'|b'-'|b'.')) }
+#[cfg(any(target_os = "macos", test))]
 fn mac_name(s: &str) -> bool { s.strip_prefix("en").is_some_and(|n| !n.is_empty() && n.bytes().all(|b|b.is_ascii_digit())) }
 fn normalize_mac(s: &str) -> Option<String> {
     let bytes: Vec<u8> = s.split([':', '-']).map(|p| if p.is_empty() || p.len()>2 { None } else { u8::from_str_radix(p,16).ok() }).collect::<Option<_>>()?;
@@ -28,6 +34,7 @@ fn normalize_mac(s: &str) -> Option<String> {
     Some(bytes.iter().map(|b|format!("{b:02X}")).collect::<Vec<_>>().join("-"))
 }
 fn identity(index:u32, mac:&str)->String { format!("00000000-0000-0000-{:04x}-{}",index & 0xffff,mac.replace('-',"").to_ascii_lowercase()) }
+#[cfg(target_os = "macos")]
 fn if_index(name:&str)->u32 { std::ffi::CString::new(name).ok().map(|n| unsafe { libc::if_nametoindex(n.as_ptr()) }).unwrap_or(0) }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Address { ip: Ipv4Addr, prefix: u8 }
@@ -36,7 +43,9 @@ struct Nic { name:String, index:u32, mac:String, up:bool, ethernet:bool, address
 impl Nic { fn dto(&self)->Adapter { Adapter { index:self.index, name:self.name.clone(), description:format!("Ethernet ({})",self.name), status:if self.up {"Up"} else {"Down"}.into(), mac:self.mac.clone(), guid:identity(self.index,&self.mac) } } }
 fn contains(a:&Address, ip:Ipv4Addr)->bool { let mask=if a.prefix==0 {0} else {u32::MAX << (32-a.prefix.min(32))}; u32::from(a.ip)&mask == u32::from(ip)&mask }
 fn overlaps(a:&Address, ip:Ipv4Addr)->bool { contains(a,ip) || contains(&Address{ip,prefix:PREFIX},a.ip) }
+#[cfg(any(target_os = "macos", test))]
 fn mask_prefix(s:&str)->Option<u8> { let n=u32::from_str_radix(s.strip_prefix("0x")?,16).ok()?; let p=n.count_ones() as u8; let expected=if p==0 {0} else {u32::MAX<<(32-p)}; (n==expected).then_some(p) }
+#[cfg(any(target_os = "macos", test))]
 fn mac_ports(text:&str)->Vec<String> {
     text.split("\n\n").filter_map(|block| {
         let port=block.lines().find_map(|l|l.trim().strip_prefix("Hardware Port: "))?.to_ascii_lowercase();
@@ -44,6 +53,7 @@ fn mac_ports(text:&str)->Vec<String> {
         (mac_name(name) && (port.contains("ethernet") || port.contains("lan")) && !["wi-fi","wifi","wireless","airport","wlan","bridge","bluetooth"].iter().any(|s|port.contains(*s))).then(||name.to_owned())
     }).collect()
 }
+#[cfg(any(target_os = "macos", test))]
 fn mac_ifconfig(text:&str, ports:&[String], index:impl Fn(&str)->u32)->Result<Vec<Nic>,String> {
     let mut nics:Vec<Nic>=vec![];
     for l in text.lines() {
@@ -63,6 +73,7 @@ fn mac_ifconfig(text:&str, ports:&[String], index:impl Fn(&str)->u32)->Result<Ve
     }
     Ok(nics)
 }
+#[cfg(any(target_os = "linux", test))]
 fn linux_ifconfig(text:&str, physical:impl Fn(&str)->bool)->Result<Vec<Nic>,String> {
     let values:Vec<serde_json::Value>=serde_json::from_str(text).map_err(|_|err("iproute2 JSON 조회 오류"))?;
     values.iter().map(|v| {
@@ -78,6 +89,7 @@ fn linux_ifconfig(text:&str, physical:impl Fn(&str)->bool)->Result<Vec<Nic>,Stri
         Ok(Nic{name:name.into(),index,mac:v["address"].as_str().and_then(normalize_mac).unwrap_or_default(),up,ethernet:safe_name(name)&&v["link_type"]=="ether"&&v.get("master").is_none()&&physical(name),addresses})
     }).collect()
 }
+#[cfg(target_os = "linux")]
 fn linux_physical(name:&str)->bool {
     let base=Path::new("/sys/class/net").join(name);
     base.join("device").exists() && !base.join("wireless").exists() && !base.join("phy80211").exists() && !base.join("master").exists() && fs::read_to_string(base.join("type")).is_ok_and(|v|v.trim()=="1")
@@ -213,6 +225,7 @@ fn route_ok(n:&Nic,source:Ipv4Addr,target:Ipv4Addr)->Result<bool,String>{
         } Ok(true)
     }
 }
+#[cfg(any(target_os = "macos", test))]
 fn mac_neighbor(text:&str,name:&str,target:&str)->Option<String>{
     for l in text.lines(){let p:Vec<_>=l.split_whitespace().collect();if p.len()>=6&&p[1].strip_prefix('(').and_then(|v|v.strip_suffix(')'))==Some(target)&&p[2]=="at"&&p[4]=="on"&&p[5]==name&&!p.iter().any(|s|matches!(*s,"permanent"|"static"|"published")){if let Some(m)=normalize_mac(p[3]){return Some(m);}}}None
 }
