@@ -3,3 +3,5 @@
 .network-status{border:1px solid #d3b772;background:#fff9e9;color:#5e461b;border-radius:10px;padding:12px 16px}.network-status p{margin:6px 0 10px}.network-status .error{margin-bottom:0}@media(prefers-color-scheme:dark){.network-status{background:#3b3525;border-color:#817044;color:#f6e2ac}}
 
 .firmware-panel progress{width:100%;accent-color:#087e76}.firmware-ready{border-left:3px solid #087e76;padding:9px 12px;margin:10px 0}.firmware-ready p{margin:4px 0}.firmware-filename{overflow-wrap:anywhere;font-size:12px}.firmware-ready small{color:inherit}
+
+.recovery-guide .guide-status{text-align:center;padding:12px 0}.recovery-guide h2{font-size:19px;margin:6px 0;line-height:1.45}.guide-count{display:flex;align-items:baseline;justify-content:center;gap:6px;font-size:58px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.15;margin:12px auto;color:#087e76}.guide-count small{font-size:17px}.recovery-guide progress{width:min(100%,240px);accent-color:#087e76;margin:10px auto}.guide-reset{margin-left:8px;margin-top:8px}@media(prefers-color-scheme:dark){.guide-count{color:#7de1cc}}

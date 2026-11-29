@@ -10,3 +10,4 @@
 - No checked-in frontend build output, target, or node_modules. Add regression tests, version changes and CHANGELOG entries for releases.
 - Firmware metadata must come from the fixed Hub HTTPS endpoint with TLS validation; never accept arbitrary URLs or hashes from IPC. Verify model, image kind, size, SHA-256 and expiry before use. No separate firmware signing key is required.
 - Final ACK and public login shell are not proof of firmware version or reboot. Hold the network operation lock during post-ACK settling and restoration; never bypass TLS or follow local redirects. Manual confirmation must be explicitly labeled.
+- Recovery power guidance uses selected-adapter link transitions only, never treats missing adapters as power-off, and requires explicit LED confirmation after the countdown. A timer or sound must never authorize automatic firmware transfer.

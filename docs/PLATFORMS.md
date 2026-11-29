@@ -1,4 +1,4 @@
-# macOS / Linux 지원 (0.1.11)
+# macOS / Linux 지원 (0.1.12)
 
 AX3000SM/SE 여분 기기의 실물 검증을 위한 개발판이다. 기본 빌드에서 실제 전송을 지원하며 실물 검증 전에는 공개 배포하지 않는다. AX3000SM의 TFTP 프로필은 SE와 동일하다고 가정한 미검증 후보이다. 공통 Hub API, SHA-256, TFTP 및 부팅 확인은 Windows와 같다. 운영 중인 공유기, 원격 접속 중인 PC, 관리형 네트워크에서 테스트하지 않는다.
 
@@ -72,3 +72,7 @@ cargo test -p smartsafehub-installer
 4. 인증·주소·ARP·경로·TFTP 오류가 나면 해당 단계에서 중단한다. 자동 재전송하지 않는다. 장치 전원은 유지한다.
 
 macOS 및 Linux 실물 동작은 아직 미검증이다. 참조: [macOS ifconfig](https://man.freebsd.org/cgi/man.cgi?query=ifconfig&manpath=macOS+26.7), [macOS arp](https://manp.gs/mac/8/arp), [Linux ip-address](https://man7.org/linux/man-pages/man8/ip-address.8.html), [polkit pkexec](https://man.archlinux.org/man/pkexec.1.en).
+
+### 복구 모드 전원 안내
+
+세 플랫폼에서 기존 유선 어댑터 조회의 링크 상태를 사용한다. LAN 직결을 유지한 상태에서 전원 차단과 복구를 감지하며 실제 전원 인가와 링크 활성화에는 지연이 있을 수 있다. 자동 감지에 실패하면 수동 카운트다운을 사용한다. Web Audio를 사용할 수 없는 경우 화면의 완료 안내를 따른다. macOS에서 어댑터가 사라지거나 USB 장치를 교체하면 전원 차단으로 판단하지 않는다.
