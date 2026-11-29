@@ -105,3 +105,14 @@ test('현재 모드와 전환 대상은 문구와 아이콘 및 색상으로 구
  assert.match(css,/\.shell\[data-mode="simulation"\] \.primary/);
  assert.match(css,/@media\(prefers-color-scheme:dark\)[\s\S]*\.shell\[data-mode="simulation"\]/);
 });
+
+
+test('헤더와 설치 단계 및 본문 사이의 세로 간격만 늘리고 작은 창에서는 줄인다',()=>{
+ const ui=read('src/main.tsx'),css=read('src/style.css');
+ assert.match(ui,/<\/header>\s*<nav aria-label="설치 단계">/);
+ assert.match(ui,/<\/nav>\s*<div class="wizard-content"/);
+ assert.match(css,/\.shell\{padding:12px 28px;gap:8px\}/);
+ assert.match(css,/\.shell>nav\{margin-block:8px\}/);
+ assert.match(css,/@media\(max-height:650px\)\{\.shell>nav\{margin-block:4px\}/);
+ assert.doesNotMatch(css,/\.shell>header\{padding-right:|\.shell>nav\{padding:/);
+});
