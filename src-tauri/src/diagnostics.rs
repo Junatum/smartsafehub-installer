@@ -41,6 +41,25 @@ pub fn save(app:tauri::AppHandle, report:Report)->Result<String,String>{
 }
 #[cfg(test)] mod tests {
     use super::*;
+    #[test] fn diagnostic_limits_reject_invalid_reports() {
+        let event = serde_json::json!({"code":"firmware_start","elapsedMs":86_400_000});
+        for (model, count, elapsed, valid) in [
+            ("iptime-ax3000sm", 256, 86_400_000, true),
+            ("iptime-ax3000sm", 257, 86_400_000, false),
+            ("iptime-ax3000se", 1, 86_400_001, false),
+            ("unknown-model", 1, 0, false),
+        ] {
+            let mut events = vec![event.clone(); count];
+            events[0]["elapsedMs"] = serde_json::json!(elapsed);
+            let report: Report = serde_json::from_value(serde_json::json!({"mode":"simulation","model":model,"events":events})).unwrap();
+            assert_eq!(report.valid(), valid);
+        }
+        for field in ["token", "address", "rawError"] {
+            let mut event = event.clone();
+            event[field] = serde_json::json!("private");
+            assert!(serde_json::from_value::<Report>(serde_json::json!({"mode":"install","model":null,"events":[event]})).is_err());
+        }
+    }
     #[test] fn reject_unknown_diagnostic_fields_and_codes(){
         assert!(serde_json::from_str::<Report>(r#"{"mode":"install","model":null,"events":[{"code":"firmware_start","elapsedMs":1}]}"#).unwrap().valid());
         assert!(serde_json::from_str::<Report>(r#"{"mode":"install","model":null,"events":[{"code":"token","elapsedMs":1}]}"#).is_err());

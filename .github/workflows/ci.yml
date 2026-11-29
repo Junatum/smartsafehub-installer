@@ -15,10 +15,11 @@ on:
 permissions:
   contents: read
 
-# Supersede stale branch/PR runs, but never cancel an explicit release check.
+# PRs compare the complete merge diff; pushes compare only their own before SHA.
+# Keep each non-PR run independent so even pending push checks cannot be replaced.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && github.run_id || 'quick' }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && github.ref_type != 'tag' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   quick:

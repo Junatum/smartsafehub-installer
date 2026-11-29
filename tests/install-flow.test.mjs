@@ -12,7 +12,7 @@ const progress=(b,s='sending',r=null,n=pending,d=bytes)=>installationProgress(d,
 test('복구 연결 검색은 LED 확인 및 활성 임시 IP 세션에서 한 번만 시작한다',()=>{
  assert.equal(shouldAutoProbe(3,false,true,pending,true,false,'idle'),true);
  for(const args of [[2,false,true,pending,true,false,'idle'],[3,true,true,pending,true,false,'idle'],[3,false,false,pending,true,false,'idle'],[3,false,true,restored,true,false,'idle'],[3,false,true,null,true,false,'idle'],[3,false,true,pending,false,false,'idle'],[3,false,true,pending,true,true,'idle'],...['searching','found','failed'].map(p=>[3,false,true,pending,true,false,p])])assert.equal(shouldAutoProbe(...args),false);
- const ui=read('src/main.tsx');assert.match(ui,/if\(probeStarted.current\)return/);assert.match(ui,/if\(shouldAutoProbe\([^\n]+\)\)void findRecovery\(\)/);assert.doesNotMatch(ui,/복구 연결 자동 검색<\/button>/);assert.match(ui,/onClick=\{\(\)=>void transfer\(\)\}/);
+ const ui=read('src/main.tsx');assert.equal(shouldAutoProbe(3,false,true,pending,true,false,'idle',true),false);assert.doesNotMatch(ui,/복구 연결 자동 검색<\/button>/);assert.match(ui,/onClick=\{\(\)=>void transfer\(\)\}/);
 });
 test('전송 완료 후에도 대기와 복원, 웹 확인에 따라 전체 진행률이 증가한다',()=>{
  assert.equal(progress(stage(''),'sending',null,pending,{acknowledged:50,total:100}).percent,30);
@@ -39,7 +39,6 @@ test('자동 검색 실패 및 전송 실패에서 복원 경로를 호출하며
  assert.match(probe,/catch\(e\)[\s\S]*invoke<NetworkStatus>\('network_restore'\)/);
  assert.match(probe,/자동 복원 실패/);assert.match(probe,/await refreshNetwork\(\)/);
  assert.ok(native.indexOf('boot::settle("failure_settling"')<native.indexOf('stage:"failure_restoring"'));
- assert.match(net,/on_failure_restore\(\);\s*Err\(failure_restore_message\(error, \|\| session.restore\(\)\)\)/);
- assert.match(net,/Err\(restore_error\).*복구 기록/);
+ assert.match(net,/on_failure_restore, \|\| session.restore\(\)\)/);
  assert.match(ui,/bootProgress.stage==='checking'\)\{setNet\(n=>n\?\{\.\.\.n,pending:false\}/);
 });

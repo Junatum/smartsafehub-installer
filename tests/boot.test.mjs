@@ -19,7 +19,7 @@ test('post-ACK processing stays inside network operation and restores before pro
  assert.ok(m.indexOf('network::with_recovery')<m.indexOf('boot::complete(session'));
  assert.ok(m.indexOf('if let Err(e) = transfer_result')<m.indexOf('boot::complete(session'));
  assert.ok(m.indexOf('boot::settle("failure_settling"')<m.indexOf('return Err(format!("TFTP'));
- assert.ok(n.indexOf('check_session(req)?',n.indexOf('pub fn with_recovery'))<n.indexOf('failure_restore_message(error, || session.restore())'));
+ assert.ok(n.indexOf('check_session(req)?',n.indexOf('pub fn with_recovery'))<n.indexOf('finish_recovery(||'));
  assert.ok(b.indexOf('boot::SETTLE')<b.indexOf('session.restore()'));
  assert.ok(b.indexOf('session.restore()')<b.indexOf('session.boot_source(mac)'));
  assert.match(b,/consecutive>=2/);assert.match(b,/s==source/);assert.match(n,/OPERATION\.try_lock\(\)/);
@@ -29,7 +29,7 @@ test('postboot HTTP observation uses fixed bounded local URL; no redirect or pro
  assert.match(b,/192\.168\.1\.1\/cgi-bin\/luci\//);assert.match(b,/no_proxy\(\)\.redirect\(Policy::none\(\)\)/);
  assert.match(b,/local_address/);assert.match(b,/MAX_HTML as u64 \+ 1/);assert.match(b,/smartsafehub-entry-root/);
  assert.match(b,/luci-static\/smartsafehub\/app\.js/);assert.doesNotMatch(b,/danger_accept_invalid_certs/);
- const n=read('src-tauri/src/network.rs');assert.match(n,/eq_ignore_ascii_case\(expected_mac\)/);
+ const n=read('src-tauri/src/network.rs');assert.match(n,/recovery_peer_matches\(&s, expected_mac\)/);
  const p=read('src-tauri/src/windows/network.ps1');const part=p.slice(p.indexOf('function Boot-Candidate'),p.indexOf('try {\n    [IO.Directory]'));
  assert.match(part,/Find-NetRoute/);assert.match(part,/Check-Overlap/);assert.match(part,/192\.168\.1\.0\/24/);
  assert.doesNotMatch(part,/Set-Address|Add-TestAddress|New-NetIPAddress|Write-Journal/);

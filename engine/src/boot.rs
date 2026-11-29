@@ -78,6 +78,13 @@ mod tests {
         assert_eq!(identity_response(valid,"iptime-ax3000sm","build-2"),"mismatch");
         assert_eq!(identity_response(br#"{"schema":1,"device_code":"iptime-ax3000sm","firmware_version":"1.0.0"}"#,"iptime-ax3000sm","build-1"),"unavailable");
         assert_eq!(identity_response(b"{}","iptime-ax3000sm","build-1"),"unavailable");
+        for body in [
+            br#"{"schema":2,"device_code":"iptime-ax3000sm","build_id":"build-1","extra":true}"#.as_slice(),
+            br#"{"schema":2,"device_code":"iptime-ax3000sm","build_id":".."}"#.as_slice(),
+            br#"{"schema":2,"device_code":"iptime-ax3000sm","build_id":""}"#.as_slice(),
+        ] {
+            assert_eq!(identity_response(body,"iptime-ax3000sm","build-1"),"unavailable");
+        }
         assert_eq!(identity_response(&vec![b'x';MAX_IDENTITY+1],"iptime-ax3000sm","build-1"),"unavailable");
     }
     #[test] fn fixed_path_fallback_preserves_best_observation() {

@@ -1,6 +1,6 @@
 # SmartSafeHub Installer
 
-Windows 10/11 x64, macOS Apple Silicon/Intel, Linux (Ubuntu 24.04 x64 우선)용 SmartSafeHub 설치 프로그램의 개발판(0.1.24). Tauri 2, Rust, Preact, TypeScript, Vite를 사용합니다. AX3000SM macOS 설치 성공 및 RESET 타이머 정상 동작 사례가 사용자에 의해 보고되었습니다(0.1.12, 2026-11-29). 다른 환경과 반복 설치·실패 복원 검증은 아직 필요합니다.
+Windows 10/11 x64, macOS Apple Silicon/Intel, Linux (Ubuntu 24.04 x64 우선)용 SmartSafeHub 설치 프로그램의 개발판(0.1.25). Tauri 2, Rust, Preact, TypeScript, Vite를 사용합니다. AX3000SM macOS 설치 성공 및 RESET 타이머 정상 동작 사례가 사용자에 의해 보고되었습니다(0.1.12, 2026-11-29). 다른 환경과 반복 설치·실패 복원 검증은 아직 필요합니다.
 
 **주의: 네트워크 변경과 AX3000SM/SE 펌웨어 전송을 실제로 수행하는 개발판입니다. 실물 검증을 마치기 전에는 공개 배포하지 않습니다. 여분의 공유기와 PC, 유선 어댑터로 테스트하세요.**
 
@@ -39,7 +39,7 @@ Windows에서:
 npm run build:windows
 ```
 
-결과: `target/release/smartsafehub-installer.exe` (Cargo workspace의 기본 target 경로). GitHub Actions의 Installer CI는 일반 변경에서 프론트엔드·공통 엔진·Windows 네트워크 모의 테스트를 실행합니다. 전체 네이티브 테스트 및 Release 빌드는 태그 push 또는 Actions의 수동 실행(`full=true`, 기본값)에서 수행합니다. 빌드 결과물은 업로드하지 않습니다. 실물 테스트용 실행 파일은 로컬에서 빌드하세요. MSI나 설치 프로그램 자체는 만들지 않습니다. WebView2 Runtime이 없는 PC에서는 별도 런타임 설치가 필요할 수 있습니다. 현재는 서명되지 않은 개발용 EXE입니다.
+결과: `target/release/smartsafehub-installer.exe` (Cargo workspace의 기본 target 경로). GitHub Actions의 Installer CI는 일반 변경에서 프론트엔드·공통 엔진·Windows 네트워크 모의 테스트를 실행합니다. 변경 파일에 따라 필요한 네이티브 테스트를 자동으로 실행하며, CI 정책 변경 또는 변경 범위 확인 실패 시 전체 검증을 수행합니다. 전체 플랫폼 Release 검증은 태그 push 또는 Actions의 수동 실행(`full=true`, 기본값)으로도 실행할 수 있습니다. 빌드 결과물은 업로드하지 않습니다. 실물 테스트용 실행 파일은 로컬에서 빌드하세요. MSI나 설치 프로그램 자체는 만들지 않습니다. WebView2 Runtime이 없는 PC에서는 별도 런타임 설치가 필요할 수 있습니다. 현재는 서명되지 않은 개발용 EXE입니다.
 
 macOS에서 `npm run build:macos`, Linux에서 `npm run build:linux`를 실행한 후 `./target/release/smartsafehub-installer`를 실행합니다. 모든 플랫폼의 기본 빌드에서 실제 전송을 지원합니다. 네트워크 테스트는 펌웨어 전송 확인 버튼을 누르기 전에 수행할 수 있습니다.
 

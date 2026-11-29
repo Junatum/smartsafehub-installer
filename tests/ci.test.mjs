@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync,readdirSync,mkdtempSync,mkdirSync,writeFileSync,renameSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {execFileSync} from 'node:child_process';
 import {planPaths,planEvent,gitChangedPaths} from '../.github/ci-plan.mjs';
 const root=new URL('../.github/workflows/',import.meta.url);
@@ -34,9 +35,9 @@ test('Quick CI is the default for integration pushes and PRs; Full CI is opt-in 
  assert.doesNotMatch(section('windows-network'),/^    if:/m);
 });
 
-test('only stale automatic branch or PR checks are canceled',()=>{
- assert.match(ci,/group: .*github\.ref.*github\.event_name == 'workflow_dispatch' \|\| github\.ref_type == 'tag'.*github\.run_id.*'quick'/);
- assert.match(ci,/cancel-in-progress: \$\{\{ github\.event_name != 'workflow_dispatch' && github\.ref_type != 'tag' \}\}/);
+test('only cumulative PR checks are canceled; incremental pushes use unique groups',()=>{
+ assert.match(ci,/group: .*github\.ref.*github\.event_name == 'pull_request' && 'pr' \|\| github\.run_id/);
+ assert.match(ci,/cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/);
 });
 
 test('Quick CI runs frontend and engine once, retaining Windows network safety',()=>{
@@ -135,5 +136,33 @@ test('git change detection includes removed and renamed native paths and names w
   const paths=gitChangedPaths(base,dir);
   assert.deepEqual(paths.sort(),['docs/old network.md','src-tauri/src/unix_network.rs','src-tauri/src/windows/network.ps1']);
   assert.deepEqual(os(planPaths(paths)),daily);
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('CI planner CLI writes valid GitHub outputs for real Git trees and fail-closed events',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'installer-ci-cli-'));
+ const git=(...args)=>execFileSync('git',args,{cwd:dir,encoding:'utf8'}).trim();
+ const eventFile=join(dir,'event.json'),output=join(dir,'output.txt');
+ const script=new URL('../.github/ci-plan.mjs',import.meta.url);
+ const run=(name,event,refType='branch',full='false')=>{
+  writeFileSync(eventFile,typeof event==='string'?event:JSON.stringify(event));writeFileSync(output,'existing=value\n');
+  execFileSync(process.execPath,[fileURLToPath(script)],{cwd:dir,env:{...process.env,GITHUB_EVENT_NAME:name,GITHUB_REF_TYPE:refType,CI_FULL:full,GITHUB_EVENT_PATH:eventFile,GITHUB_OUTPUT:output},encoding:'utf8'});
+  const lines=readFileSync(output,'utf8').trimEnd().split('\n');
+  assert.equal(lines.length,2);assert.equal(lines[0],'existing=value');assert.ok(lines[1].startsWith('native='));
+  return JSON.parse(lines[1].slice('native='.length));
+ };
+ try{
+  git('init','-q');git('config','user.name','CI');git('config','user.email','ci@example.test');
+  mkdirSync(join(dir,'src-tauri/src/windows'),{recursive:true});mkdirSync(join(dir,'src'));
+  writeFileSync(join(dir,'src/main.tsx'),'base');git('add','.');git('commit','-qm','base');const base=git('rev-parse','HEAD');
+  writeFileSync(join(dir,'src-tauri/src/windows/network.ps1'),'change');git('add','src-tauri');git('commit','-qm','native');const previous=git('rev-parse','HEAD');
+  writeFileSync(join(dir,'src/main.tsx'),'frontend');git('add','src');git('commit','-qm','frontend');
+  assert.deepEqual(run('push',{before:previous}),[]);
+  assert.deepEqual(os(run('pull_request',{pull_request:{base:{sha:base}}})),[windows]);
+  const fullMatrix=planPaths([],true);
+  for(const event of [{before:'0'.repeat(40)},{before:'f'.repeat(40)},'invalid json'])assert.deepEqual(run('push',event),fullMatrix);
+  assert.deepEqual(run('push',{},'tag'),fullMatrix);
+  assert.deepEqual(run('workflow_dispatch',{},'branch','true'),fullMatrix);
+  assert.deepEqual(run('workflow_dispatch',{},'branch','false'),[]);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });

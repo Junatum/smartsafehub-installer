@@ -84,6 +84,10 @@ pub fn complete(session: &RecoverySession<'_>, request: &Request, mac: &str,
     report
 }
 
+fn retained_identity(previous: &'static str, observed: &'static str) -> &'static str {
+    if observed == "unavailable" && previous == "mismatch" { previous } else { observed }
+}
+
 /// Retry only the read-only website check for the last acknowledged image.
 /// No firmware, adapter request or URL is accepted from the frontend.
 pub fn recheck() -> Result<Report,String> {
@@ -99,7 +103,7 @@ pub fn recheck() -> Result<Report,String> {
     report.network_restored=true;
     let identity=network::check_boot_identity(&context.request,&context.mac,&report.expected_build_id)?;
     // A known mismatch cannot silently become manual success if the endpoint disappears.
-    if identity!="unavailable" || report.identity!="mismatch" {report.identity=identity;}
+    report.identity=retained_identity(report.identity,identity);
     report.observation="shell_ready";
     report.detail.clear();
     remember(&context.request,&context.mac,&report);
@@ -127,4 +131,17 @@ pub fn open() -> Result<(),String> {
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     Err("현재 운영체제에서는 브라우저 실행을 지원하지 않습니다.".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn known_mismatch_cannot_be_erased_by_missing_identity() {
+        for previous in ["match", "mismatch", "unavailable"] {
+            for observed in ["match", "mismatch", "unavailable"] {
+                let expected = if previous == "mismatch" && observed == "unavailable" { "mismatch" } else { observed };
+                assert_eq!(retained_identity(previous, observed), expected);
+            }
+        }
+    }
 }

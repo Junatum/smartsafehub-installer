@@ -67,19 +67,27 @@ pub fn with_recovery<T>(req: &Request, expected_mac: &str, work: impl FnOnce(&Re
     if CLOSING.load(Ordering::SeqCst) { return Err("프로그램 종료 중입니다.".into()); }
     check_session(req)?;
     let session = RecoverySession { request:req };
-    let result = (|| {
+    // Only restore this validated active session, under the same operation lock.
+    finish_recovery(|| {
         let s = backend("probe",Some(req))?;
-        if !s.pending || !s.elevated || !s.supported || !s.peer_mac.as_deref().is_some_and(|m| m.eq_ignore_ascii_case(expected_mac)) {
+        if !recovery_peer_matches(&s, expected_mac) {
             return Err("복구 대상 연결이 달라졌습니다. 다시 확인하세요.".into());
         }
         work(&session)
-    })();
-    match result {
+    }, on_failure_restore, || session.restore())
+}
+
+fn recovery_peer_matches(status: &Status, expected_mac: &str) -> bool {
+    status.pending && status.elevated && status.supported && status.peer_mac.as_deref().is_some_and(|m| m.eq_ignore_ascii_case(expected_mac))
+}
+
+// The caller holds OPERATION for this entire sequence, including rollback.
+fn finish_recovery<T>(work: impl FnOnce()->Result<T,String>, on_failure_restore: impl FnOnce(), restore: impl FnOnce()->Result<(),String>) -> Result<T,String> {
+    match work() {
         Ok(value) => Ok(value),
         Err(error) => {
-            // Only restore this validated active session, under the same operation lock.
             on_failure_restore();
-            Err(failure_restore_message(error, || session.restore()))
+            Err(failure_restore_message(error, restore))
         }
     }
 }
@@ -212,6 +220,32 @@ mod tests {
         assert_eq!(calls.get(),1); assert!(message.contains("전송 실패")); assert!(message.contains("자동 복원했습니다"));
         let message = failure_restore_message("전송 실패".into(), || Err("인증 취소".into()));
         assert!(message.contains("전송 실패")); assert!(message.contains("인증 취소")); assert!(message.contains("복구 기록"));
+    }
+    #[test] fn transfer_peer_requires_pending_authorized_supported_session_and_same_mac() {
+        let mut status = Status { pending:true, elevated:true, supported:true, peer_mac:Some("02-AA-33-44-55-66".into()), boot_source:None };
+        let expected = "02-aa-33-44-55-66";
+        assert!(recovery_peer_matches(&status, expected));
+        assert!(!recovery_peer_matches(&status, "02-aa-33-44-55-67"));
+        status.pending=false; assert!(!recovery_peer_matches(&status, expected)); status.pending=true;
+        status.elevated=false; assert!(!recovery_peer_matches(&status, expected)); status.elevated=true;
+        status.supported=false; assert!(!recovery_peer_matches(&status, expected)); status.supported=true;
+        status.peer_mac=None; assert!(!recovery_peer_matches(&status, expected));
+    }
+    #[test] fn failed_work_notifies_before_restoring_once_and_preserves_error() {
+        use std::cell::RefCell;
+        for restore_fails in [false,true] {
+            let calls=RefCell::new(Vec::new());
+            let result: Result<(),String> = finish_recovery(
+                || {calls.borrow_mut().push("work"); Err("전송 실패".into())},
+                || calls.borrow_mut().push("notify"),
+                || {calls.borrow_mut().push("restore"); if restore_fails {Err("인증 취소".into())} else {Ok(())}},
+            );
+            assert_eq!(*calls.borrow(),vec!["work","notify","restore"]);
+            let error=result.unwrap_err(); assert!(error.contains("전송 실패"));
+            if restore_fails {assert!(error.contains("인증 취소"));assert!(error.contains("복구 기록"));}
+            else {assert!(error.contains("자동 복원했습니다"));}
+        }
+        assert_eq!(finish_recovery(|| Ok(42), || panic!("success must not notify failure"), || panic!("success must not restore again")),Ok(42));
     }
     #[test] fn decode_fails_closed() {
         assert!(decode(b"{}").is_err()); assert!(decode(b"not json").is_err());

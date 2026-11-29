@@ -2,7 +2,7 @@ import { render } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { listen } from '@tauri-apps/api/event';
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { canNext, next, initial, chooseDevice, chooseAdapter, steps, demoDevices, demoAdapters, canApplyNetwork, isFirmwareReady, canTransfer, canConfirmInstallation, installationProgress, shouldAutoProbe, autoAdapter, connectedAdapters, simulationProgress } from './model.ts';
+import { canNext, next, initial, chooseDevice, chooseAdapter, steps, demoDevices, demoAdapters, canStartNetworkApply, isFirmwareReady, canStartTransfer, canSwitchMode, canPrepareFirmware, autoPrepareFirmware, canConfirmInstallation, installationProgress, shouldAutoProbe, autoAdapter, connectedAdapters, simulationProgress } from './model.ts';
 import type { Device, Adapter, NetworkStatus, FirmwareInfo, BootReport } from './model.ts';
 import sm from './assets/iptime-ax3000sm.png';
 import se from './assets/iptime-ax3000se.png';
@@ -22,7 +22,7 @@ function App(){
    const report={mode:demo?'simulation':'install',model:state.device||null,events:diagnostics.current};
    try{
      if(native){const path=await invoke<string>('diagnostics_save',{report});setDiagnosticMessage(`진단 정보를 저장했습니다: ${path}`);}
-     else{const url=URL.createObjectURL(new Blob([JSON.stringify({schema:1,version:'0.1.21',platform:'browser',report},null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='smartsafehub-diagnostics.json';a.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000);setDiagnosticMessage('진단 정보 다운로드를 요청했습니다.');}
+     else{const url=URL.createObjectURL(new Blob([JSON.stringify({schema:1,version:'0.1.25',platform:'browser',report},null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='smartsafehub-diagnostics.json';a.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000);setDiagnosticMessage('진단 정보 다운로드를 요청했습니다.');}
    }catch{setDiagnosticMessage('진단 정보를 저장하지 못했습니다. 다시 시도해 주세요.');}
  }
  const [simDownload,setSimDownload]=useState(0),[simElapsed,setSimElapsed]=useState(0);
@@ -44,7 +44,7 @@ function App(){
    try{await clearFirmware();resetDiagnostics();setState(s=>chooseDevice(s,code));}catch(e){setFirmwareError(String(e));}finally{setBusy(false);}
  }
  async function prepareFirmware(){
-   if(!native||demo||busy||firmwareBusy||networkBlocked||!state.consent||!state.device||preparing.current)return;
+   if(!canPrepareFirmware(state,actionState,preparing.current))return;
    preparing.current=true;record('firmware_start');setFirmware(null);setFirmwareError('');setFirmwareBusy(true);
    try{const info=await invoke<FirmwareInfo>('firmware_prepare',{code:state.device});const now=Math.floor(Date.now()/1000);setClock(now);if(!isFirmwareReady(info,state.device,now))throw new Error('펌웨어 준비 결과를 확인하지 못했습니다.');setFirmware(info);record('firmware_ready');}
    catch(e){setFirmwareError(String(e));record('firmware_failed');}finally{preparing.current=false;setFirmwareBusy(false);}
@@ -58,7 +58,7 @@ function App(){
  async function networkAction(action:'apply'|'restore'){
    if(busy||firmwareBusy||demo)return;
    const selected=adapters.find(a=>a.index===state.adapter);
-   if(action==='apply'&&(!firmwareReady||!selected||!canApplyNetwork(state,devices,adapters,demo,net,state.connected)))return;
+   if(action==='apply'&&(!selected||!canStartNetworkApply(state,devices,adapters,net,actionState,firmwareReady)))return;
    record(action==='apply'?'network_apply':'restore_start');setBusy(true);setNetError('');setNetMessage('');setGuideReady(false);setGuideSession(v=>v+1);probeStarted.current=false;setPeer('');setFlashConfirmed(false);setProbeState('idle');
    try{const result=action==='apply'?await invoke<NetworkStatus>('network_apply',{request:{model:state.device,index:selected!.index,guid:selected!.guid,mac:selected!.mac}}):await invoke<NetworkStatus>('network_restore');setNet(result);record(action==='apply'?'network_applied':result.pending?'restore_failed':'restored');setActive(action==='apply');setPeer('');setFlashConfirmed(false);setNetMessage(action==='apply'?'임시 IP 적용을 확인했습니다. 전원 감지 안내를 시작하세요.':'기존 네트워크 설정을 복원했습니다. DHCP 연결은 IP 재할당까지 시간이 걸릴 수 있습니다.');}
    catch(e){record(action==='apply'?'network_failed':'restore_failed');setNetError(String(e));setActive(false);await refreshNetwork();}finally{setBusy(false);}
@@ -79,8 +79,7 @@ function App(){
  function request(){const a=adapters.find(a=>a.index===state.adapter);return a?{model:state.device,index:a.index,guid:a.guid,mac:a.mac}:null;}
  // Search only after the operator has checked the LED; never use the normal boot response.
  async function findRecovery(){
-   const r=request();if(!r||busy||!active||!net?.pending||demo||!guideReady)return;
-   if(probeStarted.current)return;
+   const r=request();if(!r||!native||!shouldAutoProbe(state.step,demo,active,net,guideReady,busy,probeState,probeStarted.current))return;
    probeStarted.current=true;record('probe_start');setProbeState('searching');setBusy(true);setPeer('');setFlashConfirmed(false);setNetError('');setNetMessage('');
    try{
      const result=await invoke<NetworkStatus>('recovery_probe',{request:r});setNet(result);
@@ -97,10 +96,10 @@ function App(){
    }finally{setBusy(false);}
  }
  useEffect(()=>{
-   if(shouldAutoProbe(state.step,demo,active,net,guideReady,busy,probeState))void findRecovery();
+   if(shouldAutoProbe(state.step,demo,active,net,guideReady,busy,probeState,probeStarted.current))void findRecovery();
  },[state.step,demo,active,net?.pending,guideReady,busy,probeState]);
  async function transfer(){
-   const r=request();if(!r||busy||demo||!canTransfer(state,device,net,peer,flashConfirmed,firmwareReady,active)||!guideReady)return;
+   const r=request();if(!r||!canStartTransfer(state,device,net,peer,flashConfirmed,firmwareReady,active,actionState,guideReady,!!r))return;
    record('transfer_start');setBusy(true);setWebCheckMessage('');setBootReport(null);setBootProgress({stage:'',remaining:0});setActualModel('');setActualVersion('');setObserved(false);setTransferState('sending');setNetError('');setNetMessage('');setProgress({acknowledged:0,total:firmware?.sizeBytes??0});setState(s=>({...s,step:4}));
    try{const report=await invoke<BootReport>('recovery_transfer',{request:r,expectedMac:peer,confirmed:flashConfirmed});setBootReport(report);setTransferState('acked');if(!report.networkRestored)record('restore_failed');record(report.observation==='shell_ready'?'web_ready':'web_unconfirmed');record(report.identity==='match'?'identity_match':report.identity==='mismatch'?'identity_mismatch':'identity_unavailable');if(report.networkRestored){setActive(false);setNetMessage('기존 네트워크 설정을 복원했습니다.');}else{setNetError('기존 네트워크 자동 복원을 완료하지 못했습니다. 복구 기록을 유지하므로 상단의 복원 버튼으로 다시 시도해 주세요.');}}
    catch(e){record('transfer_failed');setTransferState('failed');setNetError(String(e));}
@@ -112,14 +111,12 @@ function App(){
  useEffect(()=>{if(transferState==='failed'&&!busy&&net)record(net.pending?'restore_failed':'restored');},[transferState,busy,net?.pending]);
  const installProgress=installationProgress(progress,bootProgress,transferState,bootReport,net);
  const networkBlocked=native&&(net===null||net.pending);
+ const actionState={native,demo,busy,firmwareBusy,networkBlocked};
  // Successful status is already shown in the active guide or the installation result. Keep errors and recovery prompts visible.
  const showNetMessage=!!netMessage&&!(net?.pending&&active&&!netError)&&!(net?.pending===false&&!netError&&bootReport&&(state.step===4||state.step===5)&&netMessage==='기존 네트워크 설정을 복원했습니다.');
  // A single automatic attempt per consent/model visit. Failures are retried only explicitly.
  useEffect(()=>{
-   if(state.step!==1||!state.consent){autoAttempt.current='';return;}
-   if(demo||busy||firmwareBusy||networkBlocked||firmwareReady||!state.device)return;
-   if(autoAttempt.current===state.device)return;
-   autoAttempt.current=state.device;void prepareFirmware();
+   autoPrepareFirmware(state,actionState,firmwareReady,preparing.current,autoAttempt,()=>void prepareFirmware());
  },[state.step,state.consent,state.device,demo,busy,firmwareBusy,networkBlocked,firmwareReady]);
  useEffect(()=>{
    if(!demo||state.step!==1||!state.consent)return;
@@ -138,10 +135,10 @@ function App(){
  const device=devices.find(d=>d.code===state.device);
  const selectedAdapter=adapters.find(a=>a.index===state.adapter);
  function confirmGuide(ready:boolean){if(ready)record('reset_led_confirmed');probeStarted.current=false;setProbeState('idle');setGuideReady(ready);setPeer('');setFlashConfirmed(false);}
- async function switchMode(){if(busy||firmwareBusy||networkBlocked)return;setBusy(true);try{await clearFirmware();setGuideReady(false);setActive(false);setPeer('');setFlashConfirmed(false);setTransferState('idle');setBootReport(null);setBootProgress({stage:'',remaining:0});resetDiagnostics();setDemo(v=>!v);setState(initial());setAdapters([]);setError('');}catch(e){setFirmwareError(String(e));}finally{setBusy(false);}}
+ async function switchMode(){if(!canSwitchMode(actionState))return;setBusy(true);try{await clearFirmware();setGuideReady(false);setActive(false);setPeer('');setFlashConfirmed(false);setTransferState('idle');setBootReport(null);setBootProgress({stage:'',remaining:0});resetDiagnostics();setDemo(v=>!v);setState(initial());setAdapters([]);setError('');}catch(e){setFirmwareError(String(e));}finally{setBusy(false);}}
  function back(){if(networkBlocked||firmwareBusy)return;setError('');setState(s=>({...s,step:Math.max(0,s.step-1),recovery:false}));}
  return <div class="shell" data-mode={demo?'simulation':'install'}>
-  <header><div class="brand"><div class="logo" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M16 3 27 7v8c0 7-5 12-11 14C10 27 5 22 5 15V7Z" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="m10 16 4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div><strong>SmartSafeHub</strong><small>INSTALLER · 0.1.24</small></div></div><div class="mode-controls"><div class="mode-indicator" role="status"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{demo?<><rect x="2.5" y="3" width="15" height="11" rx="2"/><path d="M7 17h6m-3-3v3m-2-11 5 2.5L8 11Z"/></>:<><rect x="3" y="9" width="14" height="7" rx="2"/><path d="M5 9V3m10 6V3M6 12.5h1m3 0h1"/></>}</svg><span><small>현재 모드</small><strong>{demo?'시뮬레이션':'실제 설치'}</strong></span></div><button class="subtle mode-switch" onClick={switchMode} disabled={!native||busy||firmwareBusy||networkBlocked}>{demo?'실제 설치로 전환':'시뮬레이션으로 전환'}<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5h12l-3-3M14 11H2l3 3"/></svg></button></div></header>
+  <header><div class="brand"><div class="logo" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M16 3 27 7v8c0 7-5 12-11 14C10 27 5 22 5 15V7Z" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="m10 16 4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div><strong>SmartSafeHub</strong><small>INSTALLER · 0.1.25</small></div></div><div class="mode-controls"><div class="mode-indicator" role="status"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{demo?<><rect x="2.5" y="3" width="15" height="11" rx="2"/><path d="M7 17h6m-3-3v3m-2-11 5 2.5L8 11Z"/></>:<><rect x="3" y="9" width="14" height="7" rx="2"/><path d="M5 9V3m10 6V3M6 12.5h1m3 0h1"/></>}</svg><span><small>현재 모드</small><strong>{demo?'시뮬레이션':'실제 설치'}</strong></span></div><button class="subtle mode-switch" onClick={switchMode} disabled={!canSwitchMode(actionState)}>{demo?'실제 설치로 전환':'시뮬레이션으로 전환'}<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5h12l-3-3M14 11H2l3 3"/></svg></button></div></header>
   <nav aria-label="설치 단계">{steps.map((s,i)=><div key={s} class={`step ${i===state.step?'current':i<state.step?'done':''}`} aria-current={i===state.step?'step':undefined}><span>{i<state.step?'✓':i+1}</span><small>{s}</small></div>)}</nav>
   <div class="wizard-content" key={state.step} tabIndex={0} aria-label="설치 단계 내용">
   {native&&!demo&&(net===null||net.pending||!!netError||showNetMessage)&&<section class="network-status" aria-label="네트워크 복구 상태">
@@ -158,13 +155,13 @@ function App(){
      {firmwareReady&&firmware&&<div role="status" class="firmware-ready"><strong>✓ SHA-256 무결성 확인 완료</strong><p>버전 {firmware.version} · {(firmware.sizeBytes/1048576).toFixed(2)} MiB</p><p class="firmware-filename">{firmware.filename}</p><small>설치 정보 유효 시간: {Math.max(0,Math.ceil((firmware.expiresAt-clock)/60))}분 이내 · 메모리에 임시 보관</small></div>}
      {firmware&&!firmwareReady&&<p role="status">설치 정보가 만료되었습니다. 다시 다운로드해 주세요.</p>}
      {firmwareError&&<p class="error" role="alert">{firmwareError}</p>}
-     <button class="primary" disabled={busy||firmwareBusy||networkBlocked||!state.consent} onClick={()=>void prepareFirmware()}>{firmwareBusy?'검증 중…':firmwareReady?'다시 다운로드':firmwareError?'다시 시도':'펌웨어 준비'}</button>
+     <button class="primary" disabled={!canPrepareFirmware(state,actionState,preparing.current)} onClick={()=>void prepareFirmware()}>{firmwareBusy?'검증 중…':firmwareReady?'다시 다운로드':firmwareError?'다시 시도':'펌웨어 준비'}</button>
      <p class="muted">설치 동의 후 자동으로 다운로드합니다. 검증을 완료하면 다음 단계로 이동할 수 있습니다.</p></section>}</div></>}
    {state.step===2&&<><h1>유선 연결을 확인합니다</h1><p>{demo?'아래는 가상 연결 예시입니다.':'현재 컴퓨터의 유선 어댑터를 조회합니다. 대상 공유기의 WAN을 분리하고 LAN 포트에 PC를 직접 연결하세요.'}</p><div class="connection"><span>PC</span><i aria-hidden="true"></i><span>공유기 LAN</span></div><div class="row"><strong>유선 네트워크 어댑터</strong><button class="subtle" disabled={busy} onClick={scan}>{busy?'조회 중…':'새로고침'}</button></div>{!busy&&!adapters.length&&<p>조회된 유선 어댑터가 없습니다.</p>}{eligibleAdapters.length===1&&<p class="success-text" role="status">✓ 연결된 유선 어댑터를 자동 선택했습니다.</p>}{!busy&&eligibleAdapters.length===0&&<p>LAN 케이블을 연결한 뒤 새로고침을 눌러주세요.</p>}<div class="adapter-grid">{eligibleAdapters.map(a=><button key={a.index} disabled={busy||networkBlocked||a.status.toLowerCase()!=='up'} class={`adapter ${a.index===state.adapter?'selected':''}`} aria-pressed={a.index===state.adapter} onClick={()=>setState(s=>chooseAdapter(s,a.index))}><span><strong>{a.name}</strong><small>{a.description}</small></span><span>{a.status==='Up'?'연결됨':a.status}</span></button>)}</div>{adapters.length>eligibleAdapters.length&&<details class="muted"><summary>연결되지 않은 어댑터 ({adapters.length-eligibleAdapters.length})</summary><div class="adapter-grid">{adapters.filter(a=>!eligibleAdapters.includes(a)).map(a=><div key={a.index} class="adapter"><span>{a.name}</span><small>{a.status}</small></div>)}</div></details>}{error&&<p role="alert" class="error">{error}</p>}<label class="check"><input type="checkbox" checked={state.connected} disabled={state.adapter===null||busy||networkBlocked} onChange={e=>setState(s=>({...s,connected:e.currentTarget.checked}))}/>{demo?'예시 LAN 연결을 확인했습니다.':'공유기 LAN과 PC를 직접 연결하고 다른 네트워크 장비가 없음을 확인했습니다. 임시 네트워크 변경과 일시적인 인터넷 단절에 동의합니다.'}</label></>}
-   {state.step===3&&<><h1>복구 모드 연결</h1><p>{device?.model} · WAN은 분리하고 PC와 LAN의 직접 연결을 유지하세요.</p>{demo?<RecoveryGuide adapter={demoAdapters[0]} busy={false} ready={state.recovery} demo onDiagnostic={record} onReady={v=>setState(s=>({...s,recovery:v}))}/>:<>{!(active&&net?.pending)&&<div class="info"><strong>{platformLabel} 임시 네트워크 설정</strong><details class="muted"><summary>네트워크 세부 정보</summary><p>PC 192.168.0.100 / 24 · 복구 주소 192.168.0.1</p></details><p>{unixPlatform?'기존 설정을 유지하고 임시 IP만 추가합니다. 충돌하는 네트워크는 분리하세요.':'DHCP는 임시 고정 IP로 전환하고, 고정 IP에는 보조 주소를 추가합니다. 충돌 네트워크는 분리하세요.'}</p>{(unixPlatform||(net?.supported&&!net.elevated))&&<p>{authHelp}</p>}{net&&!net.supported&&<p class="error">현재 시스템에 필요한 네트워크 인증 도구가 없습니다.</p>}<button class="primary" disabled={busy||!firmwareReady||!canApplyNetwork(state,devices,adapters,demo,net,state.connected)} onClick={()=>void networkAction('apply')}>{busy?'처리 중…':'임시 IP 적용'}</button>{!firmwareReady&&<p class="error">펌웨어가 만료되었습니다. 설치 준비로 돌아가 다시 다운로드하세요.</p>}</div>}{active&&net?.pending&&selectedAdapter&&<RecoveryGuide key={`${guideSession}:${state.device}:${selectedAdapter.guid}`} adapter={selectedAdapter} busy={busy} ready={guideReady} onReady={confirmGuide} onDiagnostic={record}/>}{(guideReady||probeState==='failed')&&<div class="info recovery-result"><strong>복구 연결 확인</strong>
+   {state.step===3&&<><h1>복구 모드 연결</h1><p>{device?.model} · WAN은 분리하고 PC와 LAN의 직접 연결을 유지하세요.</p>{demo?<RecoveryGuide adapter={demoAdapters[0]} busy={false} ready={state.recovery} demo onDiagnostic={record} onReady={v=>setState(s=>({...s,recovery:v}))}/>:<>{!(active&&net?.pending)&&<div class="info"><strong>{platformLabel} 임시 네트워크 설정</strong><details class="muted"><summary>네트워크 세부 정보</summary><p>PC 192.168.0.100 / 24 · 복구 주소 192.168.0.1</p></details><p>{unixPlatform?'기존 설정을 유지하고 임시 IP만 추가합니다. 충돌하는 네트워크는 분리하세요.':'DHCP는 임시 고정 IP로 전환하고, 고정 IP에는 보조 주소를 추가합니다. 충돌 네트워크는 분리하세요.'}</p>{(unixPlatform||(net?.supported&&!net.elevated))&&<p>{authHelp}</p>}{net&&!net.supported&&<p class="error">현재 시스템에 필요한 네트워크 인증 도구가 없습니다.</p>}<button class="primary" disabled={!canStartNetworkApply(state,devices,adapters,net,actionState,firmwareReady)} onClick={()=>void networkAction('apply')}>{busy?'처리 중…':'임시 IP 적용'}</button>{!firmwareReady&&<p class="error">펌웨어가 만료되었습니다. 설치 준비로 돌아가 다시 다운로드하세요.</p>}</div>}{active&&net?.pending&&selectedAdapter&&<RecoveryGuide key={`${guideSession}:${state.device}:${selectedAdapter.guid}`} adapter={selectedAdapter} busy={busy} ready={guideReady} onReady={confirmGuide} onDiagnostic={record}/>}{(guideReady||probeState==='failed')&&<div class="info recovery-result"><strong>복구 연결 확인</strong>
     {probeState==='idle'||probeState==='searching'?<p role="status">공유기 연결을 자동으로 확인하고 있습니다. {unixPlatform?'인증 창이 나타나면 승인해 주세요.':''}</p>:probeState==='failed'?<p role="status">복구 연결 확인에 실패했습니다. 위의 복원 결과를 확인해 주세요.</p>:<p class="success-text" role="status">✓ 공유기 응답을 확인했습니다.</p>}
     {peer&&<details class="muted"><summary>연결 세부 정보</summary><p>응답 MAC: {peer} · 네트워크 응답만으로 모델과 복구 모드를 확정할 수 없습니다.</p></details>}
-    {probeState==='found'&&device?.transferSupported&&<><label class="check"><input type="checkbox" checked={flashConfirmed} disabled={busy||!peer} onChange={e=>setFlashConfirmed(e.currentTarget.checked)}/>공유기 하단 모델명이 선택한 모델과 일치하며 펌웨어 설치 위험을 이해하고 동의합니다. LAN 직결과 복구 LED 상태를 유지하세요.</label><button class="primary" disabled={busy||!guideReady||!canTransfer(state,device,net,peer,flashConfirmed,firmwareReady,active)} onClick={()=>void transfer()}>펌웨어 설치 시작</button>{!firmwareReady&&<p>전송 전에 유효한 펌웨어를 준비해야 합니다. 복원 후 다시 다운로드해 주세요.</p>}</>}
+    {probeState==='found'&&device?.transferSupported&&<><label class="check"><input type="checkbox" checked={flashConfirmed} disabled={busy||!peer} onChange={e=>setFlashConfirmed(e.currentTarget.checked)}/>공유기 하단 모델명이 선택한 모델과 일치하며 펌웨어 설치 위험을 이해하고 동의합니다. LAN 직결과 복구 LED 상태를 유지하세요.</label><button class="primary" disabled={!canStartTransfer(state,device,net,peer,flashConfirmed,firmwareReady,active,actionState,guideReady,!!request())} onClick={()=>void transfer()}>펌웨어 설치 시작</button>{!firmwareReady&&<p>전송 전에 유효한 펌웨어를 준비해야 합니다. 복원 후 다시 다운로드해 주세요.</p>}</>}
     {probeState==='found'&&!device?.transferSupported&&<p class="muted">현재 기기 또는 운영체제에서는 펌웨어 전송을 지원하지 않습니다.</p>}
     </div>}</>}</>}
    {state.step===4&&(demo?<><h1>자동 설치 미리보기</h1><p>실제 실행 결과가 아닙니다.</p><div class="info install-progress"><div class="row"><strong>{simulatedProgress.label}</strong><strong class="progress-percent">{simulatedProgress.percent}%</strong></div><progress max={100} value={simulatedProgress.percent} aria-label="가상 설치 진행률"/><div class="install-stages">{['펌웨어 전송','펌웨어 기록 및 부팅 대기','PC 네트워크 복원','공유기 웹사이트 확인'].map((label,i)=><div key={label} class={`install-stage ${simulatedProgress.completed>i?'complete':simulatedProgress.current===i?'running':''}`}><span>{simulatedProgress.completed>i?'✓':i+1}</span>{label}<small>{simulatedProgress.completed>i?'완료':simulatedProgress.current===i?'진행 중':''}</small></div>)}</div><p>실제 펌웨어 및 네트워크 설정은 변경하지 않습니다.</p></div></>:<><h1>{transferState==='sending'?(bootProgress.stage==='settling'||bootProgress.stage==='failure_settling'?'공유기 처리 대기':bootProgress.stage==='restoring'||bootProgress.stage==='failure_restoring'?'PC 네트워크 복원 중':bootProgress.stage==='checking'?'공유기 웹사이트 확인 중':'펌웨어 전송 중'):transferState==='acked'?'설치 결과 확인':'전송 결과 확인 필요'}</h1><div class={`install-layout ${bootReport?'compact-columns result-columns':''}`}><div class="info install-progress">

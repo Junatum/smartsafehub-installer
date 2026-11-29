@@ -19,7 +19,7 @@ test('Windows discovery is read-only',()=>{
  const p=read('src-tauri/src/platform.rs');assert.match(p,/Get-NetAdapter -Physical/);assert.doesNotMatch(p,/New-NetIPAddress|Remove-NetIPAddress|Set-NetIPInterface|Set-DnsClientServerAddress/);
 });
 test('package versions are consistent',()=>{
- const v=JSON.parse(read('package.json')).version;assert.ok(read('src/main.tsx').includes(`INSTALLER · ${v}`));assert.equal(JSON.parse(read('src-tauri/tauri.conf.json')).version,v);
+ const v=JSON.parse(read('package.json')).version;assert.ok(read('src/main.tsx').includes(`INSTALLER · ${v}`));assert.equal(JSON.parse(read('src-tauri/tauri.conf.json')).version,v);assert.ok(read('src/main.tsx').includes(`version:'${v}',platform:'browser'`));
  const lock=JSON.parse(read('package-lock.json'));assert.equal(lock.version,v);assert.equal(lock.packages[''].version,v);
  for(const f of ['engine/Cargo.toml','src-tauri/Cargo.toml'])assert.ok(read(f).includes(`version = "${v}"`));
  for(const name of ['installer-engine','smartsafehub-installer'])assert.ok(read('Cargo.lock').includes(`name = "${name}"\nversion = "${v}"`));
@@ -34,8 +34,7 @@ test('설치 동의와 실제 설치/시뮬레이션 구분을 유지한다',()=
  assert.match(ui,/실제 공유기와 PC 설정을 변경하지 않습니다/);
  assert.ok(ui.includes(`{demo?'시뮬레이션':'실제 설치'}`));
  assert.ok(ui.includes(`{demo?'실제 설치로 전환':'시뮬레이션으로 전환'}`));
- assert.match(ui,/onClick=\{switchMode\} disabled=\{!native\|\|busy\|\|firmwareBusy\|\|networkBlocked\}/);
- assert.match(ui,/async function switchMode\(\)\{if\(busy\|\|firmwareBusy\|\|networkBlocked\)return/);
+ assert.match(ui,/onClick=\{switchMode\}/);
  assert.match(ui,/useState\(!native\)/);
  assert.match(ui,/checked=\{flashConfirmed\}/);
  assert.match(read('src/RecoveryGuide.tsx'),/checked=\{ready\}/);

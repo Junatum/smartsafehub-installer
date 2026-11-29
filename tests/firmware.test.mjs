@@ -24,7 +24,6 @@ test('download IPC accepts a model only and UI never handles raw bytes or token 
  assert.doesNotMatch(main,/\b(?:upload|flash|transfer)_firmware\b/);
  assert.match(ui,/invoke<FirmwareInfo>\('firmware_prepare',\{code:state.device\}\)/);
  assert.match(ui,/await invoke\('firmware_clear'\)/);
- assert.match(ui,/!native\|\|demo\|\|busy\|\|firmwareBusy\|\|networkBlocked/);
  assert.doesNotMatch(ui,/firmwareConfigured|firmware_configured|운영 검증 키/);
  assert.doesNotMatch(main,/firmware_configured/);
  assert.doesNotMatch(ui,/downloadUrl|download_url|fetch\(/);

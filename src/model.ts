@@ -45,8 +45,8 @@ export function canConfirmInstallation(report:BootReport|null, net:NetworkStatus
   return !!report && net?.pending===false && report.identity!=='mismatch' && ((report.identity==='match' && report.networkRestored && report.observation==='shell_ready') || (model===report.expectedModel && version.trim()===report.expectedVersion && confirmed));
 }
 
-export function shouldAutoProbe(step:number,demo:boolean,active:boolean,net:NetworkStatus|null,ledConfirmed:boolean,busy:boolean,phase:string):boolean {
-  return step===3&&!demo&&active&&net?.pending===true&&ledConfirmed&&!busy&&phase==='idle';
+export function shouldAutoProbe(step:number,demo:boolean,active:boolean,net:NetworkStatus|null,ledConfirmed:boolean,busy:boolean,phase:string,started=false):boolean {
+  return !started&&step===3&&!demo&&active&&net?.pending===true&&ledConfirmed&&!busy&&phase==='idle';
 }
 
 // Overall workflow milestones, not a measurement of bytes written to flash.
@@ -75,4 +75,27 @@ export function simulationProgress(elapsedMs:number){
  const percent=Math.min(100,Math.floor(elapsed/100));
  const completed=percent>=100?4:percent>=90?3:percent>=80?2:percent>=60?1:0;
  return {percent,completed,current:completed===4?-1:completed,label:completed===4?'시뮬레이션 처리 완료':['펌웨어 전송','공유기 처리 대기','네트워크 자동 복원','공유기 웹사이트 확인'][completed]};
+}
+
+// Action guards are used by the actual UI handlers, not just by button rendering.
+export type ActionState = {native:boolean; demo:boolean; busy:boolean; firmwareBusy:boolean; networkBlocked:boolean};
+export function canSwitchMode(a:ActionState):boolean {
+  return a.native && !a.busy && !a.firmwareBusy && !a.networkBlocked;
+}
+export function canPrepareFirmware(s:Wizard,a:ActionState,preparing:boolean):boolean {
+  return canSwitchMode(a) && !a.demo && s.consent && !!s.device && !preparing;
+}
+// Mark the attempt before invoking the action, including failed attempts. Reset only
+// when leaving the consent step (or when the UI explicitly clears the firmware).
+export function autoPrepareFirmware(s:Wizard,a:ActionState,ready:boolean,preparing:boolean,attempt:{current:string},prepare:()=>void):void {
+  if(s.step!==1||!s.consent){attempt.current='';return;}
+  if(ready||!canPrepareFirmware(s,a,preparing)||attempt.current===s.device)return;
+  attempt.current=s.device;
+  prepare();
+}
+export function canStartTransfer(s:Wizard,device:Device|undefined,status:NetworkStatus|null,peer:string,confirmed:boolean,ready:boolean,active:boolean,a:ActionState,ledConfirmed:boolean,hasRequest:boolean):boolean {
+  return a.native && !a.demo && !a.busy && !a.firmwareBusy && ledConfirmed && hasRequest && canTransfer(s,device,status,peer,confirmed,ready,active);
+}
+export function canStartNetworkApply(s:Wizard,devices:Device[],adapters:Adapter[],status:NetworkStatus|null,a:ActionState,ready:boolean):boolean {
+  return a.native && !a.busy && !a.firmwareBusy && ready && canApplyNetwork(s,devices,adapters,a.demo,status,s.connected);
 }
