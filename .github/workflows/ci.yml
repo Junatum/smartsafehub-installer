@@ -2,85 +2,98 @@ name: Installer CI
 
 on:
   push:
+    branches: [develop, main, production]
+    tags: ['*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      full:
+        description: Run all native platform tests and release builds
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
+# Supersede stale branch/PR runs, but never cancel an explicit release check.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && github.run_id || 'quick' }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && github.ref_type != 'tag' }}
+
 jobs:
-  engine:
-    runs-on: ubuntu-latest
+  quick:
+    name: Quick CI (frontend and engine)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test -p installer-engine
-
-  windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v7
-
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-
+          cache: npm
+          cache-dependency-path: package-lock.json
       - uses: dtolnay/rust-toolchain@stable
-
-      - name: Install dependencies
-        run: npm install --no-audit --no-fund
-
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-workspace-crates: 'false'
+      - run: npm ci --no-audit --no-fund
       - run: npm test
+      - run: cargo test --locked -p installer-engine
+      # Full CI builds the frontend via the native Tauri build hook instead.
+      - name: Type-check and build frontend (Quick CI only)
+        if: ${{ github.ref_type != 'tag' && !(github.event_name == 'workflow_dispatch' && inputs.full) }}
+        run: npm run build
 
+  windows-network:
+    name: Windows network safety (mock)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
       - name: Mock Windows network transactions (no real NIC changes)
         shell: powershell
         run: .\tests\network-windows.ps1
 
-      - run: npm run build
-
-      - run: cargo test -p smartsafehub-installer
-
-      - run: npm run build:windows
-
-      - name: Verify embedded release UAC manifest
-        shell: powershell
-        run: .\tests\uac-manifest.ps1 -Executable target/release/smartsafehub-installer.exe
-
-  unix:
+  full:
+    name: Full CI (${{ matrix.os }})
+    if: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.full) }}
+    needs: [quick, windows-network]
     strategy:
       fail-fast: false
       matrix:
         include:
+          - os: windows-latest
+            script: build:windows
           - os: macos-15
             script: build:macos
           - os: macos-15-intel
             script: build:macos
           - os: ubuntu-24.04
             script: build:linux
-
     runs-on: ${{ matrix.os }}
-    
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-
+          cache: npm
+          cache-dependency-path: package-lock.json
       - uses: dtolnay/rust-toolchain@stable
-
       - name: Linux Tauri build dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev iproute2 iputils-ping pkexec xdg-utils
-
-      - run: npm install --no-audit --no-fund
-
-      - run: npm test
-
-      - run: npm run build
-
-      - run: cargo test -p smartsafehub-installer
-
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-workspace-crates: 'false'
+          key: ${{ matrix.os }}
+      - run: npm ci --no-audit --no-fund
+      # The Tauri beforeBuildCommand creates dist once; reuse it for Rust tests.
       - run: npm run ${{ matrix.script }}
+      - run: cargo test --locked -p smartsafehub-installer
+      - name: Verify embedded release UAC manifest
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: .\tests\uac-manifest.ps1 -Executable target/release/smartsafehub-installer.exe

@@ -4,6 +4,15 @@
 
 Node.js 24.x, npm 및 Rust stable을 사용한다. nvm 사용 시 `nvm install`, `nvm use`로 `.nvmrc`를 적용하고 `node -v`로 확인한다. CI는 `.nvmrc`를 읽는다. npm은 `engine-strict=true`와 `engines.node`로 다른 Node.js 메이저 버전에서의 의존성 설치를 거부한다. Node.js 24의 기본 TypeScript 타입 제거 기능을 사용하므로 `npm test`에 실험적 플래그가 필요하지 않다.
 
+## CI 실행 정책 (0.1.23)
+
+- Quick CI: `develop`, `main`, `production` 브랜치 push 및 모든 PR에서 실행한다. 다른 작업 브랜치는 PR을 열면 검증되며, PR이 없는 경우에는 Actions에서 수동 실행할 수 있다. 통합 브랜치 간 PR은 merge 결과를 별도로 검사할 수 있다.
+- Full CI: 모든 태그 push 또는 Actions → Installer CI → Run workflow에서 `full`을 선택(기본값)하면 실행한다. `full`을 해제하면 Quick CI만 실행한다. 배포 전에는 동일한 커밋에서 Full CI가 성공해야 한다.
+- Quick CI는 Ubuntu에서 Node 테스트 및 공통 Rust 엔진 테스트, 프론트엔드 타입 검사/빌드를 수행한다. Windows의 PowerShell 네트워크 모의 테스트는 모든 실행에서 유지한다.
+- Full CI는 공통 테스트 통과 후 Windows x64, macOS ARM64/Intel, Ubuntu x64의 기본 Release 빌드와 네이티브 Rust 테스트를 실행한다. 프론트엔드는 Tauri 빌드 훅으로 플랫폼별 한 번만 빌드하고 생성된 dist를 네이티브 테스트에 재사용한다. Windows Release UAC 매니페스트 검증을 유지한다.
+- npm 다운로드 및 Rust 의존성 컴파일 캐시를 사용하고 `npm ci`, `cargo test --locked`로 잠금 파일을 준수한다. 동일 브랜치/PR의 오래된 일반 CI는 취소하되 수동 실행과 태그 검증은 취소하지 않는다. 배포용 결과물은 업로드하지 않는다.
+- 네이티브 코드, 네트워크 변경 로직 또는 Tauri 설정을 수정한 경우에는 PR 검토 중에도 Full CI를 수동 실행한다. 일반 CI 성공만으로 네이티브 호환성을 보장하지 않는다. 실물 검증은 기존 지침대로 별도로 수행한다.
+
 ## Architecture
 
 - `src/`: Preact UI, `model.ts`의 순수 상태 전이, 브라우저 시뮬레이션.
