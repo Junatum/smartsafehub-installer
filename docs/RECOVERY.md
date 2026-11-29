@@ -1,4 +1,4 @@
-# ipTIME recovery discovery & firmware transport (0.1.20)
+# ipTIME recovery discovery & firmware transport (0.1.22)
 
 **Not a consumer release.** Use spare hardware and an isolated, directly connected physical Ethernet adapter on Windows, macOS or Linux. Do not use a production router or a remotely administered PC. Restore prior network journals before testing. The default executable supports transfer for both supported models after explicit confirmation. Do not distribute before hardware validation. One successful AX3000SM installation on macOS (0.1.12, 2026-11-29) and successful RESET countdown were reported by the operator; repeatability, cleanup and other platforms remain to be validated.
 

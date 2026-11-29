@@ -38,7 +38,7 @@ struct Manifest {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FirmwareInfo {
-    pub device_code: String, pub version: String, pub filename: String,
+    pub device_code: String, pub version: String, pub build_id: String, pub filename: String,
     pub size_bytes: usize, pub expires_at: u64, pub sha256: String,
 }
 // Fields private: only successful verification can construct this type.
@@ -46,7 +46,7 @@ pub struct VerifiedFirmware { manifest: Manifest, bytes: Vec<u8> }
 impl VerifiedFirmware {
     pub fn info(&self) -> FirmwareInfo {
         let m = &self.manifest;
-        FirmwareInfo { device_code: m.device_code.clone(), version: m.version.clone(), filename: m.filename.clone(), size_bytes: m.size_bytes, expires_at: m.expires_at, sha256: m.sha256.clone() }
+        FirmwareInfo { device_code: m.device_code.clone(), version: m.version.clone(), build_id: m.build_id.clone(), filename: m.filename.clone(), size_bytes: m.size_bytes, expires_at: m.expires_at, sha256: m.sha256.clone() }
     }
     /// Transport must use this method, not an unverified path or UI value.
     /// No IPC exposes these bytes; model and expiry are checked again before use.

@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {initial,canNext,next,autoAdapter,connectedAdapters,demoAdapters,demoDevices,simulationProgress,canConfirmInstallation,installationProgress} from '../src/model.ts';
+import {addDiagnostic,diagnosticCodes} from '../src/diagnostics.ts';
+const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+test('설치 준비는 검증된 펌웨어가 있어야 진행하고 자동 실패는 무한 재시도하지 않는다',()=>{
+ const s={...initial(),step:1,device:demoDevices[0].code,consent:true};
+ for(const demo of [true,false]){
+  assert.equal(canNext(s,demoDevices,[],demo,false),false);
+  assert.equal(next(s,demoDevices,[],demo,false).step,1);
+  assert.equal(canNext(s,demoDevices,[],demo,true),true);
+  assert.equal(canNext({...s,consent:false},demoDevices,[],demo,true),false);
+ }
+ const app=read('src/main.tsx');assert.match(app,/autoAttempt.current===state.device\)return/);assert.match(app,/autoAttempt.current=state.device;void prepareFirmware\(\)/);
+ assert.match(app,/action==='apply'&&\(!firmwareReady/);assert.match(app,/\!native\|\|demo\|\|busy\|\|firmwareBusy/);
+});
+test('연결된 유선 장치가 하나일 때만 자동 선택하고 사용자 직결 동의는 별도 유지한다',()=>{
+ const a=demoAdapters[0],b={...a,index:2};
+ assert.equal(autoAdapter([a,{...b,status:'Down'}]),a.index);
+ assert.equal(autoAdapter([a,b]),null);assert.equal(autoAdapter([{...a,mac:''}]),null);assert.equal(autoAdapter([]),null);
+ assert.deepEqual(connectedAdapters([a,{...b,status:'Disabled'}]),[a]);
+ const s={...initial(),step:2,adapter:a.index};assert.equal(canNext(s,demoDevices,[a],false,true),false);
+ const app=read('src/main.tsx');assert.match(app,/chooseAdapter\(s,autoAdapter\(list\)\)/);assert.match(app,/임시 네트워크 변경과 일시적인 인터넷 단절에 동의합니다/);
+ assert.doesNotMatch(app,/checked=\{netConfirmed\}/);assert.match(app,/checked=\{flashConfirmed\}/);
+});
+test('자동 설치 결과는 정확히 일치하고 복원된 경우만 인정하며 불일치는 수동 입력으로 우회하지 않는다',()=>{
+ const net={pending:false,elevated:true,supported:true};const report={expectedVersion:'1.0.0',expectedModel:'iptime-ax3000sm',expectedSha256:'a'.repeat(64),peerMac:'02-22-33-44-55-66',networkRestored:true,observation:'shell_ready',detail:'',identity:'match'};
+ assert.equal(canConfirmInstallation(report,net,'','',false),true);
+ assert.equal(canConfirmInstallation({...report,observation:'no_http'},net,'','',false),false);
+ assert.equal(canConfirmInstallation({...report,networkRestored:false},net,'','',false),false);
+ assert.equal(canConfirmInstallation(report,{...net,pending:true},'','',false),false);
+ assert.equal(canConfirmInstallation({...report,identity:'mismatch'},net,report.expectedModel,report.expectedVersion,true),false);
+ assert.equal(canConfirmInstallation({...report,identity:'unavailable'},net,report.expectedModel,report.expectedVersion,true),true);
+ assert.ok(installationProgress({acknowledged:100,total:100},{stage:'checking',remaining:0},'acked',{...report,identity:'mismatch'},net).percent<100);
+ const engine=read('engine/src/boot.rs'),boot=read('src-tauri/src/boot.rs'),network=read('src-tauri/src/network.rs');
+ assert.match(engine,/MAX_IDENTITY: usize = 2048/);assert.match(engine,/info.device_code == model && info.build_id == build_id/);assert.match(engine,/serde\(deny_unknown_fields\)/);
+ assert.match(boot,/identity!="unavailable" \|\| report.identity!="mismatch"/);assert.match(network,/boot_source\(req,mac\)\?!=Some\(source\)/);
+});
+test('진단 정보는 고정 이벤트와 제한된 상대 시간만 저장한다',()=>{
+ let events=[];events=addDiagnostic(events,'firmware_start',1.5);events=addDiagnostic(events,'firmware_start',2);
+ assert.deepEqual(events,[{code:'firmware_start',elapsedMs:1}]);assert.equal(addDiagnostic(events,'secret',3),events);assert.equal(addDiagnostic(events,'firmware_ready',NaN),events);
+ for(let i=0;i<300;i++)events=addDiagnostic(events,i%2?'probe_start':'probe_found',i);assert.equal(events.length,256);
+ const native=read('src-tauri/src/diagnostics.rs'),app=read('src/main.tsx');assert.match(native,/deny_unknown_fields/);assert.match(native,/create_new\(true\)/);assert.match(native,/events.len\(\)<=256/);assert.match(native,/app_data_dir\(\)/);
+ assert.match(app,/events:diagnostics.current/);assert.doesNotMatch(app.slice(app.indexOf('async function saveDiagnostics'),app.indexOf('const [simDownload')),/netError|firmwareError|peerMac|sha256/);
+ assert.equal(new Set(diagnosticCodes).size,diagnosticCodes.length);
+});
+test('시뮬레이션은 가상 진행 완료 전 다음으로 이동하지 않고 복구 가이드가 실제 조회를 호출하지 않는다',()=>{
+ const s={...initial(),step:4};for(const ms of [0,1000,6000,8000,9000,9999])assert.ok(simulationProgress(ms).percent<100);
+ assert.equal(simulationProgress(10000).percent,100);assert.equal(simulationProgress(10000).completed,4);
+ assert.equal(canNext(s,demoDevices,[],true,true,false),false);assert.equal(canNext(s,demoDevices,[],true,true,true),true);assert.equal(canNext(s,demoDevices,[],false,true,true),false);
+ const guide=read('src/RecoveryGuide.tsx');assert.match(guide,/if\(!isWatching\|\|demo\)return/);assert.match(guide,/simulatedLink/);assert.match(guide,/RecoveryIllustration/);
+ assert.match(read('src/main.tsx'),/가상 펌웨어 준비 진행률/);
+});
+
+test('설치 확인은 제품 버전 대신 검증된 매니페스트 빌드 ID를 ROM API와 대조한다',()=>{
+ const engine=read('engine/src/boot.rs'),firmware=read('engine/src/firmware.rs'),boot=read('src-tauri/src/boot.rs'),network=read('src-tauri/src/network.rs');
+ assert.match(engine,/192\.168\.1\.1\/cgi-bin\/smartsafehub-install-status/);assert.match(engine,/info.schema != 2/);
+ assert.match(firmware,/build_id: m.build_id.clone\(\)/);assert.match(boot,/expected_build_id:info.build_id.clone\(\)/);
+ assert.match(boot,/probe_identity\(source,&request.model,&info.build_id\)/);assert.match(boot,/&report.expected_build_id/);assert.match(network,/probe_identity\(source,&req.model,build_id\)/);
+});

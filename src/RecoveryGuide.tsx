@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { invoke } from '@tauri-apps/api/core';
 import type { Adapter } from './model.ts';
 import { idleGuide, startGuide, manualGuide, observeLink, tickGuide, selectedLink, watching } from './recovery-guide.ts';
+import { RecoveryIllustration } from './RecoveryIllustration.tsx';
+import type { DiagnosticCode } from './diagnostics.ts';
 import type { Guide, Link } from './recovery-guide.ts';
 
 const POLL_MS=500;
 
-export function RecoveryGuide({adapter,busy,ready,onReady}:{adapter:Adapter;busy:boolean;ready:boolean;onReady:(v:boolean)=>void}){
+export function RecoveryGuide({adapter,busy,ready,onReady,demo=false,onDiagnostic}:{adapter:Adapter;busy:boolean;ready:boolean;onReady:(v:boolean)=>void;demo?:boolean;onDiagnostic?:(code:DiagnosticCode)=>void}){
   const [guide,setGuide]=useState(idleGuide),[link,setLink]=useState<Link>('unknown'),[soundFailed,setSoundFailed]=useState(false);
   const current=useRef<Guide>(guide),audio=useRef<AudioContext|null>(null),played=useRef(false),generation=useRef(0);
   const inFlight=useRef(false);
@@ -31,7 +33,7 @@ export function RecoveryGuide({adapter,busy,ready,onReady}:{adapter:Adapter;busy
     return ()=>window.clearInterval(timer);
   },[isRunning]);
   useEffect(()=>{
-    if(!isWatching)return;
+    if(!isWatching||demo)return;
     let disposed=false,timer:number|undefined;
     async function poll(){
       if(disposed||!watching(current.current))return;
@@ -49,7 +51,15 @@ export function RecoveryGuide({adapter,busy,ready,onReady}:{adapter:Adapter;busy
     }
     void poll();
     return ()=>{disposed=true;if(timer!==undefined)window.clearTimeout(timer);};
-  },[isWatching,adapter]);
+  },[isWatching,adapter,demo]);
+  useEffect(()=>{onDiagnostic?.(`reset_${guide.phase.replace('-','_')}` as DiagnosticCode);},[guide.phase]);
+  function simulatedLink(value:Link){
+    if(!demo||!watching(current.current))return;
+    const now=performance.now();
+    setLink(value);
+    // The user explicitly simulates a stable edge; the real countdown still uses monotonic time.
+    update(observeLink(observeLink(current.current,value,now-(value==='down'?1000:500)),value,now));
+  }
   useEffect(()=>{
     if(guide.phase!=='done'||played.current)return;
     played.current=true;
@@ -70,10 +80,12 @@ export function RecoveryGuide({adapter,busy,ready,onReady}:{adapter:Adapter;busy
   useEffect(()=>()=>{generation.current++;const ctx=audio.current;audio.current=null;if(ctx)void ctx.close().catch(()=>{});},[]);
   return <section class={`info recovery-guide ${ready?'guide-confirmed':''}`} aria-label="복구 모드 전원 감지">
     <strong>전원 연결 및 RESET 안내</strong>
-    <p class="muted">LAN 케이블과 USB 어댑터는 연결한 채 유지하세요.</p>
+    <p class="muted">{demo?'실제 장비를 조작하지 않는 연습입니다.':'LAN 케이블과 USB 어댑터는 연결한 채 유지하세요.'}</p>
+    {!ready&&guide.phase!=='countdown'&&guide.phase!=='timeout'&&<RecoveryIllustration phase={guide.phase}/>}
     {guide.phase==='idle'&&<div class="guide-status"><h2>전원 감지를 시작해 주세요</h2><p>시작한 뒤 공유기 전원을 분리하면 다음 안내가 표시됩니다.</p><button class="primary" disabled={busy} onClick={()=>begin(false)}>자동 감지 시작</button></div>}
     {guide.phase==='wait-off'&&<div class="guide-status" role="status"><h2>공유기 전원을 꺼주세요</h2><p>전원 케이블만 분리하세요. 유선 연결 해제를 기다리고 있습니다.</p></div>}
     {guide.phase==='wait-on'&&<div class="guide-status" role="status"><h2>RESET 버튼을 누른 채 전원을 연결하세요</h2><p>버튼을 계속 누르고 계세요. 유선 연결이 감지되면 10초 카운트다운이 시작됩니다.</p></div>}
+    {demo&&isWatching&&<button class="primary" onClick={()=>simulatedLink(guide.phase==='wait-off'?'down':'up')}>{guide.phase==='wait-off'?'전원 분리 체험':'RESET 누른 채 전원 연결 체험'}</button>}
     {isWatching&&<p class="muted" role="status">유선 연결: {link==='up'?'연결됨':link==='down'?'연결 끊김':'확인 중 또는 감지 불가'}</p>}
     {guide.phase==='countdown'&&<div class="guide-status"><div class="guide-count" aria-label={`${guide.remaining}초 남음`}>{String(guide.remaining).padStart(2,'0')}<small>초</small></div><progress max={10} value={10-guide.remaining} aria-label="RESET 유지 시간"/><h2>RESET 버튼을 계속 누르세요</h2><p>10초가 지나면 알림음이 울립니다. CPU LED도 확인하세요.</p></div>}
     {guide.phase==='timeout'&&<div class="guide-status" role="status"><h2>유선 연결 변화를 확인하지 못했습니다</h2><p>LAN 활성화가 늦을 수 있습니다. 전원 연결을 직접 확인한 뒤 수동 카운트다운을 이용하거나 자동 감지를 다시 시작하세요.</p></div>}
@@ -81,6 +93,6 @@ export function RecoveryGuide({adapter,busy,ready,onReady}:{adapter:Adapter;busy
     {soundFailed&&<p class="muted" role="status">알림음을 재생할 수 없습니다. 화면의 완료 안내를 확인하세요.</p>}
     {guide.phase!=='countdown'&&guide.phase!=='done'&&<button class="subtle" disabled={busy} onClick={()=>begin(true)}>전원 연결 확인 · 수동 10초 시작</button>}
     {guide.phase!=='idle'&&<button class="subtle guide-reset" disabled={busy} onClick={cancel}>안내 다시 시작</button>}
-    {guide.phase==='done'&&<label class="check"><input type="checkbox" disabled={busy} checked={ready} onChange={e=>onReady(e.currentTarget.checked)}/>CPU LED의 복구 모드 상태를 직접 확인하고 RESET 버튼을 놓았습니다.</label>}
+    {guide.phase==='done'&&<label class="check"><input type="checkbox" disabled={busy} checked={ready} onChange={e=>onReady(e.currentTarget.checked)}/>{demo?'가상의 CPU LED 확인을 완료했습니다.':'CPU LED의 복구 모드 상태를 직접 확인하고 RESET 버튼을 놓았습니다.'}</label>}
   </section>;
 }

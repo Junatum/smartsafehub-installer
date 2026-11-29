@@ -46,9 +46,40 @@ fn probe_url(client: &Client, url: &str) -> Evidence {
     if response.take(MAX_HTML as u64 + 1).read_to_end(&mut body).is_err() { return Evidence::NoResponse; }
     if shell(&body) { Evidence::SmartSafeHubShell } else { Evidence::OtherPage }
 }
+// Optional, versioned router-side API. A response is local observation, not attestation.
+const IDENTITY_URL: &str = "http://192.168.1.1/cgi-bin/smartsafehub-install-status";
+const MAX_IDENTITY: usize = 2048;
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Identity { schema: u8, device_code: String, build_id: String }
+fn identity_response(body: &[u8], model: &str, build_id: &str) -> &'static str {
+    if body.len() > MAX_IDENTITY { return "unavailable"; }
+    let Ok(info) = serde_json::from_slice::<Identity>(body) else { return "unavailable"; };
+    if info.schema != 2 || info.device_code.is_empty() || info.device_code.len()>64 || info.build_id.is_empty() || info.build_id.len()>128 || matches!(info.build_id.as_str(), "." | "..") || !info.build_id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) { return "unavailable"; }
+    if info.device_code == model && info.build_id == build_id { "match" } else { "mismatch" }
+}
+pub fn probe_identity(source: Ipv4Addr, model: &str, build_id: &str) -> &'static str {
+    if source == TARGET || source.octets()[..3] != TARGET.octets()[..3] || matches!(source.octets()[3], 0 | 255) { return "unavailable"; }
+    let Ok(client) = Client::builder().no_proxy().redirect(Policy::none())
+        .local_address(std::net::IpAddr::V4(source)).connect_timeout(Duration::from_secs(2)).timeout(Duration::from_secs(3)).build() else { return "unavailable"; };
+    let Ok(response) = client.get(IDENTITY_URL).header("Accept-Encoding", "identity").header("Cache-Control", "no-cache").send() else { return "unavailable"; };
+    if response.status()!=reqwest::StatusCode::OK || !response.headers().get("content-type").and_then(|v|v.to_str().ok()).is_some_and(|v|v.split(';').next().is_some_and(|s|s.trim().eq_ignore_ascii_case("application/json"))) || response.headers().get("content-encoding").is_some_and(|v|v.as_bytes()!=b"identity") || response.content_length().is_some_and(|n|n>MAX_IDENTITY as u64) { return "unavailable"; }
+    let mut body=Vec::new();
+    if response.take(MAX_IDENTITY as u64+1).read_to_end(&mut body).is_err(){return "unavailable";}
+    identity_response(&body,model,build_id)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn identity_requires_exact_model_build_and_schema() {
+        let valid=br#"{"schema":2,"device_code":"iptime-ax3000sm","build_id":"build-1"}"#;
+        assert_eq!(identity_response(valid,"iptime-ax3000sm","build-1"),"match");
+        assert_eq!(identity_response(valid,"iptime-ax3000se","build-1"),"mismatch");
+        assert_eq!(identity_response(valid,"iptime-ax3000sm","build-2"),"mismatch");
+        assert_eq!(identity_response(br#"{"schema":1,"device_code":"iptime-ax3000sm","firmware_version":"1.0.0"}"#,"iptime-ax3000sm","build-1"),"unavailable");
+        assert_eq!(identity_response(b"{}","iptime-ax3000sm","build-1"),"unavailable");
+        assert_eq!(identity_response(&vec![b'x';MAX_IDENTITY+1],"iptime-ax3000sm","build-1"),"unavailable");
+    }
     #[test] fn fixed_path_fallback_preserves_best_observation() {
         use Evidence::*;
         assert_eq!(merge_evidence(Redirect, SmartSafeHubShell), SmartSafeHubShell);

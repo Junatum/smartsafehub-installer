@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {initial,canNext,next,chooseDevice,chooseAdapter,demoDevices,demoAdapters} from '../src/model.ts';
-const advance=(s,demo=true)=>next(s,demoDevices,demoAdapters,demo);
+const advance=(s,demo=true)=>next(s,demoDevices,demoAdapters,demo,true,true);
 test('selection, consent, connected adapter and recovery are required',()=>{
  let s=initial(); assert.equal(advance(s).step,0);
  s=chooseDevice(s,'iptime-a3004t'); assert.equal(advance(s).step,0);

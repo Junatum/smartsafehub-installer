@@ -8,11 +8,13 @@ use std::{sync::Mutex, time::{Duration, Instant}};
 #[serde(rename_all = "camelCase")]
 pub struct Report {
     pub expected_version: String,
+    pub expected_build_id: String,
     pub expected_model: String,
     pub expected_sha256: String,
     pub peer_mac: String,
     pub network_restored: bool,
     pub observation: &'static str,
+    pub identity: &'static str,
     pub detail: String,
 }
 #[derive(Clone)]
@@ -37,7 +39,7 @@ fn remember(request: &Request, mac: &str, report: &Report) {
 pub fn complete(session: &RecoverySession<'_>, request: &Request, mac: &str,
     info: &installer_engine::firmware::FirmwareInfo,
     progress: impl Fn(&'static str, u64)) -> Report {
-    let mut report = Report { expected_version:info.version.clone(), expected_model:request.model.clone(), expected_sha256:info.sha256.clone(), peer_mac:mac.into(), network_restored:false, observation:"restore_failed", detail:String::new() };
+    let mut report = Report { expected_version:info.version.clone(), expected_build_id:info.build_id.clone(), expected_model:request.model.clone(), expected_sha256:info.sha256.clone(), peer_mac:mac.into(), network_restored:false, observation:"restore_failed", identity:"unavailable", detail:String::new() };
     // The last ACK is not a flash-complete signal. No close, restore or new transfer
     // may occur during this conservative settling interval (network lock is held).
     settle("settling", &progress);
@@ -62,6 +64,9 @@ pub fn complete(session: &RecoverySession<'_>, request: &Request, mac: &str,
                 consecutive=if previous_source==Some(source) { consecutive+1 } else {1};
                 previous_source=Some(source);
                 if consecutive>=2 {
+                    let identity=boot::probe_identity(source,&request.model,&info.build_id);
+                    if !matches!(session.boot_source(mac),Ok(Some(s)) if s==source) {consecutive=0;continue;}
+                    report.identity=identity;
                     report.observation="shell_ready";
                     report.detail.clear();
                     remember(request,mac,&report);
@@ -92,6 +97,9 @@ pub fn recheck() -> Result<Report,String> {
     }
     let mut report=context.report;
     report.network_restored=true;
+    let identity=network::check_boot_identity(&context.request,&context.mac,&report.expected_build_id)?;
+    // A known mismatch cannot silently become manual success if the endpoint disappears.
+    if identity!="unavailable" || report.identity!="mismatch" {report.identity=identity;}
     report.observation="shell_ready";
     report.detail.clear();
     remember(&context.request,&context.mac,&report);

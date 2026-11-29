@@ -61,3 +61,10 @@ main{padding:14px 22px}h1{font-size:24px;margin-bottom:4px}p{line-height:1.4;mar
  .shell[data-mode="simulation"] .device.selected,.shell[data-mode="simulation"] .adapter.selected{background:#28344e;border-color:#8197d4;color:#e1eaff}
 }
 @media(max-width:700px){.mode-controls{gap:5px}.mode-indicator{padding:4px 7px;gap:5px}.mode-switch{padding-inline:7px;font-size:12px}.mode-switch svg{display:none}.brand{gap:7px}.brand strong{font-size:19px}}
+
+/* Recovery illustrations are intentionally schematic, with actual port labels checked on the device. */
+.recovery-illustration{display:block;width:180px;height:62px;margin:4px auto;color:inherit}.guide-highlight{stroke:#087e76;stroke-width:3}.guide-confirmed .recovery-illustration{display:none}
+.footer-tools{display:flex;align-items:center;justify-content:center;gap:10px;min-width:0}.diagnostic-button{color:inherit;background:transparent;border:0;font-size:12px;padding:5px;text-decoration:underline}.footer-tools small{white-space:nowrap}
+.shell[data-mode="simulation"] progress{accent-color:#405ba5}
+@media(prefers-color-scheme:dark){.guide-highlight{stroke:#7de1cc}.shell[data-mode="simulation"] progress{accent-color:#8197d4}}
+@media(max-height:650px){.recovery-illustration{height:48px;width:140px}.footer-tools{gap:5px}}

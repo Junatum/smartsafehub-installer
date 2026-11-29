@@ -8,20 +8,22 @@ export const demoAdapters: Adapter[] = [{index:1,name:'이더넷 (예시)',descr
 export const steps = ['공유기 선택','설치 준비','연결 확인','복구 모드','펌웨어 전송','마침'] as const;
 export type Wizard = {step:number; device:string; consent:boolean; adapter:number|null; connected:boolean; recovery:boolean};
 export const initial = (): Wizard => ({step:0,device:'',consent:false,adapter:null,connected:false,recovery:false});
-export function canNext(s: Wizard, devices: Device[], adapters: Adapter[], demo: boolean): boolean {
+export function canNext(s: Wizard, devices: Device[], adapters: Adapter[], demo: boolean, firmwareReady=false, simulationDone=false): boolean {
   switch(s.step) {
     case 0: return devices.some(d=>d.code===s.device);
-    case 1: return s.consent;
+    case 1: return s.consent && firmwareReady;
     case 2: return s.connected && adapters.some(a=>a.index===s.adapter && a.status.toLowerCase()==='up');
     case 3: return demo && s.recovery; // Native transfer uses a separate explicit guarded action.
-    case 4: return demo;
+    case 4: return demo && simulationDone;
     default:return false;
   }
 }
-export function next(s: Wizard, devices: Device[], adapters: Adapter[], demo: boolean): Wizard {
-  return canNext(s,devices,adapters,demo)?{...s,step:s.step+1}:s;
+export function next(s: Wizard, devices: Device[], adapters: Adapter[], demo: boolean, firmwareReady=false, simulationDone=false): Wizard {
+  return canNext(s,devices,adapters,demo,firmwareReady,simulationDone)?{...s,step:s.step+1}:s;
 }
 export function chooseDevice(s: Wizard, code:string): Wizard {return {...initial(),step:s.step,device:code};}
+export function connectedAdapters(adapters:Adapter[]):Adapter[]{return adapters.filter(a=>a.status.toLowerCase()==='up'&&!!a.guid&&!!a.mac);}
+export function autoAdapter(adapters:Adapter[]):number|null{const eligible=connectedAdapters(adapters);return eligible.length===1?eligible[0].index:null;}
 export function chooseAdapter(s: Wizard, index:number|null): Wizard {return {...s,adapter:index,connected:false,recovery:false};}
 
 export type NetworkStatus = {pending:boolean; elevated:boolean; supported:boolean; peerMac?:string|null};
@@ -38,9 +40,9 @@ export function canTransfer(s:Wizard, device:Device|undefined, status:NetworkSta
   return s.step===3 && s.consent && s.connected && active && firmwareReady && confirmed && device?.code===s.device && device.transferSupported===true && status?.pending===true && status.elevated && status.supported && /^([0-9A-Fa-f]{2}-){5}[0-9A-Fa-f]{2}$/.test(peer);
 }
 
-export type BootReport = {expectedVersion:string; expectedModel:string; expectedSha256:string; peerMac:string; networkRestored:boolean; observation:string; detail:string};
+export type BootReport = {expectedVersion:string; expectedModel:string; expectedSha256:string; peerMac:string; networkRestored:boolean; observation:string; detail:string; identity?:string};
 export function canConfirmInstallation(report:BootReport|null, net:NetworkStatus|null, model:string, version:string, confirmed:boolean):boolean {
-  return !!report && net?.pending===false && model===report.expectedModel && version.trim()===report.expectedVersion && confirmed;
+  return !!report && net?.pending===false && report.identity!=='mismatch' && ((report.identity==='match' && report.networkRestored && report.observation==='shell_ready') || (model===report.expectedModel && version.trim()===report.expectedVersion && confirmed));
 }
 
 export function shouldAutoProbe(step:number,demo:boolean,active:boolean,net:NetworkStatus|null,ledConfirmed:boolean,busy:boolean,phase:string):boolean {
@@ -53,7 +55,8 @@ export function installationProgress(bytes:{acknowledged:number;total:number},bo
   const elapsed=1-Math.max(0,Math.min(1,boot.remaining/120));
   if(state==='acked'){
     if(net?.pending!==false)return {percent:80,completed:2,current:2,label:'네트워크 복원 확인 필요'};
-    if(report?.observation==='shell_ready')return {percent:100,completed:4,current:-1,label:'자동 처리 완료 · 실물 확인 필요'};
+    if(report?.identity==='mismatch')return {percent:99,completed:3,current:3,label:'모델 또는 펌웨어 불일치'};
+    if(report?.observation==='shell_ready')return {percent:100,completed:4,current:-1,label:report.identity==='match'?'자동 설치 확인 완료':'자동 처리 완료 · 실물 확인 필요'};
     return {percent:report?.observation==='restore_failed'?90:99,completed:3,current:3,label:'웹사이트 직접 확인 필요'};
   }
   if(state==='failed')return {percent:Math.min(59,Math.floor(fraction*60)),completed:0,current:-1,label:net?.pending===false?'전송 실패 · 네트워크 복원 완료':'전송 실패 · 복원 확인 필요'};
@@ -65,4 +68,11 @@ export function installationProgress(bytes:{acknowledged:number;total:number},bo
     case 'failure_restoring':return {percent:Math.min(59,Math.floor(fraction*60)),completed:0,current:2,label:'전송 실패 · 네트워크 자동 복원'};
     default:return {percent:Math.floor(fraction*60),completed:0,current:0,label:'펌웨어 전송'};
   }
+}
+
+export function simulationProgress(elapsedMs:number){
+ const elapsed=Math.max(0,elapsedMs);
+ const percent=Math.min(100,Math.floor(elapsed/100));
+ const completed=percent>=100?4:percent>=90?3:percent>=80?2:percent>=60?1:0;
+ return {percent,completed,current:completed===4?-1:completed,label:completed===4?'시뮬레이션 처리 완료':['펌웨어 전송','공유기 처리 대기','네트워크 자동 복원','공유기 웹사이트 확인'][completed]};
 }

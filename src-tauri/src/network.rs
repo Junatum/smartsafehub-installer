@@ -118,6 +118,16 @@ pub fn check_boot_target(req: &Request, mac: &str) -> Result<bool,String> {
     Ok(boot_source(req,mac)? == Some(source))
 }
 
+/// Read-only identity probe guarded by the same adapter, route and MAC checks.
+pub fn check_boot_identity(req: &Request, mac: &str, build_id: &str) -> Result<&'static str,String> {
+    let _guard=OPERATION.try_lock().map_err(|_| "다른 네트워크 작업이 진행 중입니다.".to_string())?;
+    if CLOSING.load(Ordering::SeqCst) { return Err("프로그램 종료 중입니다.".into()); }
+    let Some(source)=boot_source(req,mac)? else { return Err("공유기 연결 확인 실패".into()); };
+    let identity=installer_engine::boot::probe_identity(source,&req.model,build_id);
+    if boot_source(req,mac)?!=Some(source) {return Err("공유기 연결이 변경되었습니다.".into());}
+    Ok(identity)
+}
+
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub fn close() -> Result<(),String> {
     let _guard = OPERATION.try_lock().map_err(|_| "네트워크 또는 펌웨어 전송이 진행 중입니다. 완료될 때까지 기다려 주세요.".to_string())?;
