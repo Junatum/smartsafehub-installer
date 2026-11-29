@@ -39,3 +39,23 @@ main{padding:14px 22px}h1{font-size:24px;margin-bottom:4px}p{line-height:1.4;mar
 .install-stages{gap:6px;margin:10px 0;grid-template-columns:repeat(2,minmax(0,1fr))}.result-columns .install-stages{grid-template-columns:1fr}.install-progress progress{margin:8px 0 4px}.install-stage small{flex:none}.install-stage span{width:23px;height:23px}.confirmation-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.confirmation-fields label{min-width:0}.confirmation-fields input,.confirmation-fields select{display:block;width:100%;min-width:0;max-width:100%;font:inherit;margin-top:4px;padding:5px}.finish{padding:12px 0}.finish-icon{width:56px;height:56px;font-size:32px;margin-bottom:12px}.finish-next{margin:12px auto 0}.firmware-ready{margin:6px 0;padding:6px 9px}.info details summary{cursor:pointer;margin:5px 0}
 @media(max-width:820px){.compact-columns,.adapter-grid,.install-stages{grid-template-columns:1fr}.shell{padding:12px 18px}main{padding:14px 16px}}
 @media(max-height:650px){.shell{padding-block:10px;gap:8px}main{padding-block:12px}.info{padding-block:9px;margin-block:7px}.check{margin-block:8px}}
+
+/* Mode is explicit in text and icon, not just color. Keep the header compact. */
+.mode-controls{display:flex;align-items:center;justify-content:flex-end;gap:8px;min-width:0}
+.mode-indicator{display:flex;align-items:center;gap:8px;padding:5px 10px;border:1px solid #a9d5ca;border-radius:8px;background:#e6f3ef;color:#185e52;white-space:nowrap}
+.mode-indicator svg{width:20px;height:20px;flex:none}.mode-indicator span{display:grid;gap:1px}.mode-indicator small{font-size:10px;line-height:1.15}.mode-indicator strong{font-size:13px;line-height:1.25}
+.mode-switch{display:flex;align-items:center;justify-content:center;gap:6px;font-size:13px;white-space:nowrap;padding-inline:10px}.mode-switch svg{width:15px;height:15px;flex:none}
+.shell[data-mode="simulation"] .mode-indicator,.shell[data-mode="simulation"] .notice{background:#e9eefc;border-color:#bdc9ef;color:#364d91}
+.shell[data-mode="simulation"] .notice span{color:#364d91}
+.shell[data-mode="simulation"] .step.current,.shell[data-mode="simulation"] .step.done{color:#405ba5}
+.shell[data-mode="simulation"] .step.current span,.shell[data-mode="simulation"] .step.done span,.shell[data-mode="simulation"] .primary{background:#405ba5;border-color:#405ba5;color:#fff}
+.shell[data-mode="simulation"] .device.selected,.shell[data-mode="simulation"] .adapter.selected{border-color:#526fbb;background:#edf1fc}
+.shell[data-mode="simulation"] .check input{accent-color:#405ba5}
+@media(prefers-color-scheme:dark){
+ .mode-indicator{background:#243e36;border-color:#42675b;color:#a3e8d7}
+ .shell[data-mode="simulation"] .mode-indicator,.shell[data-mode="simulation"] .notice{background:#28344e;border-color:#52658f;color:#d6e1ff}
+ .shell[data-mode="simulation"] .notice span,.shell[data-mode="simulation"] .step.current,.shell[data-mode="simulation"] .step.done{color:#bccdff}
+ .shell[data-mode="simulation"] .step.current span,.shell[data-mode="simulation"] .step.done span,.shell[data-mode="simulation"] .primary{background:#4a64ac;border-color:#4a64ac;color:#fff}
+ .shell[data-mode="simulation"] .device.selected,.shell[data-mode="simulation"] .adapter.selected{background:#28344e;border-color:#8197d4;color:#e1eaff}
+}
+@media(max-width:700px){.mode-controls{gap:5px}.mode-indicator{padding:4px 7px;gap:5px}.mode-switch{padding-inline:7px;font-size:12px}.mode-switch svg{display:none}.brand{gap:7px}.brand strong{font-size:19px}}

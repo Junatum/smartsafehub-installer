@@ -17,3 +17,5 @@
 - Keep installer navigation and footer actions visible within the WebView at minimum window size. Scroll long step content and network recovery notices in a shared middle region; reset its scroll position on step changes. Do not solve overflow by increasing the window height alone.
 
 - 기본 창(1160×720)에서는 정상 설치 단계의 주요 안내와 필수 조작을 스크롤 없이 볼 수 있도록 컴팩트하게 배치한다. 긴 오류, 상세 정보, 작은 창에서는 스크롤을 유지하고 안전 확인을 숨기지 않는다.
+
+- 실제 설치와 시뮬레이션은 현재 모드 문구, 아이콘, 색상 및 전환 대상이 명시된 버튼으로 구분한다. 시뮬레이션은 실제 설정 변경을 수행하지 않으며 진행 중 또는 네트워크 복원 대기 중 모드 전환 제한을 유지한다.

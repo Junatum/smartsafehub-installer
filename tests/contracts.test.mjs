@@ -89,3 +89,19 @@ test('실제 설치 및 시뮬레이션 안내는 하단 버튼 위에 고정하
  assert.match(ui,/실제 공유기와 PC 설정을 변경하지 않습니다/);
  assert.match(css,/\.shell>header,\.shell>\.notice,\.shell>nav,\.shell>footer\{flex:none/);
 });
+
+
+test('현재 모드와 전환 대상은 문구와 아이콘 및 색상으로 구분하고 안전한 전환 조건을 유지한다',()=>{
+ const ui=read('src/main.tsx'),css=read('src/style.css');
+ assert.ok(ui.includes(`data-mode={demo?'simulation':'install'}`));
+ assert.match(ui,/<div class="mode-indicator" role="status">[^\n]+현재 모드/);
+ assert.ok(ui.includes(`{demo?'시뮬레이션':'실제 설치'}`));
+ assert.ok(ui.includes(`{demo?'실제 설치로 전환':'시뮬레이션으로 전환'}`));
+ assert.match(ui,/class="subtle mode-switch" onClick=\{switchMode\} disabled=\{!native\|\|busy\|\|firmwareBusy\|\|networkBlocked\}/);
+ assert.match(ui,/async function switchMode\(\)\{if\(busy\|\|firmwareBusy\|\|networkBlocked\)return/);
+ assert.match(ui,/useState\(!native\)/);
+ assert.match(css,/\.shell\[data-mode="simulation"\] \.mode-indicator/);
+ assert.match(css,/\.shell\[data-mode="simulation"\] \.notice/);
+ assert.match(css,/\.shell\[data-mode="simulation"\] \.primary/);
+ assert.match(css,/@media\(prefers-color-scheme:dark\)[\s\S]*\.shell\[data-mode="simulation"\]/);
+});
