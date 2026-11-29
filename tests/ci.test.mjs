@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync,readdirSync} from 'node:fs';
+import {readFileSync,readdirSync,mkdtempSync,mkdirSync,writeFileSync,renameSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {planPaths,planEvent,gitChangedPaths} from '../.github/ci-plan.mjs';
 const root=new URL('../.github/workflows/',import.meta.url);
 const read=name=>readFileSync(new URL(name,root),'utf8');
 const ci=read('ci.yml');
@@ -21,8 +25,11 @@ test('Quick CI is the default for integration pushes and PRs; Full CI is opt-in 
  assert.deepEqual(readdirSync(root).filter(name=>/\.ya?ml$/.test(name)),['ci.yml']);
  assert.match(ci,/push:\n    branches: \[develop, main, production\]\n    tags: \['\*'\]\n  pull_request:/);
  assert.match(ci,/workflow_dispatch:\n    inputs:\n      full:[\s\S]*?type: boolean\n        default: true/);
- assert.match(section('full'),/if: \$\{\{ github\.ref_type == 'tag' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.full\) \}\}/);
- assert.match(section('full'),/needs: \[quick, windows-network\]/);
+ assert.match(section('quick'),/native: \$\{\{ steps\.plan\.outputs\.native \}\}/);
+ assert.match(section('quick'),/run: node \.github\/ci-plan\.mjs/);
+ assert.match(section('native'),/if: \$\{\{ needs\.quick\.outputs\.native != '\[\]' \}\}/);
+ assert.match(section('native'),/needs: \[quick, windows-network\]/);
+ assert.match(section('native'),/include: \$\{\{ fromJSON\(needs\.quick\.outputs\.native\) \}\}/);
  assert.doesNotMatch(section('quick'),/^    if:/m);
  assert.doesNotMatch(section('windows-network'),/^    if:/m);
 });
@@ -33,7 +40,7 @@ test('only stale automatic branch or PR checks are canceled',()=>{
 });
 
 test('Quick CI runs frontend and engine once, retaining Windows network safety',()=>{
- const quick=section('quick'), mock=section('windows-network'), full=section('full');
+ const quick=section('quick'), mock=section('windows-network'), full=section('native');
  assert.match(quick,/run: npm test\s*$/m);
  assert.match(quick,/run: cargo test --locked -p installer-engine\s*$/m);
  assert.match(quick,/if: \$\{\{ github\.ref_type != 'tag' && !\(github\.event_name == 'workflow_dispatch' && inputs\.full\) \}\}\n        run: npm run build/);
@@ -43,25 +50,90 @@ test('Quick CI runs frontend and engine once, retaining Windows network safety',
  assert.equal((ci.match(/run: npm test\s*$/gm)||[]).length,1);
 });
 
-test('Full CI builds all supported platforms once using the existing frontend hook and verifies Windows UAC',()=>{
- const full=section('full');
- for(const [os,script] of [['windows-latest','build:windows'],['macos-15','build:macos'],['macos-15-intel','build:macos'],['ubuntu-24.04','build:linux']]){
-  assert.ok(full.includes(`- os: ${os}\n            script: ${script}`),os);
- }
+test('native CI builds the frontend once per job and verifies Windows release UAC',()=>{
+ const native=section('native');
  const config=JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json',import.meta.url),'utf8'));
  assert.equal(config.build.beforeBuildCommand,'npm run build');
- assert.match(full,/run: npm run \$\{\{ matrix\.script \}\}\n      - run: cargo test --locked -p smartsafehub-installer/);
- assert.doesNotMatch(full,/run: npm run build\s*$/m);
- assert.match(full,/if: runner\.os == 'Windows'\n        shell: powershell\n        run: \.\\tests\\uac-manifest\.ps1 -Executable target\/release\/smartsafehub-installer\.exe/);
+ assert.match(native,/if: \$\{\{ !matrix\.release \}\}\n        run: npm run build/);
+ assert.match(native,/if: \$\{\{ matrix\.release \}\}\n        run: npm run \$\{\{ matrix\.script \}\}\n      - run: cargo test --locked -p smartsafehub-installer/);
+ assert.match(native,/if: runner\.os == 'Windows' && matrix\.release\n        shell: powershell\n        run: \.\\tests\\uac-manifest\.ps1 -Executable target\/release\/smartsafehub-installer\.exe/);
+ assert.match(native,/libwebkit2gtk-4\.1-dev/);
 });
 
 test('dependency caches and locked installs are enabled for both build jobs',()=>{
- for(const name of ['quick','full']){
+ for(const name of ['quick','native']){
   const job=section(name);
   assert.match(job,/cache: npm\n          cache-dependency-path: package-lock\.json/);
   assert.match(job,/uses: Swatinem\/rust-cache@v2\n        with:\n          cache-workspace-crates: 'false'/);
   assert.match(job,/run: npm ci --no-audit --no-fund/);
   assert.doesNotMatch(job,/run: npm install/);
  }
- assert.match(section('full'),/key: \$\{\{ matrix\.os \}\}/);
+ assert.match(section('native'),/key: \$\{\{ matrix\.os \}\}/);
+});
+
+const windows='windows-latest', mac='macos-15', intel='macos-15-intel', linux='ubuntu-24.04';
+const all=[windows,mac,intel,linux], daily=[windows,mac,linux];
+const os=matrix=>matrix.map(p=>p.os);
+const releases=matrix=>matrix.filter(p=>p.release).map(p=>p.os);
+const sha='a'.repeat(40);
+
+test('frontend, docs and ordinary test changes do not start native jobs',()=>{
+ assert.deepEqual(planPaths(['src/main.tsx','src/style.css','src/assets/icon.png','README.md','docs/NETWORK.md','tests/wizard.test.mjs','tests/network-windows.ps1']),[]);
+ assert.deepEqual(planPaths([]),[]);
+});
+
+test('platform-specific changes select only affected native jobs',()=>{
+ assert.deepEqual(os(planPaths(['src-tauri/src/windows/network.ps1'])),[windows]);
+ assert.deepEqual(releases(planPaths(['src-tauri/src/windows/network.ps1'])),[]);
+ assert.deepEqual(os(planPaths(['src-tauri/src/unix_network.rs'])),[mac,linux]);
+ assert.deepEqual(os(planPaths(['src-tauri/src/unix_network.rs','src-tauri/src/windows/network.ps1'])),daily);
+ for(const path of ['src-tauri/windows-app-manifest.xml','tests/uac-manifest.ps1']){
+  assert.deepEqual(os(planPaths([path])),[windows]);
+  assert.deepEqual(releases(planPaths([path])),[windows]);
+ }
+});
+
+test('shared native/dependency changes and unknown files never skip native checks',()=>{
+ for(const path of ['engine/src/tftp.rs','src-tauri/src/main.rs','src-tauri/src/network.rs','package-lock.json','Cargo.lock','src-tauri/tauri.conf.json','src-tauri/build.rs','new-build-config.toml']){
+  assert.deepEqual(os(planPaths([path])),daily,path);
+ }
+ for(const path of ['src-tauri/build.rs','Cargo.lock','src-tauri/tauri.conf.json','new-build-config.toml'])assert.deepEqual(releases(planPaths([path])),[windows],path);
+ assert.deepEqual(releases(planPaths(['engine/src/tftp.rs'])),[]);
+});
+
+test('tag, full dispatch, CI policy change and unavailable diff cover all release targets',()=>{
+ const expected=planPaths([],true);
+ assert.deepEqual(os(expected),all);
+ assert.deepEqual(releases(expected),all);
+ assert.deepEqual(expected.map(p=>p.script),['build:windows','build:macos','build:macos','build:linux']);
+ for(const path of ['.github/workflows/ci.yml','.github/ci-plan.mjs','tests/ci.test.mjs'])assert.deepEqual(planPaths([path]),expected);
+ const fail=()=>{throw new Error('unavailable');};
+ for(const event of [{name:'push',event:{before:'0'.repeat(40)}},{name:'push',event:{before:sha}},{name:'pull_request',event:{}},{name:'push',event:null},{name:'push',refType:'tag'},{name:'workflow_dispatch',full:true}]){
+  assert.deepEqual(planEvent({...event,changedPaths:fail}),expected);
+ }
+ assert.deepEqual(planEvent({name:'workflow_dispatch',full:false,changedPaths:fail}),[]);
+ assert.deepEqual(planEvent({name:'push',event:{before:sha},changedPaths:()=>null}),expected);
+});
+
+test('push compares before SHA; PR compares base SHA to checked-out merge result',()=>{
+ for(const [name,event] of [['push',{before:sha}],['pull_request',{pull_request:{base:{sha}}}]]){
+  assert.deepEqual(os(planEvent({name,event,changedPaths:base=>{assert.equal(base,sha);return ['src-tauri/src/unix_network.rs'];}})),[mac,linux]);
+ }
+});
+
+test('git change detection includes removed and renamed native paths and names with spaces',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'installer-ci-'));
+ const git=(...args)=>execFileSync('git',args,{cwd:dir,encoding:'utf8'}).trim();
+ try{
+  git('init','-q');git('config','user.name','CI');git('config','user.email','ci@example.test');
+  mkdirSync(join(dir,'src-tauri/src/windows'),{recursive:true});mkdirSync(join(dir,'docs'));
+  writeFileSync(join(dir,'src-tauri/src/windows/network.ps1'),'original');
+  writeFileSync(join(dir,'src-tauri/src/unix_network.rs'),'unix');
+  git('add','.');git('commit','-qm','base');const base=git('rev-parse','HEAD');
+  renameSync(join(dir,'src-tauri/src/windows/network.ps1'),join(dir,'docs/old network.md'));
+  rmSync(join(dir,'src-tauri/src/unix_network.rs'));git('add','-A');git('commit','-qm','change');
+  const paths=gitChangedPaths(base,dir);
+  assert.deepEqual(paths.sort(),['docs/old network.md','src-tauri/src/unix_network.rs','src-tauri/src/windows/network.ps1']);
+  assert.deepEqual(os(planPaths(paths)),daily);
+ }finally{rmSync(dir,{recursive:true,force:true});}
 });

@@ -25,13 +25,22 @@ jobs:
     name: Quick CI (frontend and engine)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      native: ${{ steps.plan.outputs.native }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: package-lock.json
+      - name: Select native checks from changed paths
+        id: plan
+        env:
+          CI_FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.full }}
+        run: node .github/ci-plan.mjs
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -54,22 +63,14 @@ jobs:
         shell: powershell
         run: .\tests\network-windows.ps1
 
-  full:
-    name: Full CI (${{ matrix.os }})
-    if: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.full) }}
+  native:
+    name: Native CI (${{ matrix.os }})
+    if: ${{ needs.quick.outputs.native != '[]' }}
     needs: [quick, windows-network]
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            script: build:windows
-          - os: macos-15
-            script: build:macos
-          - os: macos-15-intel
-            script: build:macos
-          - os: ubuntu-24.04
-            script: build:linux
+        include: ${{ fromJSON(needs.quick.outputs.native) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -90,10 +91,15 @@ jobs:
           cache-workspace-crates: 'false'
           key: ${{ matrix.os }}
       - run: npm ci --no-audit --no-fund
-      # The Tauri beforeBuildCommand creates dist once; reuse it for Rust tests.
-      - run: npm run ${{ matrix.script }}
+      # Exactly one frontend build per native job. Release uses the Tauri hook.
+      - name: Build frontend for native tests
+        if: ${{ !matrix.release }}
+        run: npm run build
+      - name: Native release build
+        if: ${{ matrix.release }}
+        run: npm run ${{ matrix.script }}
       - run: cargo test --locked -p smartsafehub-installer
       - name: Verify embedded release UAC manifest
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.release
         shell: powershell
         run: .\tests\uac-manifest.ps1 -Executable target/release/smartsafehub-installer.exe

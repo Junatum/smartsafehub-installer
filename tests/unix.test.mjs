@@ -36,13 +36,6 @@ test('recovery uses scoped dynamic ARP and explicit source route; boot remains r
  const b=u.slice(u.indexOf('"boot"=>{'),u.indexOf('_=>return Err',u.indexOf('"boot"=>{')));
  assert.match(b,/peer\(n,source,BOOT,false\)/);assert.doesNotMatch(b,/alias\(|privileged\(/);
 });
-test('CI compiles all three OS families using default builds',()=>{
- const ci=read('.github/workflows/ci.yml');
- assert.match(ci,/macos-15/);assert.match(ci,/macos-15-intel/);assert.match(ci,/ubuntu-24\.04/);assert.match(ci,/libwebkit2gtk-4\.1-dev/);
- assert.match(ci,/npm run \$\{\{ matrix\.script \}\}\s*$/m);
-});
-
-
 test('운영체제 전용 도구는 해당 플랫폼에서만 컴파일하고 파서의 교차 플랫폼 테스트는 유지한다',()=>{
  const groups=[
   ['#[cfg(target_os = "linux")]', ['const IP_PATHS:', 'const PING_PATHS:', 'fn tool(', 'fn linux_physical(']],

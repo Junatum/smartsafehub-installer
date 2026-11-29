@@ -180,6 +180,12 @@ mod tests {
         let v=prepare_with("iptime-ax3000se",|_,_|{calls+=1;Ok(if calls==1{raw.clone()}else{bytes.to_vec()})},||Ok(NOW)).unwrap();
         assert_eq!(v.info().version,"1.2.3");assert_eq!(v.bytes,bytes);
         assert_eq!(v.bytes_for("iptime-ax3000sm"),Err(Error::Policy));
+        let m=verify_manifest(&raw,"iptime-ax3000se",NOW).unwrap();
+        assert_eq!(m.expires_at-m.issued_at,900);
+        assert_eq!(download_url(&m).unwrap().query_pairs().next().unwrap().1,".abc:123:def");
+        let mut tampered=bytes.to_vec();tampered[0]^=1;
+        let mut calls=0;
+        assert_eq!(prepare_with("iptime-ax3000se",|_,_|{calls+=1;Ok(if calls==1{raw.clone()}else{tampered.clone()})},||Ok(NOW)).err(),Some(Error::Hash));
     }
     #[test] fn invalid_manifest_never_requests_image() {
         for raw in [b"{}".to_vec(), b"not json".to_vec(), b"{\"key_id\":\"test\",\"payload\":\"abc\",\"signature\":\"xyz\"}".to_vec()] {

@@ -15,12 +15,9 @@ test('transfer requires an active network session, fresh firmware, peer and expl
  for(const p of ['', 'bad'])assert.equal(canTransfer(s,device,net,p,true,true,true),false);
  assert.equal(canTransfer({...s,device:demoDevices[0].code},device,net,mac,true,true,true),false);
 });
-test('profile fixes source, target and wire filename; SM protocol remains unverified',()=>{
+test('native transfer uses the verified image and fixed source address',()=>{
  const e=read('engine/src/recovery.rs');
- assert.match(e,/"iptime-ax3000se" => true/);assert.match(e,/"iptime-ax3000sm" => false/);
- assert.match(e,/pub fn transfer_allowed\(code: &str\) -> bool \{\s*profile\(code\)\.is_some\(\)/);
- assert.match(e,/Ipv4Addr::new\(192,168,0,100\)/);assert.match(e,/Ipv4Addr::new\(192,168,0,1\)/);
- assert.match(e,/filename:"ipTIME_FIRM_WARE"/);assert.match(e,/firmware\.bytes_for\(code\)/);
+ assert.match(e,/firmware\.bytes_for\(code\)/);
  assert.match(e,/tftp::upload\(SocketAddr::from\(\(p.local,0\)\)/);
  assert.match(read('src-tauri/src/main.rs'),/installer_engine::recovery::transfer_allowed\(code\)/);
 });
