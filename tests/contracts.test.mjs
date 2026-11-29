@@ -53,7 +53,7 @@ test('작은 창에서도 설치 단계와 하단 버튼은 고정되고 복구 
  const main=ui.indexOf('<main>');
  const footer=ui.indexOf('<footer>');
  assert.ok(nav>=0&&nav<scroll&&scroll<status&&status<main&&main<footer);
- assert.match(ui,/<\/main>\s*<\/div>\s*<footer>/);
+ assert.match(ui,/<\/main>\s*<\/div>\s*<div class="notice" role="status">[^\n]+<\/div>\s*<footer>/);
  assert.match(css,/\.shell\{[^}]*height:100vh;height:100dvh;min-height:0;overflow:hidden/);
  assert.match(css,/\.shell>header,\.shell>\.notice,\.shell>nav,\.shell>footer\{flex:none/);
  assert.match(css,/\.wizard-content\{[^}]*flex:1 1 0;min-height:0;[^}]*overflow-y:auto/);
@@ -75,4 +75,17 @@ test('기본 창에서 정상 단계는 컴팩트하게 배치하고 안전 확�
  assert.match(css,/\.compact-columns\{[^}]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
  assert.match(css,/@media\(max-width:820px\)/);
  assert.match(css,/\.wizard-content\{[^}]*overflow-y:auto/);
+});
+
+
+test('실제 설치 및 시뮬레이션 안내는 하단 버튼 위에 고정하고 문구를 유지한다',()=>{
+ const ui=read('src/main.tsx'),css=read('src/style.css');
+ const notice='<div class="notice" role="status">';
+ assert.equal(ui.split(notice).length,2);
+ assert.ok(ui.indexOf('</main>')<ui.indexOf(notice));
+ assert.ok(ui.indexOf(notice)<ui.indexOf('<footer>'));
+ assert.match(ui,/시뮬레이션 모드':'실제 설치/);
+ assert.match(ui,/설치 중 공유기 설정이 초기화되거나 인터넷 연결이 일시적으로 끊길 수 있습니다/);
+ assert.match(ui,/실제 공유기와 PC 설정을 변경하지 않습니다/);
+ assert.match(css,/\.shell>header,\.shell>\.notice,\.shell>nav,\.shell>footer\{flex:none/);
 });
