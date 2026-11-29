@@ -1,6 +1,6 @@
 # Hardware verification / release gates
 
-현재 두 모델 모두 `recovery_verified=false`. AX3000SE 공개 문서의 복구 주소/파일명과 AX3000SM의 미검증 후보를 기본 빌드에서 사용합니다. 두 모델 모두 공개 배포 전 별도의 실물 검증이 필요합니다. 이전 사용자 경험의 `192.168.1.2`는 별도 후보로 기록하고 실제 프로필로 자동 폴백하지 않습니다. [RECOVERY.md](RECOVERY.md)
+현재 두 모델 모두 `recovery_verified=false`. AX3000SE 공개 문서의 복구 주소/파일명과 AX3000SM의 미검증 후보를 기본 빌드에서 사용합니다. AX3000SM은 macOS에서 설치 및 타이머 성공 사례가 보고되었습니다(0.1.12, 2026-11-29). 반복 설치, 오류 복원 및 다른 운영체제 검증 후에만 공개 배포합니다. 이전 사용자 경험의 `192.168.1.2`는 별도 후보로 기록하고 실제 프로필로 자동 폴백하지 않습니다. [RECOVERY.md](RECOVERY.md)
 
 참조:
 - https://lists.infradead.org/pipermail/lede-commits/2025-September/026883.html (AX3000SM factory OEM recovery)

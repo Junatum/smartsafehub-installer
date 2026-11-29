@@ -1,6 +1,6 @@
-# macOS / Linux 지원 (0.1.12)
+# macOS / Linux 지원 (0.1.13)
 
-AX3000SM/SE 여분 기기의 실물 검증을 위한 개발판이다. 기본 빌드에서 실제 전송을 지원하며 실물 검증 전에는 공개 배포하지 않는다. AX3000SM의 TFTP 프로필은 SE와 동일하다고 가정한 미검증 후보이다. 공통 Hub API, SHA-256, TFTP 및 부팅 확인은 Windows와 같다. 운영 중인 공유기, 원격 접속 중인 PC, 관리형 네트워크에서 테스트하지 않는다.
+AX3000SM/SE 여분 기기의 실물 검증을 위한 개발판이다. 기본 빌드에서 실제 전송을 지원하며 실물 검증 전에는 공개 배포하지 않는다. AX3000SM은 SE와 동일한 기존 TFTP 후보를 사용하며 macOS에서 한 차례 설치 성공이 보고되었다. 반복 검증 및 다른 환경 확인은 필요하다. 공통 Hub API, SHA-256, TFTP 및 부팅 확인은 Windows와 같다. 운영 중인 공유기, 원격 접속 중인 PC, 관리형 네트워크에서 테스트하지 않는다.
 
 공통 개발 환경은 Node.js 24.x이다. nvm 사용 시 프로젝트 루트에서 `nvm install` 및 `nvm use`로 `.nvmrc`의 버전을 적용한다. 아래 명령 실행 전 `node -v`로 v24.x를 확인한다.
 
@@ -71,7 +71,7 @@ cargo test -p smartsafehub-installer
 3. 최종 ACK는 설치 완료가 아니다. 120초 대기 후 네트워크 복원, 동일 MAC 및 웹 화면 검사, 실제 모델/릴리스 대조를 진행한다.
 4. 인증·주소·ARP·경로·TFTP 오류가 나면 해당 단계에서 중단한다. 자동 재전송하지 않는다. 장치 전원은 유지한다.
 
-macOS 및 Linux 실물 동작은 아직 미검증이다. 참조: [macOS ifconfig](https://man.freebsd.org/cgi/man.cgi?query=ifconfig&manpath=macOS+26.7), [macOS arp](https://manp.gs/mac/8/arp), [Linux ip-address](https://man7.org/linux/man-pages/man8/ip-address.8.html), [polkit pkexec](https://man.archlinux.org/man/pkexec.1.en).
+macOS AX3000SM 설치 및 RESET 타이머 성공 사례가 보고되었다(0.1.12, 2026-11-29). Linux 및 기타 조합, 실패 후 복원은 추가 검증이 필요하다. 참조: [macOS ifconfig](https://man.freebsd.org/cgi/man.cgi?query=ifconfig&manpath=macOS+26.7), [macOS arp](https://manp.gs/mac/8/arp), [Linux ip-address](https://man7.org/linux/man-pages/man8/ip-address.8.html), [polkit pkexec](https://man.archlinux.org/man/pkexec.1.en).
 
 ### 복구 모드 전원 안내
 

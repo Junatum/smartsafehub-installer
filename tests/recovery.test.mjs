@@ -35,7 +35,7 @@ test('AX3000SM 전송에도 모델, 펌웨어, 연결 및 명시적 동의가 �
  assert.equal(canTransfer(state,sm,{...net,pending:false},mac,true,true,true),false);
  assert.equal(canTransfer(state,device,net,mac,true,true,true),false);
  assert.equal(canTransfer(state,sm,net,'',true,true,true),false);
- assert.match(read('src/main.tsx'),/AX3000SM의 TFTP 프로토콜은 아직 확인되지 않았으며/);
+ assert.match(read('src/main.tsx'),/추가 실물 검증이 필요한 개발판입니다/);
 });
 test('discovery is ARP candidate only; validates journal, adapter, source and route before lookup',()=>{
  const p=read('src-tauri/src/windows/network.ps1');const probe=p.slice(p.indexOf('function Probe {'),p.indexOf('try {\n    [IO.Directory]'));
@@ -51,7 +51,7 @@ test('transfer rechecks peer under network lock and consumes image; final ACK is
  const n=read('src-tauri/src/network.rs'), m=read('src-tauri/src/main.rs'), f=read('src-tauri/src/firmware.rs'), ui=read('src/main.tsx');
  const block=n.slice(n.indexOf('pub fn with_recovery'),n.indexOf('pub struct RecoverySession'));
  assert.ok(block.indexOf('OPERATION.lock()')<block.indexOf('backend("probe",Some(req))'));
- assert.ok(block.indexOf('eq_ignore_ascii_case(expected_mac)')<block.indexOf('work(&RecoverySession'));
+ assert.ok(block.indexOf('eq_ignore_ascii_case(expected_mac)')<block.indexOf('work(&session)'));
  assert.match(block,/check_session\(req\)\?/);assert.match(n,/OPERATION\.try_lock\(\)/);
  assert.match(m,/if !confirmed \|\| !transfer_enabled/);assert.match(m,/network::with_recovery/);
  assert.match(f,/cache.take\(\)/);assert.match(m,/recovery-progress/);

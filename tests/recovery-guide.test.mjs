@@ -48,6 +48,6 @@ test('완료 알림과 LED 확인을 분리하고 검색 및 전송은 사용자
  assert.match(ui,/return \(\)=>\{disposed=true;/);
  assert.match(app,/if\(!r\|\|busy\|\|!active\|\|!net\?\.pending\|\|demo\|\|!guideReady\)return/);
  assert.match(app,/canTransfer\([^\n]+\)\|\|!guideReady\)return/);
- assert.match(app,/function confirmGuide\(ready:boolean\)\{setGuideReady\(ready\);setPeer\(''\);setFlashConfirmed\(false\);\}/);
+ assert.match(app,/function confirmGuide\(ready:boolean\)\{probeStarted.current=false;setProbeState\('idle'\);setGuideReady\(ready\);setPeer\(''\);setFlashConfirmed\(false\);\}/);
  assert.doesNotMatch(ui,/recovery_transfer|recovery_probe|network_apply|network_restore/);
 });

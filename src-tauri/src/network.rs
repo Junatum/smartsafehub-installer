@@ -61,16 +61,34 @@ pub fn probe(req: &Request) -> Result<Status,String> {
 }
 /// Keep the same operation lock from the final native probe through post-ACK settling, restore and observation.
 /// Restore/apply cannot run concurrently with transfer.
-pub fn with_recovery<T>(req: &Request, expected_mac: &str, work: impl FnOnce(&RecoverySession)->Result<T,String>) -> Result<T,String> {
+pub fn with_recovery<T>(req: &Request, expected_mac: &str, work: impl FnOnce(&RecoverySession)->Result<T,String>, on_failure_restore: impl FnOnce()) -> Result<T,String> {
     if !req.valid() { return Err("잘못된 어댑터 또는 모델입니다.".into()); }
     let _guard = OPERATION.lock().map_err(|_| "네트워크 작업 잠금 오류".to_string())?;
     if CLOSING.load(Ordering::SeqCst) { return Err("프로그램 종료 중입니다.".into()); }
     check_session(req)?;
-    let s = backend("probe",Some(req))?;
-    if !s.pending || !s.elevated || !s.supported || !s.peer_mac.as_deref().is_some_and(|m| m.eq_ignore_ascii_case(expected_mac)) {
-        return Err("복구 대상 연결이 달라졌습니다. 다시 확인하세요.".into());
+    let session = RecoverySession { request:req };
+    let result = (|| {
+        let s = backend("probe",Some(req))?;
+        if !s.pending || !s.elevated || !s.supported || !s.peer_mac.as_deref().is_some_and(|m| m.eq_ignore_ascii_case(expected_mac)) {
+            return Err("복구 대상 연결이 달라졌습니다. 다시 확인하세요.".into());
+        }
+        work(&session)
+    })();
+    match result {
+        Ok(value) => Ok(value),
+        Err(error) => {
+            // Only restore this validated active session, under the same operation lock.
+            on_failure_restore();
+            Err(failure_restore_message(error, || session.restore()))
+        }
     }
-    work(&RecoverySession { request:req })
+}
+
+fn failure_restore_message(error: String, restore: impl FnOnce()->Result<(),String>) -> String {
+    match restore() {
+        Ok(()) => format!("{error} 기존 PC 네트워크 설정을 자동 복원했습니다."),
+        Err(restore_error) => format!("{error} 자동 복원 실패: {restore_error} 복구 기록을 유지하므로 기존 설정 복원을 다시 실행하세요."),
+    }
 }
 
 /// Only constructed within with_recovery, so callers cannot restore or probe outside the lock.
@@ -176,7 +194,14 @@ mod tests {
     #[test] fn orphaned_session_cannot_probe() {
         let r = Request { model:"iptime-ax3000se".into(), index:4, guid:"11111111-2222-3333-4444-555555555555".into(), mac:"00-11-22-33-44-55".into() };
         assert!(check_session(&r).is_err());
-        assert!(with_recovery(&r,"02-22-33-44-55-66",|_| -> Result<(),String> { panic!("must not run") }).is_err());
+        assert!(with_recovery(&r,"02-22-33-44-55-66",|_| -> Result<(),String> { panic!("must not run") }, || panic!("must not restore another session")).is_err());
+    }
+    #[test] fn failure_cleanup_preserves_original_error_and_reports_restore_outcome() {
+        let calls = std::cell::Cell::new(0);
+        let message = failure_restore_message("전송 실패".into(), || { calls.set(calls.get()+1); Ok(()) });
+        assert_eq!(calls.get(),1); assert!(message.contains("전송 실패")); assert!(message.contains("자동 복원했습니다"));
+        let message = failure_restore_message("전송 실패".into(), || Err("인증 취소".into()));
+        assert!(message.contains("전송 실패")); assert!(message.contains("인증 취소")); assert!(message.contains("복구 기록"));
     }
     #[test] fn decode_fails_closed() {
         assert!(decode(b"{}").is_err()); assert!(decode(b"not json").is_err());

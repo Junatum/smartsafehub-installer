@@ -1,6 +1,6 @@
 # SmartSafeHub Installer
 
-Windows 10/11 x64, macOS Apple Silicon/Intel, Linux (Ubuntu 24.04 x64 우선)용 SmartSafeHub 설치 프로그램의 개발판(0.1.12). Tauri 2, Rust, Preact, TypeScript, Vite를 사용합니다. 각 플랫폼의 실물 검증은 아직 필요합니다.
+Windows 10/11 x64, macOS Apple Silicon/Intel, Linux (Ubuntu 24.04 x64 우선)용 SmartSafeHub 설치 프로그램의 개발판(0.1.13). Tauri 2, Rust, Preact, TypeScript, Vite를 사용합니다. AX3000SM macOS 설치 성공 및 RESET 타이머 정상 동작 사례가 사용자에 의해 보고되었습니다(0.1.12, 2026-11-29). 다른 환경과 반복 설치·실패 복원 검증은 아직 필요합니다.
 
 **주의: 네트워크 변경과 AX3000SM/SE 펌웨어 전송을 실제로 수행하는 개발판입니다. 실물 검증을 마치기 전에는 공개 배포하지 않습니다. 여분의 공유기와 PC, 유선 어댑터로 테스트하세요.**
 
@@ -9,9 +9,9 @@ Windows 10/11 x64, macOS Apple Silicon/Intel, Linux (Ubuntu 24.04 x64 우선)용
 - ipTIME AX3000SM / AX3000SE 모델 선택 및 제품 이미지
 - 6단계 한국어 설치 마법사와 명시적 시뮬레이션
 - Windows 물리 유선 어댑터 조회, DHCP 및 일반 고정 IP 연결의 임시 IPv4 적용/복원 (고정 PowerShell 및 netsh 명령)
-- 복구 주소 후보 자동 검색(ARP), 모델별 전송 정책, AX3000SM/SE TFTP WRQ 전송 및 진행률
+- CPU LED 확인 후 복구 주소 자동 검색(ARP), 모델별 전송 정책, AX3000SM/SE TFTP WRQ 전송 및 진행률
 - Stable Factory 다운로드, HTTPS 기반 SHA-256/크기 검사 및 메모리 캐시 (Hub API 배포 필요)
-- 전송 후 처리 대기, PC 설정 자동 복원, 공개 웹 UI 확인, 모델·버전 수동 대조
+- 전송·처리 대기·PC 설정 복원·웹 확인 단계별 전체 진행률, 오류 발생 시 자동 복원 시도, 모델·버전 수동 대조
 - Windows x64 단일 EXE 및 macOS/Linux 네이티브 바이너리 개발 빌드 워크플로
 - macOS/Linux 물리 유선 어댑터 조회, 관리자 인증을 통한 설치용 보조 IPv4 추가/제거, ARP 및 부팅 확인. [플랫폼별 안내](docs/PLATFORMS.md)
 

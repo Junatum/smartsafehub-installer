@@ -23,17 +23,21 @@ pub fn clear() -> Result<(),String> {
     *CONTEXT.lock().map_err(|_| "설치 확인 상태 오류")? = None;
     Ok(())
 }
+/// Conservative hold used even when the transfer result is ambiguous.
+pub fn settle(stage: &'static str, progress: impl Fn(&'static str, u64)) {
+    let start = Instant::now();
+    while start.elapsed() < boot::SETTLE {
+        progress(stage, boot::SETTLE.saturating_sub(start.elapsed()).as_secs());
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
 pub fn complete(session: &RecoverySession<'_>, request: &Request, mac: &str,
     info: &installer_engine::firmware::FirmwareInfo,
     progress: impl Fn(&'static str, u64)) -> Report {
     let mut report = Report { expected_version:info.version.clone(), expected_model:request.model.clone(), expected_sha256:info.sha256.clone(), peer_mac:mac.into(), network_restored:false, observation:"restore_failed", detail:String::new() };
     // The last ACK is not a flash-complete signal. No close, restore or new transfer
     // may occur during this conservative settling interval (network lock is held).
-    let start = Instant::now();
-    while start.elapsed() < boot::SETTLE {
-        progress("settling", boot::SETTLE.saturating_sub(start.elapsed()).as_secs());
-        std::thread::sleep(Duration::from_secs(1));
-    }
+    settle("settling", &progress);
     progress("restoring",0);
     if let Err(error) = session.restore() { report.detail=error; return report; }
     report.network_restored = true;

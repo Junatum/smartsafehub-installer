@@ -1,4 +1,4 @@
-# Windows 네트워크 테스트 및 복구 (0.1.12)
+# Windows 네트워크 테스트 및 복구 (0.1.13)
 
 macOS/Linux는 별도의 보조 IP 방식입니다. [PLATFORMS.md](PLATFORMS.md)를 참고하세요.
 
@@ -60,3 +60,7 @@ macOS/Linux는 별도의 보조 IP 방식입니다. [PLATFORMS.md](PLATFORMS.md)
 - https://learn.microsoft.com/en-us/powershell/module/nettcpip/remove-netipaddress
 - https://learn.microsoft.com/en-us/windows/win32/secbp/running-with-administrator-privileges
 - https://docs.rs/tauri-build/latest/tauri_build/struct.WindowsAttributes.html
+
+## 설치 종료 및 실패 시 자동 복원
+
+복구 연결 검색 실패 시 PC 네트워크 복원을 시도합니다. TFTP 시작 이후 오류는 플래시 상태가 불확실하므로 120초 안전 대기 후 동일한 네트워크 작업 잠금에서 복원합니다. ACK 성공 시 기존과 같이 대기·복원·웹 확인 순서로 처리합니다. 복원 실패 또는 인증 취소 시 저널을 유지하고 수동 복원 재시도를 안내합니다. 강제 종료 시 즉시 복원을 보장하지 않으며 재실행 시 기존 저널을 복구해야 합니다.

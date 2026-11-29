@@ -57,17 +57,24 @@ async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, exp
         let info = image.info();
         let total = info.size_bytes;
         let mut last = 0;
-        installer_engine::recovery::transfer(&request.model,&image,|acknowledged| {
+        let transfer_result = installer_engine::recovery::transfer(&request.model,&image,|acknowledged| {
             if acknowledged.saturating_sub(last) >= 65536 || acknowledged == total {
                 last=acknowledged;
                 let _ = app.emit("recovery-progress", TransferProgress { acknowledged, total });
             }
-        }).map_err(|e| format!("TFTP 전송 결과를 확인하지 못했습니다 ({:?}). 전원을 끄지 말고 장치 상태를 확인하세요. 자동 재전송하지 않습니다.",e.kind()))?;
+        });
+        if let Err(e) = transfer_result {
+            // A missing final ACK does not mean the router is not writing flash.
+            boot::settle("failure_settling", |stage,remaining| {
+                let _ = app.emit("boot-progress", BootProgress { stage, remaining });
+            });
+            return Err(format!("TFTP 전송 결과를 확인하지 못했습니다 ({:?}). 전원을 끄지 말고 장치 상태를 확인하세요. 자동 재전송하지 않습니다.",e.kind()));
+        }
         drop(image);
         Ok(boot::complete(session,&request,&expected_mac,&info,|stage,remaining| {
             let _ = app.emit("boot-progress", BootProgress { stage, remaining });
         }))
-    })).await.map_err(|_| "전송 작업이 중단되었습니다. 전원을 끄지 말고 장치 상태를 확인하세요.".to_string())?
+    }, || { let _ = app.emit("boot-progress", BootProgress { stage:"failure_restoring", remaining:0 }); })).await.map_err(|_| "전송 작업이 중단되었습니다. 전원을 끄지 말고 장치 상태를 확인하세요.".to_string())?
 }
 #[derive(Clone, Serialize)]
 struct BootProgress { stage: &'static str, remaining: u64 }

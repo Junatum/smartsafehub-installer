@@ -42,3 +42,27 @@ export type BootReport = {expectedVersion:string; expectedModel:string; expected
 export function canConfirmInstallation(report:BootReport|null, net:NetworkStatus|null, model:string, version:string, confirmed:boolean):boolean {
   return !!report && net?.pending===false && model===report.expectedModel && version.trim()===report.expectedVersion && confirmed;
 }
+
+export function shouldAutoProbe(step:number,demo:boolean,active:boolean,net:NetworkStatus|null,ledConfirmed:boolean,busy:boolean,phase:string):boolean {
+  return step===3&&!demo&&active&&net?.pending===true&&ledConfirmed&&!busy&&phase==='idle';
+}
+
+// Overall workflow milestones, not a measurement of bytes written to flash.
+export function installationProgress(bytes:{acknowledged:number;total:number},boot:{stage:string;remaining:number},state:string,report:BootReport|null,net:NetworkStatus|null) {
+  const fraction=bytes.total>0?Math.max(0,Math.min(1,bytes.acknowledged/bytes.total)):0;
+  const elapsed=1-Math.max(0,Math.min(1,boot.remaining/120));
+  if(state==='acked'){
+    if(net?.pending!==false)return {percent:80,completed:2,current:2,label:'네트워크 복원 확인 필요'};
+    if(report?.observation==='shell_ready')return {percent:100,completed:4,current:-1,label:'자동 처리 완료 · 실물 확인 필요'};
+    return {percent:report?.observation==='restore_failed'?90:99,completed:3,current:3,label:'웹사이트 직접 확인 필요'};
+  }
+  if(state==='failed')return {percent:Math.min(59,Math.floor(fraction*60)),completed:0,current:-1,label:net?.pending===false?'전송 실패 · 네트워크 복원 완료':'전송 실패 · 복원 확인 필요'};
+  switch(boot.stage){
+    case 'settling':return {percent:60+Math.floor(elapsed*20),completed:1,current:1,label:'공유기 처리 대기'};
+    case 'restoring':return {percent:80,completed:2,current:2,label:'네트워크 자동 복원'};
+    case 'checking':return {percent:90+Math.min(9,Math.floor(elapsed*10)),completed:3,current:3,label:'공유기 웹사이트 확인'};
+    case 'failure_settling':return {percent:Math.min(59,Math.floor(fraction*60)),completed:0,current:-1,label:'전송 결과 불확실 · 안전 대기'};
+    case 'failure_restoring':return {percent:Math.min(59,Math.floor(fraction*60)),completed:0,current:2,label:'전송 실패 · 네트워크 자동 복원'};
+    default:return {percent:Math.floor(fraction*60),completed:0,current:0,label:'펌웨어 전송'};
+  }
+}

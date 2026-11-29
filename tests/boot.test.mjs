@@ -17,7 +17,9 @@ test('final ACK and web shell cannot alone complete installation',()=>{
 test('post-ACK processing stays inside network operation and restores before probing',()=>{
  const m=read('src-tauri/src/main.rs'), b=read('src-tauri/src/boot.rs'), n=read('src-tauri/src/network.rs');
  assert.ok(m.indexOf('network::with_recovery')<m.indexOf('boot::complete(session'));
- assert.ok(m.indexOf('}).map_err(|e| format!("TFTP')<m.indexOf('boot::complete(session'));
+ assert.ok(m.indexOf('if let Err(e) = transfer_result')<m.indexOf('boot::complete(session'));
+ assert.ok(m.indexOf('boot::settle("failure_settling"')<m.indexOf('return Err(format!("TFTP'));
+ assert.ok(n.indexOf('check_session(req)?',n.indexOf('pub fn with_recovery'))<n.indexOf('failure_restore_message(error, || session.restore())'));
  assert.ok(b.indexOf('boot::SETTLE')<b.indexOf('session.restore()'));
  assert.ok(b.indexOf('session.restore()')<b.indexOf('session.boot_source(mac)'));
  assert.match(b,/consecutive>=2/);assert.match(b,/s==source/);assert.match(n,/OPERATION\.try_lock\(\)/);
