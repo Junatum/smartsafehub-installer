@@ -1,6 +1,6 @@
 # SmartSafeHub Installer
 
-Windows 10/11 x64, macOS Apple Silicon/Intel, Linux (Ubuntu 24.04 x64 우선)용 SmartSafeHub 설치 프로그램의 개발판(0.1.13). Tauri 2, Rust, Preact, TypeScript, Vite를 사용합니다. AX3000SM macOS 설치 성공 및 RESET 타이머 정상 동작 사례가 사용자에 의해 보고되었습니다(0.1.12, 2026-11-29). 다른 환경과 반복 설치·실패 복원 검증은 아직 필요합니다.
+Windows 10/11 x64, macOS Apple Silicon/Intel, Linux (Ubuntu 24.04 x64 우선)용 SmartSafeHub 설치 프로그램의 개발판(0.1.14). Tauri 2, Rust, Preact, TypeScript, Vite를 사용합니다. AX3000SM macOS 설치 성공 및 RESET 타이머 정상 동작 사례가 사용자에 의해 보고되었습니다(0.1.12, 2026-11-29). 다른 환경과 반복 설치·실패 복원 검증은 아직 필요합니다.
 
 **주의: 네트워크 변경과 AX3000SM/SE 펌웨어 전송을 실제로 수행하는 개발판입니다. 실물 검증을 마치기 전에는 공개 배포하지 않습니다. 여분의 공유기와 PC, 유선 어댑터로 테스트하세요.**
 
@@ -58,3 +58,5 @@ macOS에서 `npm run build:macos`, Linux에서 `npm run build:linux`를 실행�
 ### 복구 모드 전원 안내
 
 임시 IP 적용 후 자동 감지를 시작하고 LAN 케이블은 유지한 채 공유기 전원만 분리합니다. RESET을 누른 채 전원을 연결하면 LAN 연결 복구 감지 후 10초 카운트다운이 시작되고, 시간이 모두 지나면 알림음이 한 번 울립니다. 전원 자체를 감지하는 기능은 아니며, LAN 활성화가 늦거나 감지되지 않으면 전원을 연결한 뒤 수동 10초 시작 버튼을 사용하세요. 소리가 나지 않으면 화면의 완료 안내를 확인하세요. CPU LED를 직접 확인하고 RESET을 놓은 뒤에만 복구 연결을 검색합니다.
+
+설치 후 기존 PC 네트워크를 복원하고 SmartSafeHub 공개 화면을 자동 확인합니다. 자동 확인에 실패하면 웹사이트만 다시 확인할 수 있습니다. 모델·버전 확인 후 마지막 화면의 안내에 따라 인터넷 회선은 WAN에, PC는 LAN에 연결하고 초기 설정을 진행하세요.

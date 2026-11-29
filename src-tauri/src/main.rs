@@ -79,6 +79,10 @@ async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, exp
 #[derive(Clone, Serialize)]
 struct BootProgress { stage: &'static str, remaining: u64 }
 #[tauri::command]
+async fn boot_recheck() -> Result<boot::Report,String> {
+    tauri::async_runtime::spawn_blocking(boot::recheck).await.map_err(|_| "웹사이트 확인 작업 중단".to_string())?
+}
+#[tauri::command]
 async fn boot_open() -> Result<(),String> {
     tauri::async_runtime::spawn_blocking(boot::open).await.map_err(|_| "브라우저 실행 작업 중단".to_string())?
 }
@@ -88,7 +92,7 @@ fn main() {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     let _instance = network::instance_lock().expect("Another installer is running or the recovery directory is inaccessible");
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, firmware_clear, recovery_probe, recovery_transfer, boot_open])
+        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, firmware_clear, recovery_probe, recovery_transfer, boot_open, boot_recheck])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]

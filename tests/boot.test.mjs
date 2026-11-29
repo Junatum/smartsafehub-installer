@@ -40,3 +40,23 @@ test('default build includes transfer without a separate feature or workflow',()
  }
  assert.match(read('src-tauri/src/main.rs'),/recovery::transfer\(&request.model,&image,\|acknowledged\|/);
 });
+test('웹 확인은 고정된 두 경로만 사용하고 재확인은 펌웨어와 네트워크 설정을 변경하지 않는다',()=>{
+ const engine=read('engine/src/boot.rs'), boot=read('src-tauri/src/boot.rs'), main=read('src-tauri/src/main.rs');
+ assert.match(engine,/probe_url\(&client, SHELL_URL\)/);assert.match(engine,/probe_url\(&client, URL\)/);
+ assert.match(engine,/Policy::none\(\)/);
+ const retry=boot.slice(boot.indexOf('pub fn recheck()'),boot.indexOf('pub fn open()'));
+ assert.equal((retry.match(/network::check_boot_target\(/g)||[]).length,2);
+ assert.match(retry,/report.observation="shell_ready"/);
+ assert.doesNotMatch(retry,/session\.restore|network::apply|recovery::transfer|firmware::/);
+ assert.match(main,/async fn boot_recheck\(\)/);
+ assert.match(boot,/remember\(request,mac,&report\);\s*report/);
+});
+test('자동 웹 확인 실패 후 재확인 안내와 최종 WAN 연결 안내가 표시된다',()=>{
+ const ui=read('src/main.tsx');
+ assert.match(ui,/invoke<BootReport>\('boot_recheck'\)/);
+ assert.match(ui,/net\?\.pending!==false\|\|transferState!=='acked'/);
+ assert.match(ui,/웹사이트 다시 확인/);
+ const finish=ui.slice(ui.indexOf('{state.step===5&&'),ui.indexOf('</main>'));
+ assert.match(finish,/WAN\(인터넷\) 포트/);assert.match(finish,/LAN 포트에 그대로/);
+ assert.match(finish,/WAN 연결 및 인터넷 작동 여부는 직접 확인/);
+});

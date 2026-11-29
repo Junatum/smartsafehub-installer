@@ -1,4 +1,4 @@
-# ipTIME recovery discovery & firmware transport (0.1.13)
+# ipTIME recovery discovery & firmware transport (0.1.14)
 
 **Not a consumer release.** Use spare hardware and an isolated, directly connected physical Ethernet adapter on Windows, macOS or Linux. Do not use a production router or a remotely administered PC. Restore prior network journals before testing. The default executable supports transfer for both supported models after explicit confirmation. Do not distribute before hardware validation. One successful AX3000SM installation on macOS (0.1.12, 2026-11-29) and successful RESET countdown were reported by the operator; repeatability, cleanup and other platforms remain to be validated.
 
@@ -49,3 +49,7 @@ macOS/Linux use the same guarded AX3000SM/SE recovery profiles; see [PLATFORMS.m
 ## Link detection details
 
 The wizard reuses the read-only `list_adapters` IPC on Windows, macOS and Linux. It polls serially with a 500 ms delay after each query, compares the originally selected index/GUID/MAC, requires down observations spanning at least 1 s followed by up observations spanning at least 500 ms, and uses the WebView monotonic `performance.now()` clock for the 10 s countdown. Actual polling latency depends on the OS. Unknown or missing adapters and failed queries do not count as link-down. The 60 s limit applies independently to waiting for each transition. No sound plays at the start or each second; a user gesture enables local Web Audio for completion, with visual fallback when unavailable. Restart, network restoration, or leaving the screen cancels pending UI monitoring. The countdown and LED acknowledgment do not replace backend checks or start TFTP automatically.
+
+## Post-boot website confirmation
+
+After restoring the PC network, the installer automatically probes the fixed LuCI and root HTTP URLs, without following redirects, using the selected Ethernet source and original recovery MAC. Two consecutive shell observations are required. If DHCP is delayed or the first window expires, use the website-only recheck button after network restoration; it performs two fresh guarded checks and never sends firmware or changes IP settings. A different MAC, HTTPS-only response, or unsuitable original static IP may require manual confirmation. Keep WAN disconnected until the final screen; then connect the internet cable to WAN and keep the PC on LAN. The installer does not claim WAN link or internet connectivity.

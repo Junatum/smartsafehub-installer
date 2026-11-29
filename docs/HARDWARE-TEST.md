@@ -1,4 +1,4 @@
-# AX3000SM / AX3000SE 실물 검증 (0.1.13)
+# AX3000SM / AX3000SE 실물 검증 (0.1.14)
 
 **공개 배포 전 개발 검증용입니다. AX3000SM은 0.1.12에서 macOS 실물 설치 및 타이머 성공 사례가 보고되었습니다(2026-11-29). 반복 설치, 복원 및 기타 환경 검증은 아직 필요합니다.** 실제 사용 중인 공유기 대신 여분의 AX3000SM 또는 AX3000SE, Windows 10/11 x64 PC 또는 macOS/Linux 개발 환경, 유선 LAN 어댑터를 사용하세요. 순정 복구 수단과 설정 백업을 먼저 확보하세요. PC의 네트워크 설정도 기록하세요.
 
@@ -47,3 +47,10 @@ macOS/Linux: [PLATFORMS.md](PLATFORMS.md)의 로컬 빌드를 먼저 검증한�
 | 실제 설치 모델/펌웨어 릴리스, SafeShield 상태 | |
 
 공유기 웹사이트 공개 shell 표식의 근거: https://github.com/Junatum/luci-app-smartsafehub/blob/main/docs/ARCHITECTURE.md (로그인 전 진입 경로 및 정적 JS). 기본 LAN 주소 후보는 README 개발 예시의 192.168.1.1이며 실제 펌웨어에서 검증해야 합니다. Microsoft Find-NetRoute: https://learn.microsoft.com/powershell/module/nettcpip/find-netroute
+
+### 웹사이트 자동 확인 및 WAN 연결
+
+- [ ] 자동 웹 확인에서 동일 유선 어댑터/MAC 및 SmartSafeHub 공개 화면을 확인한다.
+- [ ] 첫 검사에서 DHCP가 늦거나 웹 응답이 없으면, 기존 IP 복원 이후 웹사이트 다시 확인을 눌러 확인한다. 펌웨어를 재전송하지 않는다.
+- [ ] 자동 확인만으로 모델·버전 검증을 대체하지 않는다.
+- [ ] 마지막 화면의 안내에 따라 인터넷 회선 케이블을 WAN에 연결하고 PC는 LAN에 유지한다. 초기 설정 및 실제 인터넷 연결을 직접 확인한다.

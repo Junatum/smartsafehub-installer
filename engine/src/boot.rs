@@ -22,7 +22,21 @@ pub fn probe(source: Ipv4Addr) -> Evidence {
     let Ok(client) = Client::builder().no_proxy().redirect(Policy::none())
         .local_address(std::net::IpAddr::V4(source)).connect_timeout(Duration::from_secs(2))
         .timeout(Duration::from_secs(3)).build() else { return Evidence::NoResponse; };
-    let Ok(response) = client.get(SHELL_URL).header("Accept-Encoding", "identity").send() else { return Evidence::NoResponse; };
+    // Some builds serve the public shell at the root, others under LuCI.
+    // Only try these two fixed URLs; do not follow any redirects.
+    let first = probe_url(&client, SHELL_URL);
+    if first == Evidence::SmartSafeHubShell { return first; }
+    let second = probe_url(&client, URL);
+    merge_evidence(first, second)
+}
+fn merge_evidence(first: Evidence, second: Evidence) -> Evidence {
+    for evidence in [Evidence::SmartSafeHubShell, Evidence::Redirect, Evidence::OtherPage] {
+        if first == evidence || second == evidence { return evidence; }
+    }
+    Evidence::NoResponse
+}
+fn probe_url(client: &Client, url: &str) -> Evidence {
+    let Ok(response) = client.get(url).header("Accept-Encoding", "identity").send() else { return Evidence::NoResponse; };
     if response.status().is_redirection() { return Evidence::Redirect; }
     if response.status() != reqwest::StatusCode::OK ||
         !response.headers().get("content-type").and_then(|v| v.to_str().ok()).is_some_and(|v| v.to_ascii_lowercase().starts_with("text/html")) ||
@@ -35,6 +49,14 @@ pub fn probe(source: Ipv4Addr) -> Evidence {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn fixed_path_fallback_preserves_best_observation() {
+        use Evidence::*;
+        assert_eq!(merge_evidence(Redirect, SmartSafeHubShell), SmartSafeHubShell);
+        assert_eq!(merge_evidence(OtherPage, NoResponse), OtherPage);
+        assert_eq!(merge_evidence(NoResponse, Redirect), Redirect);
+        assert_eq!(merge_evidence(NoResponse, NoResponse), NoResponse);
+        assert_ne!(merge_evidence(Redirect, OtherPage), SmartSafeHubShell);
+    }
     #[test] fn public_shell_requires_both_markers() {
         assert!(shell(br#"<div id="smartsafehub-entry-root"></div><script src="/luci-static/smartsafehub/app.js?v=1"></script>"#));
         assert!(!shell(b"<title>SmartSafeHub</title>"));

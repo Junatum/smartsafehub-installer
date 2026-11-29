@@ -16,7 +16,7 @@ pub struct Report {
     pub detail: String,
 }
 #[derive(Clone)]
-struct Context { request: Request, mac: String, ready: bool }
+struct Context { request: Request, mac: String, report: Report }
 static CONTEXT: Mutex<Option<Context>> = Mutex::new(None);
 
 pub fn clear() -> Result<(),String> {
@@ -31,6 +31,9 @@ pub fn settle(stage: &'static str, progress: impl Fn(&'static str, u64)) {
         std::thread::sleep(Duration::from_secs(1));
     }
 }
+fn remember(request: &Request, mac: &str, report: &Report) {
+    if let Ok(mut c)=CONTEXT.lock() { *c=Some(Context{request:request.clone(),mac:mac.into(),report:report.clone()}); }
+}
 pub fn complete(session: &RecoverySession<'_>, request: &Request, mac: &str,
     info: &installer_engine::firmware::FirmwareInfo,
     progress: impl Fn(&'static str, u64)) -> Report {
@@ -39,7 +42,7 @@ pub fn complete(session: &RecoverySession<'_>, request: &Request, mac: &str,
     // may occur during this conservative settling interval (network lock is held).
     settle("settling", &progress);
     progress("restoring",0);
-    if let Err(error) = session.restore() { report.detail=error; return report; }
+    if let Err(error) = session.restore() { report.detail=error; remember(request,mac,&report); return report; }
     report.network_restored = true;
     report.observation = "no_route";
     let start = Instant::now();
@@ -61,7 +64,7 @@ pub fn complete(session: &RecoverySession<'_>, request: &Request, mac: &str,
                 if consecutive>=2 {
                     report.observation="shell_ready";
                     report.detail.clear();
-                    if let Ok(mut c)=CONTEXT.lock() { *c=Some(Context{request:request.clone(),mac:mac.into(),ready:true}); }
+                    remember(request,mac,&report);
                     return report;
                 }
             },
@@ -72,14 +75,34 @@ pub fn complete(session: &RecoverySession<'_>, request: &Request, mac: &str,
         }
         std::thread::sleep(Duration::from_secs(3));
     }
+    remember(request,mac,&report);
     report
+}
+
+/// Retry only the read-only website check for the last acknowledged image.
+/// No firmware, adapter request or URL is accepted from the frontend.
+pub fn recheck() -> Result<Report,String> {
+    let context = CONTEXT.lock().map_err(|_| "설치 확인 상태 오류")?.clone().ok_or("확인할 설치 결과가 없습니다.")?;
+    if !network::check_boot_target(&context.request,&context.mac)? {
+        return Err("아직 같은 유선 연결에서 SmartSafeHub 화면을 확인하지 못했습니다. LAN 연결과 PC IP 할당을 확인하세요.".into());
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    if !network::check_boot_target(&context.request,&context.mac)? {
+        return Err("SmartSafeHub 화면 응답이 안정적으로 유지되지 않습니다. 잠시 후 다시 확인하세요.".into());
+    }
+    let mut report=context.report;
+    report.network_restored=true;
+    report.observation="shell_ready";
+    report.detail.clear();
+    remember(&context.request,&context.mac,&report);
+    Ok(report)
 }
 
 /// No arbitrary URL, credentials or TLS exceptions. Explorer delegates to the
 /// existing desktop shell; the operator must explicitly request this action.
 pub fn open() -> Result<(),String> {
     let context = CONTEXT.lock().map_err(|_| "설치 확인 상태 오류")?.clone().ok_or("확인된 공유기 웹사이트가 없습니다.")?;
-    if !context.ready || !network::check_boot_target(&context.request,&context.mac)? { return Err("공유기 연결이 달라졌습니다. 브라우저에서 직접 확인하세요.".into()); }
+    if context.report.observation != "shell_ready" || !network::check_boot_target(&context.request,&context.mac)? { return Err("공유기 연결이 달라졌습니다. 브라우저에서 직접 확인하세요.".into()); }
     #[cfg(target_os = "windows")]
     {
         let root=std::env::var_os("SystemRoot").ok_or("Windows 경로 오류")?;
