@@ -35,7 +35,7 @@ test('AX3000SM 전송에도 모델, 펌웨어, 연결 및 명시적 동의가 �
  assert.equal(canTransfer(state,sm,{...net,pending:false},mac,true,true,true),false);
  assert.equal(canTransfer(state,device,net,mac,true,true,true),false);
  assert.equal(canTransfer(state,sm,net,'',true,true,true),false);
- assert.match(read('src/main.tsx'),/추가 실물 검증이 필요한 개발판입니다/);
+ assert.match(read('src/main.tsx'),/공유기 모델과 CPU LED, LAN 직결 및 설정 백업을 확인했으며 펌웨어 설치 위험을 이해하고 동의합니다/);
 });
 test('discovery is ARP candidate only; validates journal, adapter, source and route before lookup',()=>{
  const p=read('src-tauri/src/windows/network.ps1');const probe=p.slice(p.indexOf('function Probe {'),p.indexOf('try {\n    [IO.Directory]'));

@@ -13,3 +13,7 @@
 - Recovery power guidance uses selected-adapter link transitions only, never treats missing adapters as power-off, and requires explicit LED confirmation after the countdown. A timer or sound must never authorize automatic firmware transfer.
 - After explicit LED acknowledgment, discover the recovery candidate automatically; never automatically transmit firmware. Keep a user-confirmed install action and show MAC only as diagnostics.
 - Show overall workflow progress separately from ACK bytes; on ambiguous transfer error retain the operation lock during settling, attempt network restoration, and preserve the journal if restoration fails.
+
+- Keep installer navigation and footer actions visible within the WebView at minimum window size. Scroll long step content and network recovery notices in a shared middle region; reset its scroll position on step changes. Do not solve overflow by increasing the window height alone.
+
+- 기본 창(1160×720)에서는 정상 설치 단계의 주요 안내와 필수 조작을 스크롤 없이 볼 수 있도록 컴팩트하게 배치한다. 긴 오류, 상세 정보, 작은 창에서는 스크롤을 유지하고 안전 확인을 숨기지 않는다.

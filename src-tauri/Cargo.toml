@@ -1,6 +1,6 @@
 [package]
 name = "smartsafehub-installer"
-version = "0.1.14"
+version = "0.1.17"
 edition = "2021"
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

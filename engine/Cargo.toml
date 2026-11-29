@@ -1,6 +1,6 @@
 [package]
 name = "installer-engine"
-version = "0.1.14"
+version = "0.1.17"
 edition = "2021"
 
 [dependencies]

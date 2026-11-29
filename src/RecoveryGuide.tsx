@@ -68,16 +68,16 @@ export function RecoveryGuide({adapter,busy,ready,onReady}:{adapter:Adapter;busy
     }catch{setSoundFailed(true);}
   },[guide.phase]);
   useEffect(()=>()=>{generation.current++;const ctx=audio.current;audio.current=null;if(ctx)void ctx.close().catch(()=>{});},[]);
-  return <section class="info recovery-guide" aria-label="복구 모드 전원 감지">
+  return <section class={`info recovery-guide ${ready?'guide-confirmed':''}`} aria-label="복구 모드 전원 감지">
     <strong>전원 연결 및 RESET 안내</strong>
-    <p class="muted">LAN 케이블과 USB 유선 어댑터는 그대로 연결하세요. 전원 자체가 아닌 선택한 LAN 포트의 연결 상태를 감지합니다.</p>
+    <p class="muted">LAN 케이블과 USB 어댑터는 연결한 채 유지하세요.</p>
     {guide.phase==='idle'&&<div class="guide-status"><h2>전원 감지를 시작해 주세요</h2><p>시작한 뒤 공유기 전원을 분리하면 다음 안내가 표시됩니다.</p><button class="primary" disabled={busy} onClick={()=>begin(false)}>자동 감지 시작</button></div>}
     {guide.phase==='wait-off'&&<div class="guide-status" role="status"><h2>공유기 전원을 꺼주세요</h2><p>전원 케이블만 분리하세요. 유선 연결 해제를 기다리고 있습니다.</p></div>}
     {guide.phase==='wait-on'&&<div class="guide-status" role="status"><h2>RESET 버튼을 누른 채 전원을 연결하세요</h2><p>버튼을 계속 누르고 계세요. 유선 연결이 감지되면 10초 카운트다운이 시작됩니다.</p></div>}
     {isWatching&&<p class="muted" role="status">유선 연결: {link==='up'?'연결됨':link==='down'?'연결 끊김':'확인 중 또는 감지 불가'}</p>}
     {guide.phase==='countdown'&&<div class="guide-status"><div class="guide-count" aria-label={`${guide.remaining}초 남음`}>{String(guide.remaining).padStart(2,'0')}<small>초</small></div><progress max={10} value={10-guide.remaining} aria-label="RESET 유지 시간"/><h2>RESET 버튼을 계속 누르세요</h2><p>10초가 지나면 알림음이 울립니다. CPU LED도 확인하세요.</p></div>}
     {guide.phase==='timeout'&&<div class="guide-status" role="status"><h2>유선 연결 변화를 확인하지 못했습니다</h2><p>LAN 활성화가 늦을 수 있습니다. 전원 연결을 직접 확인한 뒤 수동 카운트다운을 이용하거나 자동 감지를 다시 시작하세요.</p></div>}
-    {guide.phase==='done'&&<div class="guide-status" role="status"><h2>10초 유지 시간이 지났습니다</h2><p>아직 복구 모드 진입이 확인된 것은 아닙니다. 모델별 복구 절차에 맞는 CPU LED 상태를 확인한 후 RESET 버튼을 놓으세요. LED 상태가 맞지 않으면 계속 누르거나 제조사 절차를 확인하세요.</p></div>}
+    {guide.phase==='done'&&<div class="guide-status" role="status"><h2>10초 유지 시간이 지났습니다</h2><p>CPU LED가 복구 모드 상태일 때만 RESET 버튼을 놓으세요. 맞지 않으면 버튼을 유지하거나 제조사 절차를 확인하세요.</p></div>}
     {soundFailed&&<p class="muted" role="status">알림음을 재생할 수 없습니다. 화면의 완료 안내를 확인하세요.</p>}
     {guide.phase!=='countdown'&&guide.phase!=='done'&&<button class="subtle" disabled={busy} onClick={()=>begin(true)}>전원 연결 확인 · 수동 10초 시작</button>}
     {guide.phase!=='idle'&&<button class="subtle guide-reset" disabled={busy} onClick={cancel}>안내 다시 시작</button>}
