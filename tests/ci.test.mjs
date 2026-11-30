@@ -56,7 +56,9 @@ test('native CI builds the frontend once per job and verifies Windows release UA
  const config=JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json',import.meta.url),'utf8'));
  assert.equal(config.build.beforeBuildCommand,'npm run build');
  assert.match(native,/if: \$\{\{ !matrix\.release \}\}\n        run: npm run build/);
- assert.match(native,/if: \$\{\{ matrix\.release \}\}\n        run: npm run \$\{\{ matrix\.script \}\}\n      - run: cargo test --locked -p smartsafehub-installer/);
+ assert.match(native,/if: \$\{\{ matrix\.release \}\}\n        shell: bash\n        env:\n          NPM_BUILD_SCRIPT: \$\{\{ matrix\.script \}\}/);
+ assert.match(native,/build:windows\|build:macos\|build:linux\) npm run "\$NPM_BUILD_SCRIPT"/);
+ assert.match(native,/esac\n      - run: cargo test --locked -p smartsafehub-installer/);
  assert.match(native,/if: runner\.os == 'Windows' && matrix\.release\n        shell: powershell\n        run: \.\\tests\\uac-manifest\.ps1 -Executable target\/release\/smartsafehub-installer\.exe/);
  assert.match(native,/libwebkit2gtk-4\.1-dev/);
 });
@@ -64,8 +66,9 @@ test('native CI builds the frontend once per job and verifies Windows release UA
 test('dependency caches and locked installs are enabled for both build jobs',()=>{
  for(const name of ['quick','native']){
   const job=section(name);
-  assert.match(job,/cache: npm\n          cache-dependency-path: package-lock\.json/);
-  assert.match(job,/uses: Swatinem\/rust-cache@v2\n        with:\n          cache-workspace-crates: 'false'/);
+  assert.match(job,/cache: \$\{\{ github\.event_name != 'pull_request' && 'npm' \|\| '' \}\}\n          package-manager-cache: false\n          cache-dependency-path: package-lock\.json/);
+  assert.match(job,/uses: Swatinem\/rust-cache@[0-9a-f]{40}[^\n]*\n        with:\n          cache-workspace-crates: 'false'\n          save-if: \$\{\{ github\.event_name != 'pull_request' \}\}/);
+  assert.match(job,/rustup toolchain install stable --profile minimal\n          rustup default stable/);
   assert.match(job,/run: npm ci --no-audit --no-fund/);
   assert.doesNotMatch(job,/run: npm install/);
  }
@@ -79,7 +82,7 @@ const releases=matrix=>matrix.filter(p=>p.release).map(p=>p.os);
 const sha='a'.repeat(40);
 
 test('frontend, docs and ordinary test changes do not start native jobs',()=>{
- assert.deepEqual(planPaths(['src/main.tsx','src/style.css','src/assets/icon.png','README.md','docs/NETWORK.md','tests/wizard.test.mjs','tests/network-windows.ps1']),[]);
+ assert.deepEqual(planPaths(['src/main.tsx','src/style.css','src/assets/icon.png','README.md','SECURITY.md','CONTRIBUTING.md','TRADEMARKS.md','THIRD-PARTY-NOTICES.md','docs/PUBLIC-REPOSITORY.md','docs/NETWORK.md','tests/wizard.test.mjs','tests/network-windows.ps1']),[]);
  assert.deepEqual(planPaths([]),[]);
 });
 
@@ -165,4 +168,19 @@ test('CI planner CLI writes valid GitHub outputs for real Git trees and fail-clo
   assert.deepEqual(run('workflow_dispatch',{},'branch','true'),fullMatrix);
   assert.deepEqual(run('workflow_dispatch',{},'branch','false'),[]);
  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+
+test('public CI uses read-only permissions, pinned actions and non-persistent checkout credentials',()=>{
+ assert.match(ci,/^permissions:\n  contents: read\n\n/m);
+ assert.equal((ci.match(/^\s*permissions:/gm)||[]).length,1);
+ assert.doesNotMatch(ci,/^\s*(?:pull_request_target|workflow_run):|\bsecrets\s*(?:\.|\[)|\bself-hosted\b|^\s*allow-unsafe-pr-checkout:\s*true/m);
+ const actions=[...ci.matchAll(/^\s*- uses:\s+(\S+)@([^\s#]+)/gm)];
+ const allowed=new Set(['actions/checkout','actions/setup-node','Swatinem/rust-cache']);
+ assert.equal(actions.length,7);
+ for(const [,name,ref] of actions){assert.ok(allowed.has(name),name);assert.match(ref,/^[0-9a-f]{40}$/);}
+ for(const name of ['quick','windows-network','native']){
+  assert.match(section(name),/uses: actions\/checkout@[0-9a-f]{40}[^\n]*\n        with:\n          persist-credentials: false/);
+ }
+ assert.doesNotMatch(ci,/run:.*\$\{\{/);
 });

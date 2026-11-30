@@ -1,8 +1,17 @@
 # SmartSafeHub Installer
 
-Windows 10/11 x64, macOS Apple Silicon/Intel, Linux (Ubuntu 24.04 x64 우선)용 SmartSafeHub 설치 프로그램의 개발판(0.1.25). Tauri 2, Rust, Preact, TypeScript, Vite를 사용합니다. AX3000SM macOS 설치 성공 및 RESET 타이머 정상 동작 사례가 사용자에 의해 보고되었습니다(0.1.12, 2026-11-29). 다른 환경과 반복 설치·실패 복원 검증은 아직 필요합니다.
+Windows 10/11 x64, macOS Apple Silicon/Intel, Linux (Ubuntu 24.04 x64 우선)용 SmartSafeHub 설치 프로그램의 공개 개발판(Developer Preview, 0.1.26). Tauri 2, Rust, Preact, TypeScript, Vite를 사용합니다. AX3000SM macOS 설치 성공 및 RESET 타이머 정상 동작 사례가 사용자에 의해 보고되었습니다(0.1.12, 2026-11-29). 다른 환경과 반복 설치·실패 복원 검증은 아직 필요합니다.
 
-**주의: 네트워크 변경과 AX3000SM/SE 펌웨어 전송을 실제로 수행하는 개발판입니다. 실물 검증을 마치기 전에는 공개 배포하지 않습니다. 여분의 공유기와 PC, 유선 어댑터로 테스트하세요.**
+**주의: 네트워크 변경과 AX3000SM/SE 펌웨어 전송을 실제로 수행하는 개발판입니다. 실물 검증을 마치기 전에는 프로젝트의 공식 일반 사용자용 실행 파일을 배포하지 않습니다. 여분의 공유기와 PC, 유선 어댑터로 테스트하세요.**
+
+## 프로젝트 상태 / Project status
+
+**Developer Preview — not a production release.** The source is intended for public review and contribution. The installer can change host networking and flash router firmware. Use a spare, isolated router and keep a recovery method available. Official end-user binaries are not released until hardware validation is complete. Both recovery profiles remain marked unverified.
+
+- [개발 및 기여 / Contributing](CONTRIBUTING.md)
+- [보안 취약점 제보 / Security](SECURITY.md)
+- [브랜드 사용 / Trademarks](TRADEMARKS.md)
+- [외부 구성 요소 및 자산 / Third-party notices](THIRD-PARTY-NOTICES.md)
 
 ## 현재 범위
 
@@ -25,7 +34,7 @@ Node.js 24.x, npm, Rust stable이 필요합니다. Windows의 Tauri 빌드에는
 
 ```sh
 node -v
-npm install
+npm ci
 npm test
 npm run check
 npm run dev
@@ -49,9 +58,9 @@ macOS에서 `npm run build:macos`, Linux에서 `npm run build:linux`를 실행�
 - 최초 설치용 다운로드/무결성 검증 클라이언트를 구현했습니다. Hub 1.4.213의 기존 Firmware Resolve API에 `purpose: install`로 요청합니다. 서버 배포가 필요하며 별도 운영 키는 필요하지 않습니다. 기존 Sysupgrade 응답은 사용하지 않습니다. [HUB-API.md](docs/HUB-API.md)
 - Windows 배포용 EXE는 시작 시 UAC를 자동 요청합니다. 일반 고정 IP는 기존 설정을 보존하면서 보조 주소를 추가합니다. 혼합 설정·특수 경로와 방화벽 변경은 지원하지 않습니다. 개발 모드에는 자동 승격을 적용하지 않습니다.
 - 강제 종료 후 복구 기록이 남으면 같은 계정에서 앱을 다시 실행하여 복원합니다. macOS/Linux 권한 요청 도중 강제 종료된 경우 [PLATFORMS.md](docs/PLATFORMS.md)의 별도 확인이 필요합니다. 자세한 검증 및 수동 복구: [NETWORK.md](docs/NETWORK.md).
-- AX3000SM/SE는 별도 기능 플래그 없이 기본 빌드에서 실제 전송을 지원합니다. AX3000SM은 SE의 주소와 TFTP 파일명을 미검증 후보로 사용합니다. 실물 검증을 마치기 전에는 공개 배포하지 않습니다. 최종 ACK는 설치/부팅 성공을 보장하지 않습니다. 실물 검증은 [HARDWARE-TEST.md](docs/HARDWARE-TEST.md), 복구 프로필은 [RECOVERY.md](docs/RECOVERY.md)를 참고하세요.
+- AX3000SM/SE는 별도 기능 플래그 없이 기본 빌드에서 실제 전송을 지원합니다. AX3000SM은 SE의 주소와 TFTP 파일명을 미검증 후보로 사용합니다. 실물 검증을 마치기 전에는 프로젝트의 공식 일반 사용자용 실행 파일을 배포하지 않습니다. 최종 ACK는 설치/부팅 성공을 보장하지 않습니다. 실물 검증은 [HARDWARE-TEST.md](docs/HARDWARE-TEST.md), 복구 프로필은 [RECOVERY.md](docs/RECOVERY.md)를 참고하세요.
 - npm/Cargo lockfile은 저장소에 포함됩니다. 의존성을 변경할 때 lockfile도 함께 갱신하세요.
-- 이 소스의 배포 라이선스는 별도 결정이 필요합니다. 허가되지 않은 재배포를 전제하지 않습니다.
+- 소스 공개는 정식 출시 또는 실물 검증 완료를 의미하지 않습니다. 수정·재배포 권리는 아래 라이선스를 따릅니다.
 
 상세 계획: [DEVELOPMENT.md](DEVELOPMENT.md), [검증 계획](docs/HARDWARE.md), [Hub API 계약 초안](docs/HUB-API.md).
 
@@ -64,3 +73,11 @@ macOS에서 `npm run build:macos`, Linux에서 `npm run build:linux`를 실행�
 ### 설치 준비와 진단
 
 설치 동의 시 펌웨어를 자동 다운로드합니다. 검증 성공 후 다음 단계로 진행할 수 있으며, 연결된 유선 어댑터가 하나이면 자동 선택합니다. `진단 정보 저장`은 설치 세션의 허용된 이벤트 및 상대 시간을 앱 데이터의 `diagnostics` 폴더(JSON)에 저장합니다. 서버로 전송하지 않습니다. 브라우저 시뮬레이션에서는 JSON 다운로드를 사용합니다. [설치 확인 API 계약](docs/INSTALL-STATUS-API.md)은 공유기 측 연동이 필요한 선택 기능입니다.
+
+## 라이선스 / License
+
+Copyright (c) 2026 Beomjun Kang and contributors (for their respective contributions).
+
+SmartSafeHub Installer의 자체 소스 코드와 개발 문서는 GNU General Public License v3.0 또는 그 이후 버전(`GPL-3.0-or-later`)으로 제공됩니다. [LICENSE](LICENSE)에 전문이 있습니다. 프로그램은 어떠한 보증도 없이 제공되며, 라이선스에 따른 사용·수정·재배포 권리를 보장합니다.
+
+First-party source code and documentation are licensed under GPL-3.0-or-later. Third-party components retain their own terms. The ipTIME product images are not asserted to be GPL-licensed; their redistribution permission must be confirmed or the images replaced before making this repository public. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Trademark use is separate from copyright permissions; see [TRADEMARKS.md](TRADEMARKS.md). The independent Hub service and downloaded firmware are not relicensed by this repository.

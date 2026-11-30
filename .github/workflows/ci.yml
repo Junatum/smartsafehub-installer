@@ -29,23 +29,31 @@ jobs:
     outputs:
       native: ${{ steps.plan.outputs.native }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
+          persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: .nvmrc
-          cache: npm
+          # Do not write npm caches from PR jobs.
+          cache: ${{ github.event_name != 'pull_request' && 'npm' || '' }}
+          package-manager-cache: false
           cache-dependency-path: package-lock.json
       - name: Select native checks from changed paths
         id: plan
         env:
           CI_FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.full }}
         run: node .github/ci-plan.mjs
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - name: Install Rust stable
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-workspace-crates: 'false'
+          save-if: ${{ github.event_name != 'pull_request' }}
       - run: npm ci --no-audit --no-fund
       - run: npm test
       - run: cargo test --locked -p installer-engine
@@ -59,7 +67,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
       - name: Mock Windows network transactions (no real NIC changes)
         shell: powershell
         run: .\tests\network-windows.ps1
@@ -75,21 +85,30 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: .nvmrc
-          cache: npm
+          # Do not write npm caches from PR jobs.
+          cache: ${{ github.event_name != 'pull_request' && 'npm' || '' }}
+          package-manager-cache: false
           cache-dependency-path: package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Rust stable
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
       - name: Linux Tauri build dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev iproute2 iputils-ping pkexec xdg-utils
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-workspace-crates: 'false'
+          save-if: ${{ github.event_name != 'pull_request' }}
           key: ${{ matrix.os }}
       - run: npm ci --no-audit --no-fund
       # Exactly one frontend build per native job. Release uses the Tauri hook.
@@ -98,7 +117,14 @@ jobs:
         run: npm run build
       - name: Native release build
         if: ${{ matrix.release }}
-        run: npm run ${{ matrix.script }}
+        shell: bash
+        env:
+          NPM_BUILD_SCRIPT: ${{ matrix.script }}
+        run: |
+          case "$NPM_BUILD_SCRIPT" in
+            build:windows|build:macos|build:linux) npm run "$NPM_BUILD_SCRIPT" ;;
+            *) echo "Unexpected native build script" >&2; exit 1 ;;
+          esac
       - run: cargo test --locked -p smartsafehub-installer
       - name: Verify embedded release UAC manifest
         if: runner.os == 'Windows' && matrix.release

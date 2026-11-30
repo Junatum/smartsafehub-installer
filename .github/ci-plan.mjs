@@ -35,7 +35,7 @@ export function planPaths(paths, full = false) {
       ['Cargo.toml', 'Cargo.lock', 'package.json', 'package-lock.json', '.npmrc', '.nvmrc'].includes(path)) {
       add(...daily);
       if (sharedWindowsRelease.has(path)) windowsRelease = true;
-    } else if (path.startsWith('src/') || ['index.html', 'tsconfig.json', 'vite.config.ts', '.gitignore', 'LICENSE', 'README.md', 'DEVELOPMENT.md', 'AGENTS.md', 'CHANGELOG.md', 'tests/layout-qa.py', 'tests/network-windows.ps1'].includes(path) ||
+    } else if (path.startsWith('src/') || ['index.html', 'tsconfig.json', 'vite.config.ts', '.gitignore', 'LICENSE', 'README.md', 'DEVELOPMENT.md', 'AGENTS.md', 'CHANGELOG.md', 'SECURITY.md', 'CONTRIBUTING.md', 'TRADEMARKS.md', 'THIRD-PARTY-NOTICES.md', 'tests/layout-qa.py', 'tests/network-windows.ps1'].includes(path) ||
       /^docs\/.*\.md$/.test(path) || /^tests\/[^/]+\.test\.mjs$/.test(path)) {
       // Quick CI (including the Windows network mock) is sufficient.
     } else {

@@ -42,7 +42,7 @@ No Windows firewall changes are made. A local firewall or OEM protocol variant m
 - [ ] No response, wrong adapter, cable unplugged, duplicate IP, changed MAC, wrong route, previous-session journal, static neighbor, expired image, wrong model and invalid hash all tested.
 - [ ] Windows DHCP and static alias preservation, restoration of legacy journal, UAC and firewall behavior.
 - [ ] TFTP ACK 0, error packet, lost ACK, wrong TID, exact-block empty terminator, timeout, interruption and final ACK without successful boot.
-- [ ] Successful post-flash boot and product/model/version verification; no public build before actual hardware validation.
+- [ ] Successful post-flash boot and product/model/version verification; no official end-user binary release before actual hardware validation.
 
 macOS/Linux use the same guarded AX3000SM/SE recovery profiles; see [PLATFORMS.md](PLATFORMS.md) for permissions, scoped ARP, and OS-specific recovery.
 

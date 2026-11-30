@@ -4,13 +4,13 @@
 
 Node.js 24.x, npm 및 Rust stable을 사용한다. nvm 사용 시 `nvm install`, `nvm use`로 `.nvmrc`를 적용하고 `node -v`로 확인한다. CI는 `.nvmrc`를 읽는다. npm은 `engine-strict=true`와 `engines.node`로 다른 Node.js 메이저 버전에서의 의존성 설치를 거부한다. Node.js 24의 기본 TypeScript 타입 제거 기능을 사용하므로 `npm test`에 실험적 플래그가 필요하지 않다.
 
-## CI 실행 정책 (0.1.25)
+## CI 실행 정책 (0.1.26)
 
 - Quick CI: `develop`, `main`, `production` 브랜치 push 및 모든 PR에서 실행한다. 다른 작업 브랜치는 PR을 열면 검증되며, PR이 없는 경우에는 Actions에서 수동 실행할 수 있다. 통합 브랜치 간 PR은 merge 결과를 별도로 검사할 수 있다.
 - Full CI: 모든 태그 push 또는 Actions → Installer CI → Run workflow에서 `full`을 선택(기본값)하면 실행한다. `full`을 해제하면 Quick CI만 실행한다. 배포 전에는 동일한 커밋에서 Full CI가 성공해야 한다.
 - Quick CI는 Ubuntu에서 Node 테스트 및 공통 Rust 엔진 테스트, 프론트엔드 타입 검사/빌드를 수행한다. Windows의 PowerShell 네트워크 모의 테스트는 모든 실행에서 유지한다.
 - Full CI는 공통 테스트 통과 후 Windows x64, macOS ARM64/Intel, Ubuntu x64의 기본 Release 빌드와 네이티브 Rust 테스트를 실행한다. 프론트엔드는 Tauri 빌드 훅으로 플랫폼별 한 번만 빌드하고 생성된 dist를 네이티브 테스트에 재사용한다. Windows Release UAC 매니페스트 검증을 유지한다.
-- npm 다운로드 및 Rust 의존성 컴파일 캐시를 사용하고 `npm ci`, `cargo test --locked`로 잠금 파일을 준수한다. 누적 변경 범위를 검사하는 동일 PR의 오래된 CI만 취소한다. 직접 push는 각 push의 이전 SHA를 기준으로 검사하므로 검증 누락 방지를 위해 실행별 독립 그룹을 사용한다. 수동 실행과 태그 검증도 취소하지 않는다. 배포용 결과물은 업로드하지 않는다.
+- PR 이외의 실행에서는 npm 다운로드 캐시를 사용하고, Rust 의존성 컴파일 캐시는 PR에서도 복원하되 저장은 PR 이외의 실행에서만 수행한다. `npm ci`와 `cargo test --locked`를 사용하여 잠금 파일을 준수한다. 누적 변경 범위를 검사하는 동일 PR의 오래된 CI만 취소한다. 직접 push는 각 push의 이전 SHA를 기준으로 검사하므로 검증 누락 방지를 위해 실행별 독립 그룹을 사용한다. 수동 실행과 태그 검증도 취소하지 않는다. 배포용 결과물은 업로드하지 않는다.
 - 자동 네이티브 검증: Windows PowerShell 백엔드는 Windows, Unix 네트워크 모듈은 macOS ARM64/Linux, 공통 Rust/Tauri 및 의존성 설정은 Windows/macOS ARM64/Linux를 검사한다. Windows UAC 또는 공유 네이티브 빌드 설정 변경은 Windows Release와 UAC 검사도 실행한다. CI 정책 변경 및 변경 범위 확인 실패 시 Intel을 포함한 전체 Release 검증을 실행한다. 알려진 프론트엔드/문서/Node 테스트 변경은 Quick CI로 처리한다(단 CI 정책 테스트 제외). 변경 범위는 push의 이전 커밋 또는 PR의 base와 실제 checkout 결과를 비교하며 이름 변경 시 양쪽 경로를 검사한다.
 - 수동 `full=false`는 명시적으로 Quick CI만 실행한다. 자동 선택이 모든 플랫폼의 Release 호환성을 보장하지 않으므로 배포 전에는 반드시 동일 커밋의 Full CI를 실행한다. 실물 검증은 기존 지침대로 별도로 수행한다.
 
@@ -20,6 +20,14 @@ CSS 수치·클래스·배치 순서 검사는 일반 Node 테스트에서 제�
 - 설치 안전 테스트는 UI 이벤트 핸들러와 버튼이 공유하는 상태 가드 및 자동 준비 함수를 직접 실행한다. 자동 준비 중복 호출, 시뮬레이션, LED 및 최종 동의, 유효한 펌웨어, 임시 IP 및 모드 전환 제한을 검증한다.
 - 네이티브 테스트는 복구 대상 MAC과 세션 확인, 실패 알림 및 복원 순서, 복원 실패 시 원래 오류 유지, 설치 ID 불일치 보존, 진단 이벤트의 제한과 개인정보 필드 거부를 실제 함수로 검사한다. IPC 연결, 잠금 범위, 고정 URL 및 사용자 경고 등 통합 계약의 소스 검사도 유지한다.
 - 모든 신규 테스트는 기존 `npm test`, `cargo test --locked` 경로에서 실행한다. 추가 Runner, 브라우저 설치, 외부 서비스 요청이나 실제 NIC 변경은 필요하지 않다.
+
+## 공개 저장소 운영 및 CI 보안
+
+- 소스는 GPL-3.0-or-later Developer Preview이며, 공식 일반 사용자용 실행 파일의 배포는 실물 검증 완료 후 별도로 결정한다. 모델의 `recovery_verified` 상태는 공개 여부와 무관하다.
+- CI는 `contents: read`, GitHub-hosted runner, `pull_request` 이벤트를 사용한다. checkout의 `persist-credentials: false`를 모든 Job에 적용하고, 외부 Action은 공식 저장소에서 확인한 전체 커밋 SHA로 고정한다. Rust stable은 runner의 `rustup`으로 직접 설치한다. SHA 고정은 Action 코드에 대한 것이며 Rust/Node 툴체인까지 완전하게 재현 가능한 빌드를 보장하지는 않는다.
+- PR에는 npm 다운로드 캐시를 사용하지 않고 Rust 캐시는 복원 전용으로 사용한다. 캐시에 비밀 정보나 서명키를 저장하지 않는다. 빌드 스크립트 이름은 환경변수로 전달하고 허용 목록으로 검증한다. `pull_request_target`, `workflow_run`을 통해 외부 PR 코드를 실행하거나 비밀 정보를 전달하지 않는다.
+- Action 업데이트는 공식 릴리스와 커밋을 확인하고 SHA 및 버전 주석을 함께 변경한다. 추가 자동 스케줄/Runner는 사용하지 않는다.
+- 공개 전 운영 체크리스트는 [PUBLIC-REPOSITORY.md](docs/PUBLIC-REPOSITORY.md)를 참고한다. GitHub 저장소 설정은 소스 변경만으로 적용되지 않는다.
 
 ## Architecture
 
@@ -46,7 +54,7 @@ CSS 수치·클래스·배치 순서 검사는 일반 Node 테스트에서 제�
 13. **0.1.13 (실물 테스트 UX 개선)**: LED 확인 뒤 자동 검색, 전체 단계별 진행률, 성공·실패 시 기존 네트워크 자동 복원 및 복구 상태 표시. AX3000SM macOS 1회 성공 보고를 기록하고 추가 검증을 유지한다.
 12. macOS, Linux, Windows 실사용 검증, A3004T, 코드 서명 및 웹사이트 변경.
 
-TFTP는 512바이트 기본 블록, ACK 재시도, 서버 TID 고정, 마지막 빈 블록, 에러 처리, 최대 크기 제한을 지원합니다. 옵션 협상(OACK), RRQ 서버, 제조사 사설 핸드셰이크는 구현하지 않았습니다. 최종 ACK는 플래시 완료가 아닙니다. 공개 배포 전에 제조사 복구 프로토콜 및 실제 설치를 검증해야 합니다.
+TFTP는 512바이트 기본 블록, ACK 재시도, 서버 TID 고정, 마지막 빈 블록, 에러 처리, 최대 크기 제한을 지원합니다. 옵션 협상(OACK), RRQ 서버, 제조사 사설 핸드셰이크는 구현하지 않았습니다. 최종 ACK는 플래시 완료가 아닙니다. 공식 일반 사용자용 실행 파일 배포 전에 제조사 복구 프로토콜 및 실제 설치를 검증해야 합니다.
 
 0.1.14: 복원 후 기본 URL/LuCI 공개 화면 자동 확인 및 읽기 전용 재확인, 완료 화면 WAN 연결 안내.
 
