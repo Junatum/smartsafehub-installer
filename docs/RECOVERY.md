@@ -1,6 +1,6 @@
-# ipTIME recovery discovery & firmware transport (0.1.22)
+# ipTIME recovery discovery & firmware transport
 
-**Not a consumer release.** Use spare hardware and an isolated, directly connected physical Ethernet adapter on Windows, macOS or Linux. Do not use a production router or a remotely administered PC. Restore prior network journals before testing. The default executable supports transfer for both supported models after explicit confirmation. Do not distribute before hardware validation. One successful AX3000SM installation on macOS (0.1.12, 2026-11-29) and successful RESET countdown were reported by the operator; repeatability, cleanup and other platforms remain to be validated.
+**Not a consumer release.** Use spare hardware and an isolated, directly connected physical Ethernet adapter on Windows, macOS or Linux. Do not use a production router or a remotely administered PC. Restore prior network journals before testing. The default executable supports transfer for both supported models after explicit confirmation. Do not publish official end-user binaries before hardware validation. One successful AX3000SM installation on macOS (0.1.12, 2026-11-29) and successful RESET countdown were reported by the operator; repeatability, cleanup and other platforms remain to be validated.
 
 | Model | PC candidate / prefix | Router candidate | TFTP | Protocol validation |
 | --- | --- | --- | --- | --- |
@@ -13,16 +13,16 @@ The selected Ethernet interface must own the temporary address, be Up, have a ma
 
 ## Build and verify
 
-Prerequisites: Hub 1.4.213 SHA-256 patch deployed, Windows 10/11, Rust, Node.js 24.x, MSVC and WebView2. First run:
+Prerequisites: Initial-install API introduced in Hub 1.4.213 deployed, Windows 10/11, Rust, Node.js 24.x, MSVC and WebView2. First run:
 
 ```powershell
-npm install
+npm ci
 npm test
-cargo test -p installer-engine
+cargo test --locked -p installer-engine
 npm run build:windows
 ```
 
-The default build supports both models; no second build is needed. On macOS and Linux use the corresponding build command in [PLATFORMS.md](PLATFORMS.md). The native IPC checks the supported OS, model, explicit confirmation, recovery session and verified firmware. AX3000SM uses the existing SE candidate profile; the reported macOS success does not establish universal compatibility. Do not publish any executable before hardware validation.
+The default build supports both models; no second build is needed. On macOS and Linux use the corresponding build command in [PLATFORMS.md](PLATFORMS.md). The native IPC checks the supported OS, model, explicit confirmation, recovery session and verified firmware. AX3000SM uses the existing SE candidate profile; the reported macOS success does not establish universal compatibility. Official end-user binaries require hardware validation.
 
 ## Hardware verification sequence
 

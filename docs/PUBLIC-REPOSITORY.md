@@ -1,6 +1,6 @@
 # Public repository checklist
 
-Source publication and official binary release are separate decisions. Complete the following before changing visibility; this patch does not alter GitHub settings.
+Source publication and official binary release are separate decisions. Complete the following before changing visibility; repository settings must be configured separately.
 
 ## Before public visibility
 

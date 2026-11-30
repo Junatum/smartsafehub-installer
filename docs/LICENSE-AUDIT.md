@@ -1,6 +1,6 @@
-# Dependency and asset audit (0.1.28)
+# Dependency and asset audit
 
-This is a preliminary, reproducible metadata audit, not a legal clearance or a binary distribution notice. The source archive and previous OSS patch were the inputs; no registry packages were downloaded in the audit environment.
+This is a preliminary, reproducible metadata audit, not a legal clearance or a binary distribution notice. The inventory was originally compiled from the 0.1.27 lockfiles; no registry packages were downloaded for that preliminary audit. Version 1.0.0 changes only first-party version metadata in those lockfiles. Re-run the audit before publication.
 
 | Scope | Result |
 | --- | --- |

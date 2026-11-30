@@ -10,7 +10,7 @@ The GPL-3.0-or-later declaration applies to first-party Installer source and doc
 
 ## ipTIME product photographs
 
-- Manufacturer attribution: ipTIME / EFM Networks Co., Ltd. (주)이에프엠네트웍스).
+- Manufacturer attribution: ipTIME / EFM Networks Co., Ltd.).
 - Manufacturer website: https://www.iptime.co.kr/
 - Reference policy: [ipTIME seller-material copyright and usage policy](https://www.iptime.co.kr/seller/16090) (2015-04-10, checked 2026-11-30). It permits use of the seller materials subject to restrictions, including unauthorized modifications and use that harms the product or company image.
 - Exact original image URLs, whether these local PNG files came from those seller materials, and any prior modifications are not established by the source archive. Manufacturer attribution and the policy link are not evidence of individual permission.

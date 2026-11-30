@@ -1,56 +1,56 @@
-# AX3000SM / AX3000SE 실물 검증 (0.1.22)
+# AX3000SM / AX3000SE hardware verification
 
-**공식 일반 사용자용 실행 파일 배포 전 개발 검증용입니다. AX3000SM은 0.1.12에서 macOS 실물 설치 및 타이머 성공 사례가 보고되었습니다(2026-11-29). 반복 설치, 복원 및 기타 환경 검증은 아직 필요합니다.** 실제 사용 중인 공유기 대신 여분의 AX3000SM 또는 AX3000SE, Windows 10/11 x64 PC 또는 macOS/Linux 개발 환경, 유선 LAN 어댑터를 사용하세요. 순정 복구 수단과 설정 백업을 먼저 확보하세요. PC의 네트워크 설정도 기록하세요.
+**Development validation before official end-user binary distribution.** Successful AX3000SM installation and timer operation on macOS were reported for 0.1.12 (November 29, 2026). Repeated installs, restoration and other environments still require validation. Use a spare AX3000SM or AX3000SE, Windows 10/11 x64 PC or macOS/Linux development host, and a wired adapter. Obtain the OEM recovery method and configuration backup first; record the PC network configuration.
 
-## 빌드 및 준비
+## Build and preparation
 
-macOS/Linux: [PLATFORMS.md](PLATFORMS.md)의 로컬 빌드를 먼저 검증한다. 같은 기본 빌드에서 네트워크 적용·복원을 먼저 시험한 뒤 실제 전송을 진행한다. 인증은 네트워크 작업 시 요청되며 root로 실행하지 않는다.
+On macOS/Linux, follow [Platforms](PLATFORMS.md). Test network application/restoration before real transfer in the same default build. Authentication is requested for network operations; do not run the GUI as root.
 
-- Hub 1.4.213 (`hub-sha.patch`)을 배포하고 최초 설치 API가 정상 응답하는지 확인합니다. 별도 운영 키는 필요 없습니다.
-- GitHub Actions CI는 빌드 검증만 수행하며 실행 파일을 업로드하지 않습니다. 실제 테스트에 사용할 파일은 로컬에서 빌드합니다.
-- Node.js 24.x 및 Rust stable을 사용하는 Windows 개발 환경에서 `npm install`, `npm test`, `cargo test -p installer-engine`, `npm run build:windows`를 실행합니다. 기본 EXE에서 실제 전송이 가능합니다.
-- EXE는 미서명 개발판입니다. 필요하면 로컬에서 `Get-FileHash target/release/smartsafehub-installer.exe -Algorithm SHA256`으로 해시를 기록하세요. 조직의 보안 설정을 우회하지 마세요.
+- Deploy the initial-install API introduced in Hub 1.4.213 and verify its response. No separate operational key is required.
+- CI validates builds without uploading executables. Build locally for physical testing.
+- On Windows with Node.js 24.x and Rust stable, run `npm ci`, `npm test`, `cargo test --locked -p installer-engine`, then `npm run build:windows`. The default EXE supports actual transfer.
+- The EXE is an unsigned development build. Record its hash if needed using `Get-FileHash target/release/smartsafehub-installer.exe -Algorithm SHA256`. Do not bypass organizational security policies.
 
-## 설치 검증
+## Installation verification
 
-1. 앱 실행 및 Windows UAC 승인(Windows만). 먼저 인터넷이 연결된 상태에서 실물 모델과 일치하는 AX3000SM 또는 AX3000SE를 선택하고 Factory 파일을 준비합니다. 예상 버전, SHA-256과 파일명을 기록합니다.
-2. WAN 및 다른 LAN 장비를 분리하고 PC와 공유기 LAN을 직결합니다. Wi-Fi/VPN 등 동일 대역을 사용할 수 있는 다른 연결을 해제합니다. 해당 어댑터를 선택하고 임시 IP 적용. PC 192.168.0.100/24, 대상 후보 192.168.0.1입니다. 실제 주소가 다르면 임의 전송하지 말고 기록합니다.
-3. 임시 IP 적용 후 자동 감지를 시작합니다. LAN 케이블을 유지한 채 전원을 분리하고, RESET을 누른 채 전원을 연결합니다. 10초 카운트다운 종료 알림음을 확인하고, CPU LED 상태가 맞을 때만 RESET을 놓은 뒤 확인 체크를 선택하면 자동으로 복구 연결을 검색합니다. 별도 검색 버튼은 필요하지 않습니다. 연결 확인 후 설치 동의를 선택하고 펌웨어 설치를 시작합니다. 자동 감지가 불가능하면 전원 연결 후 수동 카운트다운을 사용합니다. [RECOVERY.md](RECOVERY.md)의 모델별 절차도 확인합니다. ARP 응답은 복구 모드/모델의 증거가 아니므로 실물 확인 후에만 전송합니다. AX3000SM은 제조사 복구 절차 및 가능하면 복구 도우미 패킷을 먼저 대조하고, 후보 프로필과 다르면 중단합니다.
-4. 전체 처리 진행률(전송 0~60%, 대기 60~80%, 복원 80~90%, 웹 확인 90~99%)과 마지막 ACK, LED를 기록합니다. 플래시 기록률을 나타내는 수치는 아닙니다. 전송 후 최소 120초간 처리 대기합니다. 이 시간은 실제 기록 완료를 보장하는 값이 아닙니다. 전원을 끄거나 케이블을 빼지 마세요.
-5. ACK 정상 수신 시 PC의 기존 설정을 자동 복원합니다. 이후 약 120초 동안 192.168.1.1의 공개 `/cgi-bin/luci/`를 선택한 NIC에 바인딩해서 조회합니다. 다른 인터페이스 경로, MAC 불일치, 다른 IP 대역, HTTPS 리다이렉트는 자동 판정을 보류합니다. 폴링 제한은 각 운영체제의 조회 지연만큼 초과할 수 있습니다.
-6. 같은 MAC과 소스 IP에서 SmartSafeHub 공개 shell 표식 2회 확인 시 웹 응답 확인으로 표시합니다. 이는 정확한 펌웨어 모델/릴리스 또는 재부팅의 증명이 아닙니다. 확인된 경우 버튼으로 기본 브라우저를 열 수 있습니다. 원격 콘텐츠를 관리자 권한 WebView에 로드하거나 인증서 검증을 우회하지 않습니다.
-7. 실제 공유기 웹사이트/장치 콘솔에서 모델과 설치된 펌웨어 릴리스 버전(패키지 버전과 구분)을 확인하고 입력합니다. 기존 네트워크 설정 복원이 확인되어야 완료할 수 있습니다. 관리자 비밀번호, 인터넷 및 SafeShield 상태는 초기 설정에서 확인합니다.
+1. Start the app and approve Windows UAC on Windows only. While online, select AX3000SM or AX3000SE matching the physical model and prepare the Factory file. Record expected release, SHA-256 and filename.
+2. Disconnect WAN and other LAN equipment; connect the PC directly to router LAN. Disconnect other connections that could use the same subnet, including Wi-Fi/VPN. Select the adapter and apply the temporary IP. PC: 192.168.0.100/24; target candidate: 192.168.0.1. If the actual address differs, record it and do not attempt an arbitrary transfer.
+3. After applying the IP, start automatic detection. Keep LAN connected, unplug power, hold RESET and reconnect power. Wait for the 10-second completion sound, confirm the CPU LED physically, release RESET and acknowledge it to trigger automatic discovery. No separate discovery button is required. After verifying the connection, provide final installation consent and start transfer. If automatic detection is unavailable, use the manual countdown after reconnecting power. Consult model-specific procedures in [Recovery](RECOVERY.md). ARP is not evidence of model or recovery mode; verify the device physically before transfer. For AX3000SM, compare the OEM recovery procedure and, if possible, recovery utility packets; stop if they differ from the candidate profile.
+4. Record overall progress (transfer 0–60%, settling 60–80%, restoration 80–90%, web checks 90–99%), final ACK and LED. This is not flash write progress. Wait at least 120 seconds after transfer; this does not guarantee completion. Do not disconnect power or cables.
+5. After successful ACK, the app restores PC settings and checks the fixed public root/LuCI HTTP pages at 192.168.1.1 on the selected NIC for approximately 120 seconds. Other interface routes, MAC mismatch, other subnets and HTTPS redirects prevent automatic verification. OS query delays may extend polling.
+6. Two public SmartSafeHub shell observations from the same MAC and source IP confirm web response, not exact firmware identity or reboot. When confirmed, open the default browser with the offered button. Never load remote content into the elevated WebView or bypass certificate verification.
+7. Where schema 2 is supported, compare the ROM build ID and device code to the verified Factory manifest; otherwise manually check the physical model and installed firmware release (not the package version) using the router UI/console. A known mismatch must not be bypassed. Completion also requires restored PC networking. Check administrator password, internet and SafeShield during initial configuration. See [Installation status API](INSTALL-STATUS-API.md).
 
-## 확인 실패
+## Failure handling
 
-- 마지막 ACK 실패: 설치 성공/실패를 단정할 수 없습니다. 자동 재전송하지 않습니다. 전원을 유지하고 LED와 실제 장치 상태를 확인합니다. 프로그램은 동일한 작업 잠금에서 120초간 안전 대기 후 PC 네트워크 복원을 시도합니다. 제조사 복구 절차를 따릅니다.
-- 복구 자동 검색 실패: 사용자에게 오류를 표시하고 PC 네트워크를 자동 복원합니다. 복원 후 재시도합니다.
-- ACK 후 복원 실패: 기존 복구 기록을 유지합니다. 같은 어댑터/관리자 계정으로 복원 재시도. 강제 종료 후에도 기존 네트워크 저널 복구 가능. 저널은 펌웨어 설치 결과를 보관하지 않습니다.
-- 고정 IP가 192.168.1.0/24 밖에 있거나 DHCP 임대가 없으면 자동 웹 조회 불가. 기존 설정을 덮어쓰지 않습니다. 별도 안전한 PC/네트워크에서 직접 확인하고 원래 설정을 유지하세요.
-- MAC 변경 또는 HTTPS만 허용하는 장치: 직접 확인해야 합니다. 임의 주소·TLS 예외·리다이렉트 추적은 지원하지 않습니다.
-- 화면 응답만으로 모델·버전 검증 불가: 실제 확인이 가능할 때까지 완료하지 않습니다. 공개 인증되지 않은 버전 API는 이번 변경에 추가하지 않았습니다.
+- Final ACK failure is ambiguous. Do not retransmit automatically; keep power connected and inspect LEDs and device state. The app holds the operation lock, waits 120 seconds and attempts PC restoration. Follow OEM recovery procedures.
+- Failed automatic discovery displays an error and attempts PC network restoration. Retry only after restoration.
+- Restoration failure after ACK retains the recovery journal. Retry with the same adapter/account; recover the journal after forced termination. The journal does not record firmware installation results.
+- Static IP outside 192.168.1.0/24 or absent DHCP lease prevents automatic web checks. Do not overwrite existing settings; verify from a separate safe PC/network.
+- A changed MAC or HTTPS-only device requires manual verification. Arbitrary addresses, TLS exceptions and redirects are unsupported.
+- A public shell response alone cannot verify the model or release. Do not complete until verified. The optional schema 2 API is not authenticated device attestation.
 
-## 결과 기록 (공유기 1대당)
+## Results (one record per router)
 
-| 항목 | 기록 |
-|---|---|
-| Installer 버전, OS 버전, NIC 종류 | |
-| 모델, HW revision, 순정 FW 버전 | |
-| 기대 FW 릴리스, 파일명, SHA-256 | |
-| 기존 IP 방식, 적용/복원 결과 | |
-| RESET 시간, CPU LED, LAN 포트 | |
-| LAN DOWN/UP 감지 및 실제 전원 인가와 감지 간 지연 | |
-| 10초 종료 알림음 (초기/중간에는 소리 없음), 수동 시작 및 LED 확인 | |
-| 복구 IP/MAC, TFTP 진행률/오류 | |
-| 마지막 ACK, 이후 LED/부팅까지 경과 | |
-| 웹 응답 상태, 실제 LAN IP, MAC | |
-| 실제 설치 모델/펌웨어 릴리스, SafeShield 상태 | |
+| Item | Record |
+| --- | --- |
+| Installer version, OS version, NIC type | |
+| Model, hardware revision, stock firmware | |
+| Expected firmware release, filename, SHA-256 | |
+| Original IP configuration, apply/restore results | |
+| RESET duration, CPU LED, LAN port | |
+| LAN DOWN/UP detection and delay from actual power-on | |
+| 10-second completion sound (no start/intermediate sound), manual start and LED acknowledgment | |
+| Recovery IP/MAC, TFTP progress/errors | |
+| Final ACK, elapsed time to LED/boot | |
+| Web response, actual LAN IP, MAC | |
+| Actual installed model/release and SafeShield status | |
 
-공유기 웹사이트 공개 shell 표식의 근거: https://github.com/Junatum/luci-app-smartsafehub/blob/main/docs/ARCHITECTURE.md (로그인 전 진입 경로 및 정적 JS). 기본 LAN 주소 후보는 README 개발 예시의 192.168.1.1이며 실제 펌웨어에서 검증해야 합니다. Microsoft Find-NetRoute: https://learn.microsoft.com/powershell/module/nettcpip/find-netroute
+Public shell marker reference: https://github.com/Junatum/luci-app-smartsafehub/blob/main/docs/ARCHITECTURE.md (pre-login route and static JS). The default LAN address candidate is 192.168.1.1 from the development example; verify on actual firmware. Microsoft Find-NetRoute: https://learn.microsoft.com/powershell/module/nettcpip/find-netroute
 
-### 웹사이트 자동 확인 및 WAN 연결
+## Website recheck and WAN connection
 
-- [ ] 자동 웹 확인에서 동일 유선 어댑터/MAC 및 SmartSafeHub 공개 화면을 확인한다.
-- [ ] 첫 검사에서 DHCP가 늦거나 웹 응답이 없으면, 기존 IP 복원 이후 웹사이트 다시 확인을 눌러 확인한다. 펌웨어를 재전송하지 않는다.
-- [ ] 자동 확인만으로 모델·버전 검증을 대체하지 않는다.
-- [ ] 마지막 화면의 안내에 따라 인터넷 회선 케이블을 WAN에 연결하고 PC는 LAN에 유지한다. 초기 설정 및 실제 인터넷 연결을 직접 확인한다.
+- [ ] Confirm the same wired adapter/MAC and public SmartSafeHub shell during automatic checks.
+- [ ] If DHCP or web response is delayed, use the website-only recheck after IP restoration; do not retransmit firmware.
+- [ ] Do not substitute automatic shell detection for model/release verification.
+- [ ] Follow the final screen: reconnect internet to WAN, keep PC on LAN and verify initial configuration and actual connectivity.

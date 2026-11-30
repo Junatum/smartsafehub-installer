@@ -1,298 +1,310 @@
 # Changelog
 
+Historical entries describe the behavior and restrictions at the time of each version. See the current [README](README.md) and [development guide](DEVELOPMENT.md) for current requirements.
+
+## 1.0.0
+
+### Improvements
+- Standardize all project documentation in English, including the complete changelog history.
+- Reorganize development, platform, API and hardware guides to distinguish current behavior from historical restrictions and pending validation.
+- Align application, diagnostics and firmware HTTP User-Agent version metadata with 1.0.0. Preserve Developer Preview status, hardware release gates, GPL-3.0-or-later and trademark policies.
+
+### Tests
+- Check documentation language, local links, changelog history and first-party version consistency.
+
 ## 0.1.28
 
-### 개선
-- 프로젝트 저작권 표기를 개인 이름 없이 기여자 명의로 정리하고 GPL-3.0-or-later 라이선스를 유지합니다.
-- SmartSafeHub 상표 정책과 제3자 저작권 고지는 유지합니다.
+### Improvements
+- Replace personal copyright attribution with project contributor attribution and retain GPL-3.0-or-later.
+- Preserve SmartSafeHub trademark policy and third-party copyright notices.
 
-### 테스트
-- 프로젝트 라이선스 안내와 상표 정책의 분리를 검사합니다.
+### Tests
+- Verify separation of project licensing and trademark policy.
 
 ## 0.1.27
 
-### 개선
-- 기존 ipTIME 제품 사진을 유지하고 출처 및 별도 저작권 고지를 추가합니다.
-- 의존성 라이선스 현황과 Git 이력·CI 로그 감사 및 공식 출시 검증 절차를 추가합니다.
+### Improvements
+- Retain existing ipTIME product photos and add source attribution and separate copyright notices.
+- Add dependency license inventory, Git history and CI log audit procedures, and official release validation procedures.
 
-### 테스트
-- 제품 사진과 출처 고지 유지 및 의존성 라이선스 메타데이터 분류를 검사합니다.
+### Tests
+- Verify photo and attribution preservation and dependency license metadata classification.
 
 ## 0.1.26
 
-### 개선
-- Installer 자체 소스 및 문서를 GPL-3.0-or-later로 전환하고 공개 개발판과 공식 실행 파일 출시를 구분합니다.
-- 보안 제보, 기여, 브랜드 사용 및 공개 저장소 운영 안내를 추가합니다.
-- GitHub Actions의 외부 Action 고정, checkout 인증 정보 제거 및 PR 캐시 정책을 강화합니다.
+### Improvements
+- License first-party Installer code and documentation under GPL-3.0-or-later; distinguish public Developer Preview source from official binary release.
+- Add security reporting, contributing, brand use and public repository guidance.
+- Harden GitHub Actions with pinned actions, disabled checkout credential persistence and PR cache restrictions.
 
-### 테스트
-- 라이선스 메타데이터, 공개 개발판 정책 및 CI 권한·Action 고정·캐시 정책을 확인합니다.
+### Tests
+- Verify license metadata, Developer Preview policy, CI permissions, action pinning and cache policy.
 
 ## 0.1.25
 
-### 개선
-- 연속적인 직접 push에서도 이전 변경의 네이티브 검증이 누락되지 않도록 CI 실행 정책을 보강합니다.
-- 설치 준비와 전송, 모드 전환의 안전 조건을 공통화하고 브라우저 진단 정보의 버전을 맞춥니다.
+### Improvements
+- Prevent consecutive direct pushes from skipping native validation of earlier changes.
+- Share safety guards for preparation, transfer and mode switching; align browser diagnostic version metadata.
 
-### 테스트
-- 실제 Git 변경 범위와 CI 출력, 자동 준비 중복 호출, LED 확인 및 펌웨어 유효성 검사를 추가합니다.
-- 복구 대상 확인, 실패 후 복원 순서, 설치 ID 불일치 유지 및 진단 정보 제한을 실제 함수로 검사합니다.
+### Tests
+- Add actual Git change-range and CI output checks, duplicate automatic preparation, LED confirmation and firmware validity tests.
+- Exercise recovery target checks, failure restoration order, install ID mismatch retention and diagnostic limits through actual functions.
 
 ## 0.1.24
 
-### 개선
-- 변경 파일에 따라 필요한 운영체제의 네이티브 검증만 자동 실행하고, 전체 플랫폼 출시 검증은 유지합니다.
+### Improvements
+- Automatically select native checks by changed paths while preserving full-platform release validation.
 
-### 테스트
-- CSS 수치와 구현 형태에 의존하는 검사 및 중복 펌웨어 검사를 정리합니다.
-- 변경 파일 분류와 검증 범위 확인 실패 시 전체 검증을 실행하는 정책을 검사합니다.
+### Tests
+- Remove CSS value and implementation-specific assertions and duplicate firmware checks.
+- Test change classification and full validation when the change range cannot be established.
 
 ## 0.1.23
 
-### 개선
-- 일반 개발 CI와 전체 플랫폼 검증을 분리하고, 의존성 캐시 및 이전 CI 취소를 적용해 실행 시간을 줄입니다.
-- 프론트엔드 테스트와 빌드의 중복 실행을 줄이고 Windows 네트워크 안전 검증은 유지합니다.
+### Improvements
+- Separate ordinary development CI from full-platform validation; reduce execution time through dependency caching and cancellation of obsolete CI runs.
+- Reduce duplicate frontend tests and builds while retaining Windows network safety checks.
 
-### 테스트
-- 전체 플랫폼 검증 조건, 캐시, 중복 빌드 방지 및 Windows UAC 검증 유지 여부를 확인합니다.
+### Tests
+- Verify full-platform conditions, caching, duplicate build prevention and Windows UAC validation.
 
 ## 0.1.22
 
-### 개선
-- 새 공유기의 실제 모델과 ROM 펌웨어 빌드 ID를 자동 비교합니다. Hub의 제품 버전과 빌드 ID를 구분하여 인터넷 없이 설치를 검증합니다.
+### Improvements
+- Automatically compare the installed router model and ROM firmware build ID. Distinguish the Hub product version from the build ID to validate installation offline.
 
-### 테스트
-- 매니페스트 빌드 ID와 공유기 응답의 일치, 불일치 및 이전 API 호환을 확인합니다.
+### Tests
+- Verify manifest build ID matches, mismatches and compatibility with older APIs.
 
 ## 0.1.21
 
-### 개선
-- 설치 동의 후 펌웨어를 자동으로 준비하고 검증이 끝나면 다음 단계로 이동할 수 있습니다.
-- 연결된 유선 어댑터가 하나이면 자동 선택하고 연결되지 않은 장치는 접어서 표시합니다.
-- 복구 모드 개념도를 추가하고 반복 확인 문구를 줄였습니다.
-- 설치 결과 확인 API를 지원하는 펌웨어에서는 모델과 버전을 자동 비교합니다. 기존 펌웨어에서는 직접 확인할 수 있습니다.
-- 설치 진단 정보를 로컬에 저장할 수 있고 시뮬레이션에서 다운로드, RESET 타이머와 설치 진행률을 체험할 수 있습니다.
+### Improvements
+- Automatically prepare firmware after installation consent and allow progression after verification.
+- Auto-select the sole connected Ethernet adapter and collapse disconnected devices.
+- Add recovery-mode illustrations and reduce repeated confirmation text.
+- Automatically compare model and version on firmware supporting the installation status API; retain manual confirmation for older firmware.
+- Save installation diagnostics locally and simulate download, RESET timer and installation progress.
 
-### 테스트
-- 자동 준비 및 어댑터 선택, 모델·버전 불일치, 진단 정보 제한 및 시뮬레이션 진행 조건을 검사합니다.
+### Tests
+- Verify automatic preparation and adapter selection, model/version mismatch, diagnostic limits and simulation progression conditions.
 
 ## 0.1.20
 
-### 개선
-- 로고 영역과 설치 단계, 본문 사이의 세로 간격을 늘려 각 영역을 자연스럽게 구분했습니다.
+### Improvements
+- Increase vertical spacing between logo, installation steps and content for clearer separation.
 
-### 테스트
-- 상단 영역의 세로 간격과 작은 창에서의 간격 조정을 확인하는 테스트를 추가했습니다.
+### Tests
+- Check upper-area spacing and adjustment in small windows.
 
 ## 0.1.19
 
-### 개선
-- 현재 설치 모드와 모드 전환 버튼을 구분하고 시뮬레이션 화면에 별도 색상과 아이콘을 적용합니다.
-- 하단 안내에서 시뮬레이션은 실제 설정을 변경하지 않는다는 점을 명확하게 안내합니다.
+### Improvements
+- Separate current installation mode from the mode-switch button; add distinct simulation colors and icons.
+- Clarify in the footer that simulation does not change real settings.
 
-### 테스트
-- 현재 모드 표시, 전환 문구, 색상 구분 및 기존 전환 제한을 검사합니다.
+### Tests
+- Verify current-mode display, switch labels, visual distinction and existing switching restrictions.
 
 ## 0.1.18
 
-### 개선
-- 실제 설치 및 시뮬레이션 안내를 하단 버튼 바로 위로 이동해 상단 설치 단계가 더 자연스럽게 이어지도록 합니다.
+### Improvements
+- Move real-installation and simulation guidance directly above footer buttons to improve step flow.
 
-### 테스트
-- 안내 영역의 배치 및 고정 여부를 검사합니다.
+### Tests
+- Verify placement and fixed positioning of the guidance area.
 
 ## 0.1.17
 
-### 개선
-- 설치 준비와 연결 확인을 가로로 배치하고 여백 및 중복 안내를 줄입니다.
-- 복구 모드에서는 현재 필요한 작업을 중심으로 표시하고 설치 결과 및 확인 입력을 나란히 배치합니다.
-- 기본 창에서는 주요 내용을 한눈에 볼 수 있도록 구성하며 작은 창, 긴 오류, 펼친 상세 정보에는 스크롤을 유지합니다.
+### Improvements
+- Arrange installation preparation and connection checks horizontally; reduce spacing and repeated guidance.
+- Focus recovery mode on the current action and place installation results alongside confirmation inputs.
+- Keep key content visible in the default window while preserving scrolling for small windows, long errors and expanded details.
 
-### 테스트
-- 단계별 컴팩트 배치 및 필수 확인 유지에 대한 회귀 검사를 추가합니다.
+### Tests
+- Add regression checks for compact step layouts and required confirmations.
 
 ## 0.1.16
 
-### 수정
-- 창 높이가 작거나 설치 안내가 길어져도 이전·다음 버튼이 잘리지 않도록 가운데 내용만 스크롤합니다.
-- 기본 창은 1160×720으로 조정하고, 낮은 화면에서는 여백을 줄입니다.
+### Fixes
+- Scroll only the middle content so previous/next buttons stay accessible in short windows or with long instructions.
+- Adjust default window to 1160×720 and reduce spacing on short screens.
 
-### 테스트
-- 스크롤 영역, 고정된 하단 버튼 및 단계 전환 시 스크롤 초기화의 회귀 검사를 추가합니다.
+### Tests
+- Add regression checks for the scroll region, fixed footer and scroll reset on step transitions.
 
 ## 0.1.15
 
-### 개선
-- 설치 화면의 개발 및 검증 관련 안내를 정리하고 필요한 안전 안내만 남깁니다.
-- 시작 창 크기를 넓히고 PC와 공유기 LAN 연결 도식에 양방향 화살표를 추가합니다.
-- 복구 모드 안내를 간결하게 정리합니다. 기존 자동 검색 및 설치 확인 흐름은 유지합니다.
+### Improvements
+- Simplify development and validation text in the wizard while preserving necessary safety guidance.
+- Enlarge the initial window and add bidirectional arrows to the PC-to-router LAN diagram.
+- Simplify recovery guidance while retaining automatic discovery and installation confirmation.
 
-### 테스트
-- 설치 화면 문구, 시작 창 크기 및 양방향 연결 표시의 회귀 테스트를 추가합니다.
+### Tests
+- Add regression tests for wizard copy, initial window size and bidirectional connection indicators.
 
 ## 0.1.14
 
-### 개선
-- 공유기 웹사이트의 기본 주소와 LuCI 주소를 자동 확인하고, 실패하면 펌웨어 재전송 없이 웹사이트 확인만 다시 시도할 수 있습니다.
-- 설치 완료 화면에서 인터넷 회선의 WAN 포트 연결과 초기 설정을 안내합니다.
+### Improvements
+- Automatically check router root and LuCI URLs; retry website verification without retransmitting firmware.
+- Explain WAN connection and initial configuration on the completion screen.
 
-### 테스트
-- 웹사이트 확인 경로, 읽기 전용 재확인 및 WAN 연결 안내의 회귀 테스트를 추가합니다.
+### Tests
+- Add regression tests for web check paths, read-only rechecks and WAN guidance.
 
 ## 0.1.13
 
-### 개선
-- CPU LED 확인 후 공유기의 복구 연결을 자동으로 검색합니다.
-- 펌웨어 전송 이후에도 처리 대기, 네트워크 복원 및 웹 확인 진행률을 표시합니다.
-- 설치 종료와 실패 시 기존 네트워크 설정의 자동 복원 및 결과 안내를 보강합니다.
+### Improvements
+- Automatically discover the router recovery connection after CPU LED confirmation.
+- Display settling, restoration and web verification progress after transfer.
+- Improve automatic restoration and outcome guidance on completion or failure.
 
-### 테스트
-- 자동 검색 조건, 단계별 진행률 및 실패 복원 회귀 테스트를 추가합니다.
-- AX3000SM macOS 실물 설치 성공 보고를 개발 문서에 기록합니다.
+### Tests
+- Add regression checks for automatic discovery conditions, staged progress and failure restoration.
+- Record the reported AX3000SM macOS hardware installation success in development documentation.
 
 ## 0.1.12
 
-### 추가
-- 복구 모드 연결 시 LAN 연결 해제와 복구를 감지하여 RESET 버튼 유지 시간을 안내합니다.
-- 10초가 지나면 알림음을 재생하며 자동 감지가 어려울 때는 수동 카운트다운을 사용할 수 있습니다.
+### Additions
+- Detect LAN link loss/recovery in recovery mode to guide RESET hold duration.
+- Play a sound after 10 seconds; offer a manual countdown when automatic detection is difficult.
 
-### 개선
-- 카운트다운 이후 CPU LED를 직접 확인해야 복구 주소 검색 및 펌웨어 전송을 진행할 수 있습니다.
+### Improvements
+- Require physical CPU LED confirmation after the countdown before discovery and firmware transfer.
 
-### 테스트
-- 연결 상태 변화, 감지 시간 초과, 어댑터 불일치 및 10초 유지 시간에 대한 회귀 테스트를 추가합니다.
+### Tests
+- Add regression tests for link transitions, detection timeout, adapter mismatch and 10-second hold duration.
 
 ## 0.1.11
 
-### 개선
-- 별도 실험실 빌드 없이 Windows, macOS, Linux 기본 빌드에서 ipTIME AX3000SM/SE 펌웨어를 설치할 수 있도록 통합합니다.
-- 중복 CI와 빌드 옵션을 제거하고 설치 안내 및 개발 문서를 갱신합니다. 기존 안전장치와 실물 검증 후 공개 배포 정책은 유지합니다.
+### Improvements
+- Enable AX3000SM/SE installation in default Windows, macOS and Linux builds without a separate laboratory build.
+- Remove duplicate CI/build options and update installation/development documentation. Retain existing safety guards and official distribution only after physical validation.
 
-### 테스트
-- 기본 설치 경로, 미지원 기기 차단, 설치 동의 및 버전 일치 검사를 보강합니다.
+### Tests
+- Strengthen default installation path, unsupported device rejection, consent and version match checks.
 
 ## 0.1.10
 
-### 추가
-- 실험실 빌드에서 ipTIME AX3000SM 펌웨어 전송을 시험할 수 있습니다. AX3000SE와 동일한 복구 후보를 사용하며 실제 검증 전에는 일반 빌드의 전송을 잠급니다.
+### Additions
+- Enable experimental AX3000SM transfer in the laboratory build using the same candidate recovery profile as AX3000SE. Keep ordinary builds locked until physical validation.
 
-### 테스트
-- 두 모델의 전송 허용 조건, 미지원 모델 차단 및 AX3000SM의 설치 동의 검사를 보강합니다.
+### Tests
+- Strengthen transfer conditions for both models, unsupported-model rejection and AX3000SM consent checks.
 
 ## 0.1.9
 
-### 개선
-- 로컬 개발과 CI의 Node.js 버전을 24.x로 통일하고 개발 및 실물 검증 문서를 갱신합니다.
-- npm 의존성 설치 시 다른 Node.js 메이저 버전을 차단하고 기본 TypeScript 타입 제거 기능을 사용합니다.
+### Improvements
+- Standardize local development and CI on Node.js 24.x; update development and hardware verification guides.
+- Reject other Node.js major versions during dependency installation and use built-in TypeScript type stripping.
 
-### 테스트
-- Node.js 버전 설정, CI 및 문서 일치 여부를 검사합니다.
+### Tests
+- Verify Node.js version settings, CI and documentation consistency.
 
 ## 0.1.8
 
-### 개선
-- CI의 일반 및 실험실 빌드 결과물 업로드를 제거하고 빌드 및 테스트 검증은 유지합니다.
-- 실제 기기 검증용 실행 파일은 로컬에서 빌드하도록 안내를 수정했습니다.
+### Improvements
+- Remove artifact uploads from ordinary and laboratory CI while retaining builds and tests.
+- Direct physical validation to locally built executables.
 
-### 테스트
-- CI 업로드 금지 및 플랫폼별 빌드 검증 유지 여부를 검사합니다.
+### Tests
+- Verify no CI uploads and continued platform build coverage.
 
 ## 0.1.7
 
-### 추가
-- macOS(Apple Silicon 및 Intel)와 Linux에서 유선 연결 확인, 임시 IP 적용과 복원, 복구 주소 검색을 지원합니다.
-- 각 운영체제에서 AX3000SE 실험실 빌드를 실행할 수 있도록 빌드와 CI를 추가했습니다.
+### Additions
+- Support wired connection inspection, temporary IP application/restoration and recovery discovery on macOS (Apple Silicon/Intel) and Linux.
+- Add builds and CI for AX3000SE laboratory testing on each OS.
 
-### 개선
-- macOS와 Linux는 GUI를 관리자 권한으로 실행하지 않고 네트워크 변경 시에만 인증을 요청합니다.
-- 기존 DHCP와 고정 IP 설정을 직접 변경하지 않고 보조 IP만 추가·제거합니다. 권한 요청 중 강제 종료된 경우 복구 기록을 보존합니다.
+### Improvements
+- Request authorization on macOS/Linux only for network changes, not for the entire GUI.
+- Add/remove only a secondary IP without directly modifying DHCP/static settings; preserve recovery records when interrupted during authorization.
 
-### 테스트
-- 유선 어댑터 판별, 주소 충돌, 복원 및 전송 잠금 검사를 추가했습니다. 실제 장비 검증은 별도로 필요합니다.
+### Tests
+- Add wired adapter classification, address conflict, restoration and transfer lock tests. Physical validation remains separate.
 
 ## 0.1.6
 
-### 추가
-- 펌웨어 전송 응답 후 처리 대기, PC 네트워크 자동 복원, 공유기 웹사이트 확인 및 실물 모델·버전 확인 단계를 추가했습니다.
-- AX3000SE 실물 검증용 EXE를 수동으로 빌드하는 GitHub Actions를 추가했습니다.
+### Additions
+- Add post-transfer settling, automatic PC network restoration, router web checks and physical model/version confirmation.
+- Add a manually triggered GitHub Actions build for an AX3000SE hardware validation EXE.
 
-### 개선
-- 복원과 부팅 확인 중에도 중복 전송 및 종료를 차단합니다. 웹 응답을 설치 성공으로 단정하지 않습니다.
-- 부팅 확인은 선택한 유선 연결에서 같은 MAC의 SmartSafeHub 공개 화면을 찾고, 확인된 경우에만 브라우저 열기를 제공합니다.
+### Improvements
+- Block duplicate transfers and exit during restoration and boot checks. Do not equate a web response with installation success.
+- Find the SmartSafeHub public shell with the same MAC on the selected wired connection; offer browser opening only after verification.
 
-### 테스트
-- 설치 완료 조건, 웹 응답 검증 및 복원 후 연결 확인 회귀 검사를 추가했습니다.
+### Tests
+- Add regression checks for completion conditions, web response validation and post-restoration connectivity.
 
 ## 0.1.5
 
-### 추가
-- Windows에서 선택한 유선 연결을 통해 ipTIME 복구 주소 응답을 자동 검색합니다.
-- 실험실 전용 AX3000SE 빌드에 검증된 Factory 펌웨어 TFTP 전송과 진행률 표시를 추가했습니다.
+### Additions
+- Automatically discover ipTIME recovery address responses through the selected Windows wired connection.
+- Add verified Factory firmware TFTP transfer and progress to the AX3000SE laboratory build.
 
-### 개선
-- 전송 전에 대상 연결과 펌웨어 유효 기간을 다시 검사하고, 전송 중 종료 및 네트워크 복원을 차단합니다.
-- 전송 응답 완료와 실제 설치 완료를 구분하며 실패 시 자동으로 다시 전송하지 않습니다.
+### Improvements
+- Recheck target connection and firmware expiry before transfer; block exit and network restoration during transfer.
+- Distinguish transfer acknowledgment from actual installation completion; do not automatically retransmit after failure.
 
-### 호환성
-- 새 임시 IP는 192.168.0.100/24이며 이전 버전의 복구 기록도 복원합니다. 일반 빌드와 AX3000SM 전송은 실물 검증 전까지 잠금 상태입니다.
+### Compatibility
+- New temporary IP is 192.168.0.100/24; retain restoration of legacy journals. Ordinary builds and AX3000SM transfer remain locked pending physical verification.
 
-### 테스트
-- 복구 연결, 전송 조건, 이전 복구 기록 호환성 및 전송 중 안전장치 검사 추가.
+### Tests
+- Add recovery connection, transfer conditions, legacy journal compatibility and in-transfer safety checks.
 
 ## 0.1.4
 
-### 개선
-- 기존 Hub 펌웨어 조회 API를 사용하여 최초 설치용 펌웨어 정보를 요청합니다.
-- 별도 운영 키 없이 HTTPS와 SHA-256으로 펌웨어를 검증합니다.
+### Improvements
+- Request initial-install firmware metadata using the existing Hub firmware resolve API.
+- Verify firmware through HTTPS and SHA-256 without a separate operational key.
 
-### 호환성
-- Hub 1.4.213 이상의 최초 설치 API가 필요합니다. 실제 펌웨어 전송은 계속 잠금 상태입니다.
+### Compatibility
+- Requires the initial-install API from Hub 1.4.213 or later. Actual transfer remains locked.
 
-### 테스트
-- 최초 설치 POST 요청, 다운로드 GET 순서 및 SHA-256 불일치를 검사합니다.
+### Tests
+- Verify initial-install POST, download GET order and SHA-256 mismatch handling.
 
 ## 0.1.3
 
-### 추가
-- 최초 설치용 Stable 펌웨어 다운로드 및 전자서명·SHA-256 검증 기능을 추가했습니다.
-- 설치 준비 화면에서 펌웨어 검증 상태와 유효 시간을 확인할 수 있습니다.
+### Additions
+- Add Stable initial-install firmware download and digital signature/SHA-256 verification.
+- Show firmware verification status and validity period during installation preparation.
 
-### 개선
-- 잘못된 기기용 파일, 변조된 파일 및 만료된 설치 정보를 차단합니다.
-- 검증한 파일은 메모리에만 임시 보관하며 실제 공유기 전송은 잠금 상태를 유지합니다.
+### Improvements
+- Block wrong-model images, tampered files and expired installation information.
+- Keep verified files temporarily in memory and continue blocking actual router transfer.
 
-### 테스트
-- 서명, 다운로드 주소, 크기, 해시, 모델 및 만료 검증 테스트를 추가했습니다.
+### Tests
+- Add signature, download URL, size, hash, model and expiry tests.
 
 ## 0.1.2
 
-### 추가
-- 고정 IP를 사용하는 PC에서도 기존 주소와 게이트웨이, DNS 설정을 유지한 채 설치용 IP를 임시로 사용할 수 있습니다.
-- Windows 배포용 EXE 실행 시 관리자 권한을 자동으로 요청합니다.
+### Additions
+- Allow temporary installation IPs on static-IP PCs while preserving existing addresses, gateways and DNS.
+- Automatically request administrator privileges at Windows Release EXE startup.
 
-### 개선
-- 기존 고정 IP 설정이 달라졌거나 복원에 실패하면 복구 기록을 보존합니다.
+### Improvements
+- Preserve recovery records if original static settings change or restoration fails.
 
-### 테스트
-- 고정 IP 복원 및 권한 요청 매니페스트 검증을 추가했습니다.
+### Tests
+- Add static IP restoration and elevation manifest checks.
 
 ## 0.1.1
 
-### 추가
-- Windows에서 선택한 유선 연결의 임시 IP 설정과 기존 DHCP 설정 복원 기능을 추가했습니다.
-- 설치 프로그램이 종료되거나 변경에 실패했을 때 네트워크 복구를 지원합니다.
-- 이전 복구 기록이 남아 있으면 복원을 먼저 안내합니다.
+### Additions
+- Add temporary IP configuration and original DHCP restoration for the selected Windows wired connection.
+- Support network recovery after application exit or failed changes.
+- Prioritize restoration when a previous recovery record exists.
 
-### 테스트
-- 관리자 권한, 어댑터 식별, 복구 기록 및 실패 처리 테스트를 추가했습니다.
+### Tests
+- Add administrator privilege, adapter identification, journal and failure handling tests.
 
 ## 0.1.0
 
-### 추가
-- Windows용 SmartSafeHub Installer의 기본 프로젝트와 설치 마법사를 추가했습니다.
-- ipTIME AX3000SM과 AX3000SE의 모델 선택 및 설치 과정 미리보기를 제공합니다.
-- Windows 유선 네트워크 어댑터 조회와 실험용 TFTP 전송 모듈을 추가했습니다.
-- 검증되지 않은 실제 펌웨어 설치는 차단합니다.
+### Additions
+- Introduce the Windows Installer project and installation wizard.
+- Provide AX3000SM/SE model selection and installation preview.
+- Add Windows wired adapter enumeration and experimental TFTP transport.
+- Block unverified actual firmware installation.
 
-### 테스트
-- 설치 단계, 지원 모델, 어댑터 상태, TFTP 전송 및 단일 EXE 빌드 검증을 위한 테스트와 CI를 추가했습니다.
+### Tests
+- Add tests and CI for installation steps, supported models, adapter state, TFTP and standalone EXE builds.
