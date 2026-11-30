@@ -49,3 +49,25 @@ test('완료 알림과 LED 확인을 분리하고 검색 및 전송은 사용자
  assert.match(app,/function confirmGuide\(ready:boolean\)\{if\(ready\)record\('reset_led_confirmed'\);probeStarted.current=false;setProbeState\('idle'\);setGuideReady\(ready\);setPeer\(''\);setFlashConfirmed\(false\);setStockDirectBoot\(false\);\}/);
  assert.doesNotMatch(ui,/recovery_transfer|recovery_probe|network_apply|network_restore/);
 });
+test('복구 안내는 임시 IP 적용 후 busy 해제 시 자동 시작하고 다시 시작 버튼은 즉시 새 감지를 시작한다',()=>{
+ const ui=read('src/RecoveryGuide.tsx'),app=read('src/main.tsx');
+ assert.match(ui,/useEffect\(\(\)=>\{\s*if\(!busy&&current\.current\.phase==='idle'\)begin\(false,false\);\s*\},\[busy\]\)/);
+ assert.doesNotMatch(ui,/자동 감지 시작<\/button>/);
+ assert.match(ui,/onClick=\{\(\)=>begin\(false\)\}>안내 다시 시작/);
+ assert.match(ui,/onReady\(false\);played\.current=false;generation\.current\+\+;setLink\('unknown'\);/);
+ assert.match(app,/active&&net\?\.pending&&selectedAdapter&&<RecoveryGuide/);
+ assert.match(app,/demo\?<RecoveryGuide/);
+ const expired=tickGuide(startGuide(100),100+WAIT_MS);
+ assert.equal(expired.phase,'timeout');
+ const restarted=startGuide(100+WAIT_MS+1);
+ assert.equal(restarted.phase,'wait-off');assert.equal(restarted.stableSince,null);assert.equal(restarted.remaining,10);
+});
+test('알림음은 기존 사용자 클릭에서 준비하며 자동 감지 자체는 오디오 권한에 의존하지 않는다',()=>{
+ const ui=read('src/RecoveryGuide.tsx'),app=read('src/main.tsx');
+ assert.match(app,/if\(action==='apply'\)primeRecoveryAudio\(\);\s*record/);
+ assert.match(app,/if\(demo&&state.step===2\)primeRecoveryAudio\(\)/);
+ assert.match(app,/ctx\.resume\(\)\.catch\(\(\)=>\{\}\)/);
+ assert.equal((app.match(/<RecoveryGuide audio=\{recoveryAudio\}/g)||[]).length,2);
+ assert.match(ui,/if\(gesture\)unlockSound\(\);\s*update\(manual\?manualGuide\(performance\.now\(\)\):startGuide\(performance\.now\(\)\)\)/);
+ assert.match(ui,/if\(!ctx\|\|ctx.state!=='running'\)\{setSoundFailed\(true\);return;\}/);
+});

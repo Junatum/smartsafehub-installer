@@ -4,6 +4,9 @@ Historical entries describe the behavior and restrictions at the time of each ve
 
 ## 1.1.0
 
+### Improvements
+- Start the RESET power/link detection automatically after temporary IP setup or on entering simulation; restart detection without an extra click. Keep explicit LED confirmation and transfer consent.
+
 ### Added
 - Add a separate official firmware restore workflow for AX3000SM (engineering preview) using a user-selected local image, with explicit brick-risk consent and manual boot confirmation.
 - Keep OEM file bytes separate from verified SmartSafeHub installation images; do not download or authenticate OEM images.

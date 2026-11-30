@@ -8,9 +8,9 @@ import type { Guide, Link } from './recovery-guide.ts';
 
 const POLL_MS=500;
 
-export function RecoveryGuide({adapter,busy,ready,onReady,demo=false,onDiagnostic}:{adapter:Adapter;busy:boolean;ready:boolean;onReady:(v:boolean)=>void;demo?:boolean;onDiagnostic?:(code:DiagnosticCode)=>void}){
+export function RecoveryGuide({adapter,busy,ready,onReady,demo=false,onDiagnostic,audio}:{adapter:Adapter;busy:boolean;ready:boolean;onReady:(v:boolean)=>void;demo?:boolean;onDiagnostic?:(code:DiagnosticCode)=>void;audio:{current:AudioContext|null}}){
   const [guide,setGuide]=useState(idleGuide),[link,setLink]=useState<Link>('unknown'),[soundFailed,setSoundFailed]=useState(false);
-  const current=useRef<Guide>(guide),audio=useRef<AudioContext|null>(null),played=useRef(false),generation=useRef(0);
+  const current=useRef<Guide>(guide),played=useRef(false),generation=useRef(0);
   const inFlight=useRef(false);
   function update(g:Guide){current.current=g;setGuide(g);}
   function unlockSound(){
@@ -21,11 +21,16 @@ export function RecoveryGuide({adapter,busy,ready,onReady,demo=false,onDiagnosti
       void ctx.resume().catch(()=>{if(audio.current===ctx)setSoundFailed(true);});
     }catch{setSoundFailed(true);}
   }
-  function begin(manual:boolean){
-    onReady(false);played.current=false;generation.current++;setLink('unknown');unlockSound();
+  function begin(manual:boolean,gesture=true){
+    onReady(false);played.current=false;generation.current++;setLink('unknown');setSoundFailed(false);
+    if(gesture)unlockSound();
     update(manual?manualGuide(performance.now()):startGuide(performance.now()));
   }
-  function cancel(){onReady(false);generation.current++;update(idleGuide());setLink('unknown');}
+  // The parent mounts this guide only after the temporary IP has been applied (or in demo).
+  // Do not restart on unrelated renders or when a probe temporarily sets busy.
+  useEffect(()=>{
+    if(!busy&&current.current.phase==='idle')begin(false,false);
+  },[busy]);
   const isWatching=watching(guide),isRunning=isWatching||guide.phase==='countdown';
   useEffect(()=>{
     if(!isRunning)return;
@@ -55,6 +60,7 @@ export function RecoveryGuide({adapter,busy,ready,onReady,demo=false,onDiagnosti
   useEffect(()=>{onDiagnostic?.(`reset_${guide.phase.replace('-','_')}` as DiagnosticCode);},[guide.phase]);
   function simulatedLink(value:Link){
     if(!demo||!watching(current.current))return;
+    unlockSound();
     const now=performance.now();
     setLink(value);
     // The user explicitly simulates a stable edge; the real countdown still uses monotonic time.
@@ -77,12 +83,12 @@ export function RecoveryGuide({adapter,busy,ready,onReady,demo=false,onDiagnosti
       }
     }catch{setSoundFailed(true);}
   },[guide.phase]);
-  useEffect(()=>()=>{generation.current++;const ctx=audio.current;audio.current=null;if(ctx)void ctx.close().catch(()=>{});},[]);
+  useEffect(()=>()=>{generation.current++;},[]);
   return <section class={`info recovery-guide ${ready?'guide-confirmed':''}`} aria-label="복구 모드 전원 감지">
     <strong>전원 연결 및 RESET 안내</strong>
     <p class="muted">{demo?'실제 장비를 조작하지 않는 연습입니다.':'LAN 케이블과 USB 어댑터는 연결한 채 유지하세요.'}</p>
     {!ready&&guide.phase!=='countdown'&&guide.phase!=='timeout'&&<RecoveryIllustration phase={guide.phase}/>}
-    {guide.phase==='idle'&&<div class="guide-status"><h2>전원 감지를 시작해 주세요</h2><p>시작한 뒤 공유기 전원을 분리하면 다음 안내가 표시됩니다.</p><button class="primary" disabled={busy} onClick={()=>begin(false)}>자동 감지 시작</button></div>}
+    {guide.phase==='idle'&&<div class="guide-status"><h2>전원 감지를 준비하고 있습니다</h2><p role="status">준비가 완료되면 자동으로 시작합니다.</p></div>}
     {guide.phase==='wait-off'&&<div class="guide-status" role="status"><h2>공유기 전원을 꺼주세요</h2><p>전원 케이블만 분리하세요. 유선 연결 해제를 기다리고 있습니다.</p></div>}
     {guide.phase==='wait-on'&&<div class="guide-status" role="status"><h2>RESET 버튼을 누른 채 전원을 연결하세요</h2><p>버튼을 계속 누르고 계세요. 유선 연결이 감지되면 10초 카운트다운이 시작됩니다.</p></div>}
     {demo&&isWatching&&<button class="primary" onClick={()=>simulatedLink(guide.phase==='wait-off'?'down':'up')}>{guide.phase==='wait-off'?'전원 분리 체험':'RESET 누른 채 전원 연결 체험'}</button>}
@@ -92,7 +98,7 @@ export function RecoveryGuide({adapter,busy,ready,onReady,demo=false,onDiagnosti
     {guide.phase==='done'&&<div class="guide-status" role="status"><h2>10초 유지 시간이 지났습니다</h2><p>CPU LED가 복구 모드 상태일 때만 RESET 버튼을 놓으세요. 맞지 않으면 버튼을 유지하거나 제조사 절차를 확인하세요.</p></div>}
     {soundFailed&&<p class="muted" role="status">알림음을 재생할 수 없습니다. 화면의 완료 안내를 확인하세요.</p>}
     {guide.phase!=='countdown'&&guide.phase!=='done'&&<button class="subtle" disabled={busy} onClick={()=>begin(true)}>전원 연결 확인 · 수동 10초 시작</button>}
-    {guide.phase!=='idle'&&<button class="subtle guide-reset" disabled={busy} onClick={cancel}>안내 다시 시작</button>}
+    {guide.phase!=='idle'&&<button class="subtle guide-reset" disabled={busy} onClick={()=>begin(false)}>안내 다시 시작</button>}
     {guide.phase==='done'&&<label class="check"><input type="checkbox" disabled={busy} checked={ready} onChange={e=>onReady(e.currentTarget.checked)}/>{demo?'가상의 CPU LED 확인을 완료했습니다.':'CPU LED의 복구 모드 상태를 직접 확인하고 RESET 버튼을 놓았습니다.'}</label>}
   </section>;
 }
