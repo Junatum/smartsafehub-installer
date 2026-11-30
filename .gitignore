@@ -9,3 +9,6 @@ src-tauri/gen/schemas/
 *.orig
 *.rej
 /*.patch
+
+# Local Python audit tooling
+__pycache__/

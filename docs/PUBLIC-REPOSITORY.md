@@ -4,7 +4,7 @@ Source publication and official binary release are separate decisions. Complete 
 
 ## Before public visibility
 
-- [ ] Verify rights to all code, images/icons and other assets (including the two ipTIME photos); replace or remove any material without redistribution rights. Complete the dependency/license audit and notices. Check historical versions as well.
+- [ ] Verify rights to all code, images/icons and other assets (including current and historical copies of the retained ipTIME photos); replace or remove any material without redistribution rights. Complete the dependency/license audit and notices. Check historical versions as well. The ipTIME manufacturer attribution and seller-material policy link do not establish permission; confirm exact provenance and redistribution rights before public visibility (see [third-party notices](../THIRD-PARTY-NOTICES.md)).
 - [ ] Review all Git branches, tags and reachable history, CI logs, existing releases/assets, issues and pull requests for secrets and confidential information. Revoke/rotate exposed credentials and sanitize history/logs as needed. A ZIP cannot verify these items.
 - [ ] Confirm that the initial-install Hub API limits abuse, enforces stable/factory policy and download-token expiry. The client is not an access-control boundary.
 - [ ] Enable GitHub private vulnerability reporting (Security), secret scanning/push protection where available, and configure a monitored private contact path.
@@ -19,3 +19,5 @@ Source publication and official binary release are separate decisions. Complete 
 - [ ] Complete binary distribution/license obligations and official signing/release policy. Keep signing credentials in a separate trusted release environment; do not add them to PR CI. CI continues not to upload binaries.
 
 References: [GitHub Actions secure use](https://docs.github.com/en/actions/reference/security/secure-use), [repository visibility](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility).
+
+Audit procedures: [dependency and asset audit](LICENSE-AUDIT.md), [history and logs](HISTORY-AUDIT.md), [official binary release readiness](RELEASE-READINESS.md).

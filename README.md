@@ -1,6 +1,6 @@
 # SmartSafeHub Installer
 
-Windows 10/11 x64, macOS Apple Silicon/Intel, Linux (Ubuntu 24.04 x64 우선)용 SmartSafeHub 설치 프로그램의 공개 개발판(Developer Preview, 0.1.26). Tauri 2, Rust, Preact, TypeScript, Vite를 사용합니다. AX3000SM macOS 설치 성공 및 RESET 타이머 정상 동작 사례가 사용자에 의해 보고되었습니다(0.1.12, 2026-11-29). 다른 환경과 반복 설치·실패 복원 검증은 아직 필요합니다.
+Windows 10/11 x64, macOS Apple Silicon/Intel, Linux (Ubuntu 24.04 x64 우선)용 SmartSafeHub 설치 프로그램의 공개 개발판(Developer Preview, 0.1.27). Tauri 2, Rust, Preact, TypeScript, Vite를 사용합니다. AX3000SM macOS 설치 성공 및 RESET 타이머 정상 동작 사례가 사용자에 의해 보고되었습니다(0.1.12, 2026-11-29). 다른 환경과 반복 설치·실패 복원 검증은 아직 필요합니다.
 
 **주의: 네트워크 변경과 AX3000SM/SE 펌웨어 전송을 실제로 수행하는 개발판입니다. 실물 검증을 마치기 전에는 프로젝트의 공식 일반 사용자용 실행 파일을 배포하지 않습니다. 여분의 공유기와 PC, 유선 어댑터로 테스트하세요.**
 
@@ -12,10 +12,11 @@ Windows 10/11 x64, macOS Apple Silicon/Intel, Linux (Ubuntu 24.04 x64 우선)용
 - [보안 취약점 제보 / Security](SECURITY.md)
 - [브랜드 사용 / Trademarks](TRADEMARKS.md)
 - [외부 구성 요소 및 자산 / Third-party notices](THIRD-PARTY-NOTICES.md)
+- [공개 전 감사 절차 / Public repository checklist](docs/PUBLIC-REPOSITORY.md)
 
 ## 현재 범위
 
-- ipTIME AX3000SM / AX3000SE 모델 선택 및 제품 이미지
+- ipTIME AX3000SM / AX3000SE 모델 선택 및 기존 제품 사진 (참고용, 실제 하단 모델명 확인; 이미지 권리 확인은 공개 전 필수)
 - 6단계 한국어 설치 마법사와 명시적 시뮬레이션
 - Windows 물리 유선 어댑터 조회, DHCP 및 일반 고정 IP 연결의 임시 IPv4 적용/복원 (고정 PowerShell 및 netsh 명령)
 - CPU LED 확인 후 복구 주소 자동 검색(ARP), 모델별 전송 정책, AX3000SM/SE TFTP WRQ 전송 및 진행률
@@ -80,4 +81,4 @@ Copyright (c) 2026 Beomjun Kang and contributors (for their respective contribut
 
 SmartSafeHub Installer의 자체 소스 코드와 개발 문서는 GNU General Public License v3.0 또는 그 이후 버전(`GPL-3.0-or-later`)으로 제공됩니다. [LICENSE](LICENSE)에 전문이 있습니다. 프로그램은 어떠한 보증도 없이 제공되며, 라이선스에 따른 사용·수정·재배포 권리를 보장합니다.
 
-First-party source code and documentation are licensed under GPL-3.0-or-later. Third-party components retain their own terms. The ipTIME product images are not asserted to be GPL-licensed; their redistribution permission must be confirmed or the images replaced before making this repository public. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Trademark use is separate from copyright permissions; see [TRADEMARKS.md](TRADEMARKS.md). The independent Hub service and downloaded firmware are not relicensed by this repository.
+First-party source code and documentation are licensed under GPL-3.0-or-later. Third-party components retain their own terms. The retained ipTIME product photographs are third-party assets, not licensed under this project’s GPL grant. See the manufacturer attribution and seller-material policy in the notices. Exact image provenance and permission for public source and binary redistribution must be confirmed before publication. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Trademark use is separate from copyright permissions; see [TRADEMARKS.md](TRADEMARKS.md). The independent Hub service and downloaded firmware are not relicensed by this repository.
