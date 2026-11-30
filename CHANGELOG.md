@@ -2,6 +2,28 @@
 
 Historical entries describe the behavior and restrictions at the time of each version. See the current [README](README.md) and [development guide](DEVELOPMENT.md) for current requirements.
 
+## 1.0.2
+
+### Improvements
+- Download diagnostic reports directly to the configured Downloads folder on macOS, Windows and Linux.
+- Display the generated filename instead of the full local path, and give clear feedback if downloading fails.
+
+### Tests
+- Cover filename-only responses, export to paths containing spaces, non-overwriting writes and download destination failures.
+
+## 1.0.1
+
+### Fixes
+- Fix macOS recovery ARP refresh for scoped and unscoped entries, including entries that disappear before deletion. Keep unsafe or ambiguous entries blocked.
+- Distinguish authorization outcomes from system command failures and pre-transfer failures from uncertain firmware transfer results.
+
+### Improvements
+- Skip unnecessary ARP deletion authorization when the recovery entry is absent. Preserve fresh peer verification, automatic network restoration and no automatic retransmission.
+- Add redacted diagnostic categories and clearer pre-transfer status and failure messages.
+
+### Tests
+- Cover ARP scope, disappearance, authorization results, unsafe entries, transfer phase classification and diagnostic privacy.
+
 ## 1.0.0
 
 ### Improvements

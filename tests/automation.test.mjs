@@ -39,7 +39,7 @@ test('진단 정보는 고정 이벤트와 제한된 상대 시간만 저장한�
  let events=[];events=addDiagnostic(events,'firmware_start',1.5);events=addDiagnostic(events,'firmware_start',2);
  assert.deepEqual(events,[{code:'firmware_start',elapsedMs:1}]);assert.equal(addDiagnostic(events,'secret',3),events);assert.equal(addDiagnostic(events,'firmware_ready',NaN),events);
  for(let i=0;i<300;i++)events=addDiagnostic(events,i%2?'probe_start':'probe_found',i);assert.equal(events.length,256);
- const native=read('src-tauri/src/diagnostics.rs'),app=read('src/main.tsx');assert.match(native,/create_new\(true\)/);assert.match(native,/app_data_dir\(\)/);
+ const native=read('src-tauri/src/diagnostics.rs'),app=read('src/main.tsx');assert.match(native,/create_new\(true\)/);assert.match(native,/download_dir\(\)/);assert.doesNotMatch(native,/app_data_dir\(\)/);
  assert.match(app,/events:diagnostics.current/);assert.doesNotMatch(app.slice(app.indexOf('async function saveDiagnostics'),app.indexOf('const [simDownload')),/netError|firmwareError|peerMac|sha256/);
  assert.equal(new Set(diagnosticCodes).size,diagnosticCodes.length);
 });
@@ -56,4 +56,16 @@ test('설치 확인은 제품 버전 대신 검증된 매니페스트 빌드 ID�
  assert.match(engine,/192\.168\.1\.1\/cgi-bin\/smartsafehub-install-status/);assert.match(engine,/info.schema != 2/);
  assert.match(firmware,/build_id: m.build_id.clone\(\)/);assert.match(boot,/expected_build_id:info.build_id.clone\(\)/);
  assert.match(boot,/probe_identity\(source,&request.model,&info.build_id\)/);assert.match(boot,/&report.expected_build_id/);assert.match(network,/probe_identity\(source,&req.model,build_id\)/);
+});
+
+test('diagnostic export uses the native Downloads directory and shows only the filename',()=>{
+ const native=read('src-tauri/src/diagnostics.rs'),app=read('src/main.tsx');
+ assert.match(native,/app\.path\(\)\.download_dir\(\)/);
+ assert.match(native,/let path=dir\.join\(&filename\)/);
+ assert.match(native,/Ok\(filename\)/);
+ assert.doesNotMatch(native,/to_string_lossy|app_data_dir\(\)/);
+ assert.match(app,/다운로드 폴더에 저장했습니다: \$\{filename\}/);
+ assert.match(app,/a\.download=`smartsafehub-diagnostics-\$\{Date\.now\(\)\}\.json`/);
+ assert.match(app,/진단 정보 다운로드<\/button>/);
+ assert.match(app,/다운로드 폴더의 접근 권한을 확인/);
 });

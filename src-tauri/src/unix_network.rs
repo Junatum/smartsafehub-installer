@@ -138,18 +138,58 @@ fn auth_command(exe:&str,args:&[&str])->Result<Output,String>{
     // Only clear after the child has returned. A killed GUI leaves the marker for review.
     fs::remove_file(p).map_err(|_|err("인증 기록 정리 실패"))?;Ok(result)
 }
+// Stable, redacted messages also serve as the diagnostic category boundary.
+const AUTH_CANCELLED: &str = "관리자 인증을 취소했습니다.";
+const AUTH_FAILED: &str = "관리자 인증에 실패했습니다.";
+const AUTH_UNKNOWN: &str = "관리자 인증 요청 결과를 확인하지 못했습니다.";
+const COMMAND_FAILED: &str = "관리자 인증 후 시스템 네트워크 명령이 실패했습니다.";
+const ARP_FAILED: &str = "복구 대상 ARP 캐시를 안전하게 갱신하지 못했습니다.";
+pub(crate) fn diagnostic_code(message: &str) -> Option<&'static str> {
+    [(AUTH_CANCELLED,"authorization_cancelled"),(AUTH_FAILED,"authorization_failed"),
+     (AUTH_UNKNOWN,"authorization_unknown"),(COMMAND_FAILED,"network_command_failed"),
+     (ARP_FAILED,"arp_refresh_failed")].into_iter().find_map(|(prefix,code)|message.starts_with(prefix).then_some(code))
+}
+#[cfg(any(target_os = "macos", test))]
+fn mac_auth_result(success:bool, stdout:&str)->Result<(),String> {
+    if !success {return Err(err(AUTH_UNKNOWN));}
+    match stdout.trim() {
+        "SSHUB_EXIT_0"=>Ok(()),
+        "SSHUB_AUTH_CANCELLED"=>Err(err(AUTH_CANCELLED)),
+        "SSHUB_AUTH_FAILED"=>Err(err(AUTH_FAILED)),
+        value if value.strip_prefix("SSHUB_EXIT_").and_then(|v|v.parse::<u8>().ok()).is_some_and(|v|v!=0)=>Err(err(COMMAND_FAILED)),
+        _=>Err(err(AUTH_UNKNOWN)),
+    }
+}
 fn privileged(exe:&str,args:&[&str])->Result<(),String> {
     if unsafe { libc::geteuid() }==0 { return Err(err("GUI를 root로 실행하지 마세요.")); }
-    #[cfg(target_os="macos")]
-    let o={
+    #[cfg(target_os="macos")] {
         if ![IFCONFIG,ARP].contains(&exe) || !args.iter().all(|a|!a.is_empty()&&a.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'.'|b'_'|b'-'|b'/'))) { return Err(err("허용되지 않은 네트워크 명령")); }
-        // AppleScript receives individual tokens, and quotes every token before invoking the shell.
-        const SCRIPT:&str="on run argv\nset cmd to \"\"\nrepeat with a in argv\nset cmd to cmd & \" \" & quoted form of (contents of a)\nend repeat\ndo shell script cmd with administrator privileges\nend run";
-        let mut argv=vec!["-e",SCRIPT,"--",exe]; argv.extend_from_slice(args); auth_command("/usr/bin/osascript",&argv)?
-    };
-    #[cfg(target_os="linux")]
-    let o={ if !IP_PATHS.contains(&exe) {return Err(err("허용되지 않은 네트워크 명령"));} let mut argv=vec!["--disable-internal-agent",exe];argv.extend_from_slice(args);auth_command("/usr/bin/pkexec",&argv)? };
-    if !o.status.success() { return Err(err("관리자 권한이 거부되었거나 네트워크 명령이 실패했습니다.")); } Ok(())
+        // Quoted fixed tokens only. A fixed shell suffix reports the actual command exit
+        // separately from authorization; never return raw stderr or user/network data.
+        const SCRIPT:&str=r#"on run argv
+set cmd to ""
+repeat with a in argv
+set cmd to cmd & " " & quoted form of (contents of a)
+end repeat
+set cmd to cmd & " >/dev/null 2>&1; printf 'SSHUB_EXIT_%s' \"$?\""
+try
+return do shell script cmd with administrator privileges
+on error number n
+if n is -128 then return "SSHUB_AUTH_CANCELLED"
+if n is -60005 then return "SSHUB_AUTH_FAILED"
+return "SSHUB_AUTH_UNKNOWN"
+end try
+end run"#;
+        let mut argv=vec!["-e",SCRIPT,"--",exe]; argv.extend_from_slice(args);
+        let o=auth_command("/usr/bin/osascript",&argv)?;
+        mac_auth_result(o.status.success(),&String::from_utf8_lossy(&o.stdout))
+    }
+    #[cfg(target_os="linux")] {
+        if !IP_PATHS.contains(&exe) {return Err(err("허용되지 않은 네트워크 명령"));}
+        let mut argv=vec!["--disable-internal-agent",exe];argv.extend_from_slice(args);
+        let o=auth_command("/usr/bin/pkexec",&argv)?;
+        match o.status.code(){Some(0)=>Ok(()),Some(126)=>Err(err(AUTH_CANCELLED)),Some(127)|None=>Err(err(AUTH_UNKNOWN)),_=>Err(err(COMMAND_FAILED))}
+    }
 }
 fn alias(name:&str,add:bool)->Result<(),String> {
     if !safe_name(name) {return Err(err("인터페이스 이름 오류"));}
@@ -226,12 +266,45 @@ fn route_ok(n:&Nic,source:Ipv4Addr,target:Ipv4Addr)->Result<bool,String>{
     }
 }
 #[cfg(any(target_os = "macos", test))]
+#[derive(Debug,PartialEq,Eq)]
+struct MacNeighbor { mac:Option<String>, scoped:bool }
+#[cfg(any(target_os = "macos", test))]
+fn mac_entry(text:&str,name:&str,target:&str)->Result<Option<MacNeighbor>,String>{
+    let mut entry=None;
+    for line in text.lines(){
+        let p:Vec<_>=line.split_whitespace().collect();
+        if p.get(1).and_then(|v|v.strip_prefix('(')).and_then(|v|v.strip_suffix(')'))!=Some(target){continue;}
+        // Never delete another interface's entry, a static/proxy entry, or an
+        // ambiguous pair of scoped/unscoped records. Incomplete entries are also cleared.
+        if p.len()<6 || p[2]!="at" || p[4]!="on" || p[5]!=name || entry.is_some()
+            || p[6..].iter().any(|v|matches!(*v,"permanent"|"static"|"published"|"proxy"|"reject"|"blackhole")) {return Err(err(ARP_FAILED));}
+        let mac=normalize_mac(p[3]);
+        if mac.is_none() && p[3]!="(incomplete)" {return Err(err(ARP_FAILED));}
+        entry=Some(MacNeighbor{mac,scoped:p[6..].contains(&"ifscope")});
+    }
+    Ok(entry)
+}
+#[cfg(any(target_os = "macos", test))]
 fn mac_neighbor(text:&str,name:&str,target:&str)->Option<String>{
-    for l in text.lines(){let p:Vec<_>=l.split_whitespace().collect();if p.len()>=6&&p[1].strip_prefix('(').and_then(|v|v.strip_suffix(')'))==Some(target)&&p[2]=="at"&&p[4]=="on"&&p[5]==name&&!p.iter().any(|s|matches!(*s,"permanent"|"static"|"published")){if let Some(m)=normalize_mac(p[3]){return Some(m);}}}None
+    mac_entry(text,name,target).ok().flatten().and_then(|e|e.mac)
+}
+#[cfg(target_os="macos")]
+fn mac_snapshot()->Result<String,String>{read(ARP,&["-n","-a"]).map_err(|_|err(ARP_FAILED))}
+#[cfg(any(target_os="macos",test))]
+fn clear_mac_neighbor(name:&str,target:&str,mut snapshot:impl FnMut()->Result<String,String>,delete:impl FnOnce(&[&str])->Result<(),String>)->Result<(),String>{
+    let Some(entry)=mac_entry(&snapshot()?,name,target)? else {return Ok(());};
+    let mut args=vec!["-d",target];
+    if entry.scoped {args.extend_from_slice(&["ifscope",name]);}
+    let result=delete(&args);
+    // Only an executed command failure can be a disappearance race. Never
+    // treat cancelled/unknown authorization or a failed lookup as an empty cache.
+    if let Err(ref e)=result {if e.as_str()!=COMMAND_FAILED{return result;}}
+    if mac_entry(&snapshot()?,name,target)?.is_some(){return Err(err(ARP_FAILED));}
+    Ok(())
 }
 fn neighbor(n:&Nic,target:Ipv4Addr)->Result<Option<String>,String>{
     let t=target.to_string();
-    #[cfg(target_os="macos")] { let o=command(ARP,&["-n","-i",&n.name,&t])?;Ok(mac_neighbor(&String::from_utf8_lossy(&o.stdout),&n.name,&t)) }
+    #[cfg(target_os="macos")] { Ok(mac_neighbor(&mac_snapshot()?,&n.name,&t)) }
     #[cfg(target_os="linux")] {
         let rows:Vec<serde_json::Value>=serde_json::from_str(&read(tool(IP_PATHS)?,&["-j","neigh","show","to",&t,"dev",&n.name])?).map_err(|_|err("ARP 조회 오류"))?;
         Ok(rows.iter().find_map(|v|{if v["dst"].as_str()!=Some(t.as_str())||!v["state"].as_array().is_some_and(|s|s.iter().any(|a|matches!(a.as_str(),Some("REACHABLE"|"STALE"|"DELAY"|"PROBE")))){return None;}v["lladdr"].as_str().and_then(normalize_mac)}))
@@ -245,14 +318,16 @@ fn ping(source:Ipv4Addr,target:Ipv4Addr)->Result<bool,String>{
 }
 fn peer(n:&Nic,source:Ipv4Addr,target:Ipv4Addr,fresh:bool)->Result<Option<String>,String>{
     if !route_ok(n,source,target)?{return Ok(None);}
-    let prior=neighbor(n,target)?;
-    // A cached dynamic entry is insufficient for recovery. Clear only that entry, not the ARP table.
-    if fresh&&prior.is_some(){
+    // A cached entry is insufficient for recovery. Clear only the exact entry.
+    #[cfg(target_os="macos")]
+    if fresh {clear_mac_neighbor(&n.name,&target.to_string(),mac_snapshot,|args|privileged(ARP,args))?;}
+    #[cfg(target_os="linux")]
+    if fresh&&neighbor(n,target)?.is_some(){
         let t=target.to_string();
-        #[cfg(target_os="macos")] privileged(ARP,&["-d",&t,"ifscope",&n.name])?;
-        #[cfg(target_os="linux")] privileged(tool(IP_PATHS)?,&["neigh","del",&t,"dev",&n.name])?;
+        privileged(tool(IP_PATHS)?,&["neigh","del",&t,"dev",&n.name])?;
         if neighbor(n,target)?.is_some(){return Ok(None);}
     }
+    if !route_ok(n,source,target)?{return Ok(None);}
     let _=ping(source,target)?; // ARP-only bootloaders need not answer ICMP.
     if !route_ok(n,source,target)?{return Ok(None);}
     Ok(neighbor(n,target)?.filter(|m|!m.eq_ignore_ascii_case(&n.mac)))
@@ -320,4 +395,36 @@ mod tests {
         assert!(selected(&[nic],&valid).is_err());
     }
     #[test] fn scoped_dynamic_neighbor(){let s="? (192.168.0.1) at 2:11:22:33:44:55 on en5 ifscope [ethernet]";assert_eq!(mac_neighbor(s,"en5","192.168.0.1").as_deref(),Some("02-11-22-33-44-55"));assert!(mac_neighbor(s,"en0","192.168.0.1").is_none());assert!(mac_neighbor(&format!("{s} permanent"),"en5","192.168.0.1").is_none());}
+    #[test] fn mac_delete_scope_and_disappearance(){
+        let target="192.168.0.1";
+        for (suffix,expected) in [(" ifscope",vec!["-d",target,"ifscope","en5"]),("",vec!["-d",target])] {
+            let line=format!("? ({target}) at 2:11:22:33:44:55 on en5{suffix} [ethernet]");
+            for result in [Ok(()),Err(err(COMMAND_FAILED))] {
+                let mut snapshots=vec![line.clone(),String::new()].into_iter();
+                assert!(clear_mac_neighbor("en5",target,||Ok(snapshots.next().unwrap()),|args|{assert_eq!(args,expected.as_slice());result}).is_ok());
+            }
+            assert!(clear_mac_neighbor("en5",target,||Ok(line.clone()),|_|Ok(())).is_err());
+            for auth in [AUTH_CANCELLED,AUTH_FAILED,AUTH_UNKNOWN] {
+                let mut snapshots=vec![line.clone(),String::new()].into_iter();
+                assert_eq!(clear_mac_neighbor("en5",target,||Ok(snapshots.next().unwrap()),|_|Err(err(auth))),Err(err(auth)));
+            }
+        }
+        assert!(clear_mac_neighbor("en5",target,||Ok(String::new()),|_|panic!("no authorization needed")).is_ok());
+    }
+    #[test] fn mac_rejects_unsafe_entries_and_lookup_failure(){
+        let target="192.168.0.1";
+        let line="? (192.168.0.1) at 2:11:22:33:44:55 on en5";
+        for text in [line.replace("en5","en0"),format!("{line} permanent"),format!("{line} published"),format!("{line}\n{line} ifscope")] {
+            assert!(clear_mac_neighbor("en5",target,||Ok(text.clone()),|_|panic!("unsafe deletion")).is_err());
+        }
+        assert!(mac_entry("? (192.168.0.1) at (incomplete) on en5 ifscope [ethernet]","en5",target).unwrap().unwrap().mac.is_none());
+        let mut snapshots=vec![Ok(line.into()),Err(err(ARP_FAILED))].into_iter();
+        assert!(clear_mac_neighbor("en5",target,||snapshots.next().unwrap(),|_|Err(err(COMMAND_FAILED))).is_err());
+    }
+    #[test] fn mac_authorization_result_is_redacted_and_distinct(){
+        for (success,output,expected) in [(true,"SSHUB_EXIT_0",None),(true,"SSHUB_EXIT_1",Some(COMMAND_FAILED)),(true,"SSHUB_AUTH_CANCELLED",Some(AUTH_CANCELLED)),(true,"SSHUB_AUTH_FAILED",Some(AUTH_FAILED)),(false,"SSHUB_EXIT_0",Some(AUTH_UNKNOWN)),(true,"raw private data",Some(AUTH_UNKNOWN))] {
+            assert_eq!(mac_auth_result(success,output).err().as_deref(),expected);
+        }
+    }
+
 }

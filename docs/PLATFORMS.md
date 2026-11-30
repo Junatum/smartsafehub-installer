@@ -76,3 +76,9 @@ Successful AX3000SM installation and RESET timer operation on macOS were reporte
 ## Recovery mode power guidance
 
 All three platforms use link state from existing read-only adapter discovery. Keep LAN directly connected while detecting link loss and recovery; actual power-on and link activation may differ. If automatic detection fails, use the manual countdown. If Web Audio is unavailable, follow the visual completion message. Missing macOS adapters or USB device replacement do not count as power-off.
+
+### macOS recovery revalidation (1.0.1)
+
+Before starting TFTP, the installer rechecks the selected Ethernet route and recovery peer. It inspects the numeric ARP table and deletes only a single dynamic entry for the target on the selected interface, using the scope shown by macOS. No authorization is requested for deletion if the entry is absent. Static, proxy, duplicate, or other-interface target entries block recovery. If a deletion command fails after authorization, the installer proceeds only when a new successful lookup proves the target entry has disappeared; cancellation, unknown authorization outcomes, and lookup errors are not ignored. The installer then probes again and verifies the expected MAC before transfer.
+
+The macOS dialog may still appear for ARP deletion and for removing the temporary address. The installer never stores a password or runs the GUI as root. Diagnostic exports contain categorical errors rather than raw command output. A native pre-transfer failure explicitly reports that the firmware transfer did not start; once the transfer routine is entered, an error or a zero ACK count does not prove that no firmware data reached the router. The existing safe settling and no-automatic-retransmission behavior remains in place. Hardware validation is still required on each supported platform.

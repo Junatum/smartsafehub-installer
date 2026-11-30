@@ -49,15 +49,42 @@ async fn recovery_probe(request: network::Request) -> Result<network::Status,Str
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct TransferProgress { acknowledged: usize, total: usize }
+#[derive(Clone, Copy)]
+enum TransferPhase { Revalidating, Preparing, Transferring, Unknown }
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TransferFailure { message: String, code: &'static str, transfer_not_started: bool }
+impl TransferFailure {
+    fn new(message:String,phase:TransferPhase)->Self {
+        let fallback=match phase {
+            TransferPhase::Revalidating=>"recovery_revalidate_failed",
+            TransferPhase::Preparing=>"transfer_prepare_failed",
+            TransferPhase::Transferring=>"transfer_io_failed",
+            TransferPhase::Unknown=>"transfer_outcome_unknown",
+        };
+        #[cfg(any(target_os="macos",target_os="linux"))]
+        let code=if matches!(phase,TransferPhase::Revalidating) {unix_network::diagnostic_code(&message).unwrap_or(fallback)} else {fallback};
+        #[cfg(not(any(target_os="macos",target_os="linux")))]
+        let code=fallback;
+        Self{message,code,transfer_not_started:matches!(phase,TransferPhase::Revalidating|TransferPhase::Preparing)}
+    }
+}
 #[tauri::command]
-async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, expected_mac: String, confirmed: bool) -> Result<boot::Report,String> {
-    if !confirmed || !transfer_enabled(&request.model) { return Err("지원되지 않는 기기 또는 환경이거나 설치 확인이 필요합니다.".into()); }
-    tauri::async_runtime::spawn_blocking(move || network::with_recovery(&request,&expected_mac,|session| {
+async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, expected_mac: String, confirmed: bool) -> Result<boot::Report,TransferFailure> {
+    if !confirmed || !transfer_enabled(&request.model) { return Err(TransferFailure::new("지원되지 않는 기기 또는 환경이거나 설치 확인이 필요합니다.".into(),TransferPhase::Preparing)); }
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut phase=TransferPhase::Revalidating;
+        let _=app.emit("boot-progress",BootProgress{stage:"revalidating",remaining:0});
+        let result=network::with_recovery(&request,&expected_mac,|session| {
+        phase=TransferPhase::Preparing;
         boot::clear()?;
         let image = firmware::take_for_transfer(&request.model)?;
         let info = image.info();
         let total = info.size_bytes;
         let mut last = 0;
+        // After this point even zero acknowledged bytes cannot prove no data was sent.
+        phase=TransferPhase::Transferring;
+        let _=app.emit("boot-progress",BootProgress{stage:"transferring",remaining:0});
         let transfer_result = installer_engine::recovery::transfer(&request.model,&image,|acknowledged| {
             if acknowledged.saturating_sub(last) >= 65536 || acknowledged == total {
                 last=acknowledged;
@@ -75,7 +102,20 @@ async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, exp
         Ok(boot::complete(session,&request,&expected_mac,&info,|stage,remaining| {
             let _ = app.emit("boot-progress", BootProgress { stage, remaining });
         }))
-    }, || { let _ = app.emit("boot-progress", BootProgress { stage:"failure_restoring", remaining:0 }); })).await.map_err(|_| "전송 작업이 중단되었습니다. 전원을 끄지 말고 장치 상태를 확인하세요.".to_string())?
+        }, || { let _ = app.emit("boot-progress", BootProgress { stage:"failure_restoring", remaining:0 }); });
+        result.map_err(|message|TransferFailure::new(message,phase))
+    }).await.map_err(|_| TransferFailure::new("전송 작업이 중단되었습니다. 전원을 끄지 말고 장치 상태를 확인하세요.".into(),TransferPhase::Unknown))?
+}
+#[cfg(test)]
+mod transfer_failure_tests {
+    use super::*;
+    #[test] fn only_native_preflight_can_confirm_no_transfer(){
+        for (phase,not_started,code) in [(TransferPhase::Revalidating,true,"recovery_revalidate_failed"),(TransferPhase::Preparing,true,"transfer_prepare_failed"),(TransferPhase::Transferring,false,"transfer_io_failed"),(TransferPhase::Unknown,false,"transfer_outcome_unknown")] {
+            let error=TransferFailure::new("test".into(),phase);
+            assert_eq!(error.transfer_not_started,not_started);
+            assert_eq!(error.code,code);
+        }
+    }
 }
 #[derive(Clone, Serialize)]
 struct BootProgress { stage: &'static str, remaining: u64 }

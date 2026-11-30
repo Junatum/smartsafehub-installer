@@ -1,6 +1,6 @@
 //! Local, opt-in export of bounded categorical events. No tokens, raw errors or addresses.
 use serde::{Deserialize, Serialize};
-use std::{fs::{self, OpenOptions}, io::Write, time::{SystemTime, UNIX_EPOCH}};
+use std::{fs::{self, OpenOptions}, io::Write, path::Path, time::{SystemTime, UNIX_EPOCH}};
 use tauri::Manager;
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all="snake_case")]
@@ -9,6 +9,8 @@ enum Code {
     NetworkApply,NetworkApplied,NetworkFailed,RestoreStart,Restored,RestoreFailed,
     ResetIdle,ResetWaitOff,ResetWaitOn,ResetCountdown,ResetDone,ResetTimeout,ResetLedConfirmed,
     ProbeStart,ProbeFound,ProbeFailed,TransferStart,TransferAcked,TransferFailed,
+    RecoveryRevalidateStart,TransferIoStart,TransferNotStarted,RecoveryRevalidateFailed,TransferPrepareFailed,TransferIoFailed,TransferOutcomeUnknown,
+    AuthorizationCancelled,AuthorizationFailed,AuthorizationUnknown,NetworkCommandFailed,ArpRefreshFailed,
     BootSettling,BootRestoring,BootChecking,BootFailureSettling,BootFailureRestoring,
     WebReady,WebUnconfirmed,IdentityMatch,IdentityMismatch,IdentityUnavailable,Finish,
 }
@@ -27,20 +29,56 @@ impl Report {
     }
 }
 pub fn save(app:tauri::AppHandle, report:Report)->Result<String,String>{
-    if !report.valid(){return Err("진단 정보 형식이 올바르지 않습니다.".into());}
-    let dir=app.path().app_data_dir().map_err(|_|"진단 저장 경로 확인 실패")?.join("diagnostics");
-    fs::create_dir_all(&dir).map_err(|_|"진단 저장 폴더 생성 실패")?;
+    let dir=app.path().download_dir().map_err(|_|"다운로드 폴더를 찾을 수 없습니다.")?;
     let timestamp=SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_|"시스템 시간 오류")?.as_nanos();
-    let path=dir.join(format!("install-{timestamp}.json"));
+    save_to_download_dir(&dir,report,timestamp)
+}
+
+// Only the native path resolver chooses the destination. Return a basename, not a home path.
+fn save_to_download_dir(dir:&Path, report:Report, timestamp:u128)->Result<String,String>{
+    if !report.valid(){return Err("진단 정보 형식이 올바르지 않습니다.".into());}
+    let filename=format!("smartsafehub-diagnostics-{timestamp}.json");
+    let path=dir.join(&filename);
+    let bytes=serde_json::to_vec_pretty(&serde_json::json!({"schema":1,"version":env!("CARGO_PKG_VERSION"),"platform":std::env::consts::OS,"report":report})).map_err(|_|"진단 직렬화 실패")?;
+    fs::create_dir_all(dir).map_err(|_|"다운로드 폴더 생성 실패")?;
     let mut opts=OpenOptions::new();opts.write(true).create_new(true);
     #[cfg(unix)] {use std::os::unix::fs::OpenOptionsExt;opts.mode(0o600);}
-    let bytes=serde_json::to_vec_pretty(&serde_json::json!({"schema":1,"version":env!("CARGO_PKG_VERSION"),"platform":std::env::consts::OS,"report":report})).map_err(|_|"진단 직렬화 실패")?;
     let mut file=opts.open(&path).map_err(|_|"진단 파일 생성 실패")?;
-    file.write_all(&bytes).and_then(|_|file.sync_all()).map_err(|_|"진단 파일 저장 실패")?;
-    Ok(path.to_string_lossy().into_owned())
+    if file.write_all(&bytes).and_then(|_|file.sync_all()).is_err(){
+        drop(file);
+        let _=fs::remove_file(&path);
+        return Err("진단 파일 저장 실패".into());
+    }
+    Ok(filename)
 }
 #[cfg(test)] mod tests {
     use super::*;
+    #[test] fn download_export_returns_filename_and_never_overwrites(){
+        let temp=std::env::temp_dir().join(format!("ssh-diagnostics-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        let dir=temp.join("Downloads with spaces");
+        let report=||serde_json::from_str::<Report>(r#"{"mode":"install","model":null,"events":[{"code":"firmware_start","elapsedMs":1}]}"#).unwrap();
+        let name=save_to_download_dir(&dir,report(),123).unwrap();
+        assert_eq!(name,"smartsafehub-diagnostics-123.json");
+        let path=dir.join(&name);
+        let original=fs::read(&path).unwrap();
+        let json:serde_json::Value=serde_json::from_slice(&original).unwrap();
+        assert_eq!(json["schema"],1);
+        assert_eq!(json["version"],env!("CARGO_PKG_VERSION"));
+        assert_eq!(json["report"]["events"][0]["code"],"firmware_start");
+        #[cfg(unix)] {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&path).unwrap().permissions().mode()&0o077,0);
+        }
+        assert!(save_to_download_dir(&dir,report(),123).is_err());
+        assert_eq!(fs::read(&path).unwrap(),original);
+        let second=save_to_download_dir(&dir,report(),124).unwrap();
+        assert_ne!(name,second);
+        assert!(dir.join(second).is_file());
+        // A non-directory destination must fail rather than write somewhere else.
+        assert!(save_to_download_dir(&path,report(),125).is_err());
+        assert_eq!(fs::read(&path).unwrap(),original);
+        fs::remove_dir_all(temp).unwrap();
+    }
     #[test] fn diagnostic_limits_reject_invalid_reports() {
         let event = serde_json::json!({"code":"firmware_start","elapsedMs":86_400_000});
         for (model, count, elapsed, valid) in [
@@ -58,6 +96,13 @@ pub fn save(app:tauri::AppHandle, report:Report)->Result<String,String>{
             let mut event = event.clone();
             event[field] = serde_json::json!("private");
             assert!(serde_json::from_value::<Report>(serde_json::json!({"mode":"install","model":null,"events":[event]})).is_err());
+        }
+    }
+    #[test] fn transfer_categories_are_serializable_without_raw_details(){
+        for code in ["recovery_revalidate_start","transfer_io_start","transfer_not_started","recovery_revalidate_failed","transfer_prepare_failed","transfer_io_failed","transfer_outcome_unknown","authorization_cancelled","authorization_failed","authorization_unknown","network_command_failed","arp_refresh_failed"] {
+            let report:Report=serde_json::from_value(serde_json::json!({"mode":"install","model":"iptime-ax3000sm","events":[{"code":code,"elapsedMs":1}]})).unwrap();
+            assert!(report.valid());
+            assert_eq!(serde_json::to_value(report).unwrap()["events"][0]["code"].as_str(),Some(code));
         }
     }
     #[test] fn reject_unknown_diagnostic_fields_and_codes(){

@@ -31,8 +31,10 @@ test('journal saved before mutation, orphaned authorization blocks recovery and 
 });
 test('recovery uses scoped dynamic ARP and explicit source route; boot remains read-only',()=>{
  const p=u.slice(u.indexOf('fn peer('),u.indexOf('pub fn backend'));
- assert.match(p,/route_ok\(n,source,target\)/);assert.match(p,/"-d",&t,"ifscope",&n.name/);assert.match(p,/"neigh","del",&t,"dev",&n.name/);
- assert.match(p,/fresh&&prior.is_some/);assert.match(u,/"-j","route","get",&target,"from",&source/);
+ assert.match(p,/route_ok\(n,source,target\)/);assert.match(p,/clear_mac_neighbor\(&n.name,&target.to_string\(\),mac_snapshot/);assert.match(p,/"neigh","del",&t,"dev",&n.name/);
+ const clear=u.slice(u.indexOf('fn clear_mac_neighbor('),u.indexOf('fn neighbor('));
+ assert.match(clear,/vec!\["-d",target\]/);assert.match(clear,/if entry.scoped \{args.extend_from_slice\(&\["ifscope",name\]\)/);assert.match(clear,/if e\.as_str\(\)!=COMMAND_FAILED/);assert.match(clear,/mac_entry\(&snapshot\(\)\?,name,target\)\?\.is_some\(\)/);
+ assert.match(p,/fresh&&neighbor\(n,target\)\?\.is_some/);assert.match(u,/"-j","route","get",&target,"from",&source/);
  const b=u.slice(u.indexOf('"boot"=>{'),u.indexOf('_=>return Err',u.indexOf('"boot"=>{')));
  assert.match(b,/peer\(n,source,BOOT,false\)/);assert.doesNotMatch(b,/alias\(|privileged\(/);
 });

@@ -2,7 +2,7 @@
 
 SmartSafeHub Installer is a desktop utility for installing SmartSafeHub firmware on supported routers. It uses Tauri 2, Rust, Preact, TypeScript and Vite, with a Korean-language installation wizard.
 
-**Version 1.0.0 — Developer Preview.** The version number identifies the software, not completion of hardware validation or an official end-user binary release. Both recovery profiles remain unverified. The installer can change host networking and flash real router firmware. Test only with spare, isolated equipment and an available OEM recovery method.
+**Version 1.0.2 — Developer Preview.** The version number identifies the software, not completion of hardware validation or an official end-user binary release. Both recovery profiles remain unverified. The installer can change host networking and flash real router firmware. Test only with spare, isolated equipment and an available OEM recovery method.
 
 A successful AX3000SM installation and RESET timer operation on macOS were reported for 0.1.12 on November 29, 2026. Repeated installation, failure recovery and other platform combinations still require validation.
 
@@ -63,7 +63,7 @@ Installer CI runs frontend checks, shared Rust engine tests and Windows network 
 - AX3000SM uses the AX3000SE recovery address and filename as an unverified candidate. The final TFTP ACK does not prove a successful flash or reboot. Verify recovery IP, RESET/LED procedure, TFTP direction, model identification and post-flash boot on physical devices.
 - After settling, the installer restores PC networking and checks the public SmartSafeHub web UI. If the web check fails, retry only the web check, not the transfer. Confirm the actual model and release, then connect the internet cable to WAN, keep the PC on LAN and complete initial configuration.
 - If a recovery journal remains after forced termination, reopen the installer under the same account to restore networking. A forced termination during macOS/Linux authorization requires the additional checks in [Platforms](docs/PLATFORMS.md). See [Windows network recovery](docs/NETWORK.md).
-- Saving diagnostics writes a local JSON report to the app data `diagnostics` directory (browser simulation downloads JSON). It contains allowlisted session events and relative times only and is not uploaded. The optional [installation status API](docs/INSTALL-STATUS-API.md) requires router-side support.
+- Downloading diagnostics writes a uniquely named JSON report directly to the operating system’s configured Downloads folder; the browser preview uses the browser’s normal download behavior. The installer displays the filename only, and reports an error if the folder cannot be accessed. It contains allowlisted session events and relative times only and is not uploaded. The optional [installation status API](docs/INSTALL-STATUS-API.md) requires router-side support.
 
 ## Documentation
 
