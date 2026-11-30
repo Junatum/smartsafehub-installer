@@ -18,13 +18,14 @@ function fixture(t){
  vol(0,'kernel',31);vol(1,'rootfs',50);vol(2,'rootfs_data',647);vol(3,'kernel2',31);vol(4,'rootfs2',32);
  const mount='1 0 254:1 / / ro,relatime - squashfs /dev/ubiblock0_1 ro';
  put('proc/self/mountinfo',mount);put('proc/1/mountinfo',mount);
- const run=(minimum=180,mutation='')=>spawnSync('sh',['-c',`. "$1"
+ const run=(minimum=180,mutation='',setup='')=>spawnSync('sh',['-c',`. "$1"
  sync(){ :; }
  recovery_remove_overlay(){
    touch "$fixture/remove_called"
    ${mutation || `rm -rf "$fixture/sys/class/ubi/ubi0_2"; printf '657\\n' > "$fixture/sys/class/ubi/ubi0/avail_eraseblocks"; printf '4\\n' > "$fixture/sys/class/ubi/ubi0/volumes_count"`}
  }
  fixture="$2"
+ ${setup}
  recovery_prepare "$fixture/sys" "$fixture/proc" "$3"`, 'test',script,root,String(minimum)],{encoding:'utf8'});
  return {put,vol,root,mount,run,called:()=>existsSync(join(root,'remove_called'))};
 }
@@ -47,4 +48,10 @@ test('OEM TFTP requires a native preparation receipt, boot MAC and direct transi
  assert.ok(main.indexOf('firmware::take_stock(')<main.indexOf('recovery::transfer_stock('));assert.match(main,/stock_direct_boot==Some\(true\)/);
  assert.match(ui,/stock&&!stockPrepared/);assert.match(ui,/stock&&\(!stockPrepared\|\|!stockDirectBoot\)/);
  assert.match(shell,/\[ -f \/tmp\/failsafe \]/);assert.match(shell,/recovery_boot_mac/);assert.doesNotMatch(shell,/\bfw_setenv\b|\bubiformat\b|\bmtd erase\b/);
+});
+
+test('shared engine supports forced-command noglob and rejects changed inspection snapshot or expired authorization',unix,t=>{
+ const f=fixture(t);const success=f.run(180,'','set -f');assert.equal(success.status,0,success.stderr);
+ const g=fixture(t);assert.notEqual(g.run(180,'','recovery_expected_snapshot=wrong').status,0);assert.equal(g.called(),false);
+ const h=fixture(t);assert.notEqual(h.run(180,'','recovery_auto=1; recovery_verify_state(){ return 1; }').status,0);assert.equal(h.called(),false);
 });

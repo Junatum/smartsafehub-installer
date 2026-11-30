@@ -41,7 +41,7 @@ pub fn take_for_transfer(code: &str, local: bool) -> Result<InstallImage,String>
 // Separate user-selected image type, shared preparation lock. Preparing either kind
 // invalidates the other; a transfer can never consume the wrong kind.
 struct StockReceipt { request: crate::network::Request, peer_mac: String }
-struct StockCache { image: installer_engine::stock::LocalStock, receipt: Option<StockReceipt> }
+struct StockCache { image: installer_engine::stock::LocalStock, receipt: Option<StockReceipt>, attempted: bool }
 static STOCK: Mutex<Option<StockCache>> = Mutex::new(None);
 /// Validate the real, selected basename, not extension metadata from the renderer.
 fn stock_extension(path:&Path)->Result<(&str,&'static str),String> {
@@ -88,7 +88,7 @@ pub fn pick_stock(code:&str,confirmed:bool,pick:impl FnOnce()->Result<Option<Pat
     let image=installer_engine::stock::prepare(code,&bytes,confirmed,extension)?;
     let mut info=image.info();
     info.filename=name.to_owned(); // Only basename metadata goes to the renderer.
-    *stock=Some(StockCache{image,receipt:None});
+    *stock=Some(StockCache{image,receipt:None,attempted:false});
     Ok(Some(info))
 }
 /// No caller-supplied path or bytes. A failed or cancelled attempt invalidates both kinds and any OEM receipt.
@@ -112,7 +112,7 @@ pub fn prepare_stock_recovery(req:&crate::network::Request, session:&crate::netw
     let _cache=CACHE.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
     let mut stock=STOCK.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
     let entry=stock.as_mut().ok_or("공식 펌웨어 파일을 먼저 선택하세요.")?;
-    if entry.receipt.is_some() {return Err("이미 복원 준비를 완료했습니다. 일반 부팅하지 말고 복구 모드로 진입하세요.".into());}
+    if entry.receipt.is_some() || entry.attempted {return Err("이미 복원 준비를 시도했습니다. 일반 부팅하지 말고 상태를 점검하세요.".into());}
     let size=entry.image.bytes_for(&req.model)?.len();
     let prepared=crate::oem_recovery::prepare(session.source,size)?;
     session.verify()?;
@@ -120,6 +120,32 @@ pub fn prepare_stock_recovery(req:&crate::network::Request, session:&crate::netw
     entry.image.bytes_for(&req.model)?; // Never authorize an expired image after deletion.
     entry.receipt=Some(StockReceipt{request:req.clone(),peer_mac:prepared.boot_mac.clone()});
     Ok(prepared)
+}
+
+// Automatic path uses the same one-use receipt, image cache and transfer engine.
+// The callback is invoked after a read-only ROM inspection, under both native locks.
+pub fn prepare_stock_auto(req:&crate::network::Request, session:&crate::network::FailsafeSession,
+    pin:&str,password:&crate::recovery_pilot::Password,progress:impl Fn(&'static str),
+    approve:impl FnOnce(&crate::oem_recovery::Prepared)->Result<bool,String>) -> Result<Option<crate::oem_recovery::Prepared>,String> {
+    let _cache=CACHE.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
+    let mut stock=STOCK.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
+    let entry=stock.as_mut().ok_or("공식 펌웨어 파일을 먼저 선택하세요.")?;
+    if entry.receipt.is_some() || entry.attempted {return Err("이미 복원 준비를 시도했습니다. 상태를 직접 점검하세요.".into());}
+    let minimum=crate::oem_recovery::required_pebs(entry.image.bytes_for(&req.model)?.len());
+    let attempted=std::cell::Cell::new(false);
+    let result=crate::recovery_pilot::run_restore(session,pin,password,minimum,progress,|inspected| {
+        let confirmed=approve(inspected)?;
+        if confirmed {entry.image.bytes_for(&req.model)?;}
+        Ok(confirmed)
+    },|| {entry.image.bytes_for(&req.model)?; attempted.set(true); Ok(())});
+    entry.attempted=attempted.get();
+    let result=result.map_err(|e|if entry.attempted {format!("{e} 삭제가 시작되었을 수 있습니다. 전원을 유지하고 UART로 점검하세요. 자동 재시도·취소·정상 재부팅·수동 전환을 하지 않습니다.")} else {format!("{e} 삭제 명령을 보내지 않았습니다. 전원을 유지하고 최대 5분의 세션 만료 및 정상 부팅을 직접 확인한 후 복원 준비 화면에서 다시 시작하거나 수동 WPS 경로를 사용하세요.")})?;
+    if let Some(prepared)=result {
+        session.restore().map_err(|e|format!("{e} 삭제 완료 후 PC 설정 복원 실패. 일반 부팅하지 말고 상태를 점검하세요."))?;
+        entry.image.bytes_for(&req.model).map_err(|e|format!("{e} 삭제 완료 후 파일 만료. 일반 부팅하지 말고 상태를 점검하세요."))?;
+        entry.receipt=Some(StockReceipt{request:req.clone(),peer_mac:prepared.boot_mac.clone()});
+        Ok(Some(prepared))
+    } else {session.restore()?; Ok(None)}
 }
 
 fn receipt_matches(receipt:Option<&StockReceipt>, req:&crate::network::Request, peer:&str)->bool {

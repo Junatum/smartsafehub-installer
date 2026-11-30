@@ -2,6 +2,15 @@
 
 Historical entries describe the behavior and restrictions at the time of each version. See the current [README](README.md) and [development guide](DEVELOPMENT.md) for current requirements.
 
+## 1.1.10
+
+### Added
+- Opt-in AX3000SM automatic OEM preparation with pinned SSH, native destructive confirmation, and the existing one-use U-Boot/TFTP receipt.
+- A separate non-destructive pilot remains available; destructive preparation requires the dedicated ROM capability.
+
+### Tests
+- Cover the shared UBI engine, session-bound preparation, and the no-retry/no-normal-reboot boundary.
+
 ## 1.1.9
 
 ### Fixes

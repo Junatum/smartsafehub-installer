@@ -97,6 +97,19 @@ async fn recovery_pilot_test(app: tauri::AppHandle, request: network::Request, i
     })).await.map_err(|_|"자동 복구 시험이 중단되었습니다. 세션 만료 및 정상 부팅, PC 네트워크 상태를 확인하세요.".to_string())?
 }
 #[tauri::command]
+async fn stock_prepare_auto(window: tauri::WebviewWindow, request: network::Request, isolated: bool, host_key:String, password:String) -> Result<Option<oem_recovery::Prepared>,String> {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    let password=recovery_pilot::Password::new(password)?;
+    if !isolated || request.model!=oem_recovery::MODEL || !transfer_enabled(&request.model) {return Err("AX3000SM 시험 기기와 LAN1 직결을 확인하세요.".into());}
+    tauri::async_runtime::spawn_blocking(move || network::with_failsafe_pilot(&request,|session| {
+        firmware::prepare_stock_auto(&request,session,&host_key,&password,|stage| {let _=window.emit("pilot-progress",stage);},|inspected| {
+            Ok(window.dialog().message(format!("AX3000SM 읽기 전용 검증 완료. 확보 예정 공간: {} LEB. 기존 설정·앱·사용자 데이터가 영구 삭제됩니다. 백업과 공식 펌웨어를 확인했으며 삭제 후에는 정상 부팅하지 않고 RESET 복구로 직접 진행하는 데 동의합니까?",inspected.available_pebs))
+                .title("공식 펌웨어 복원 · 데이터 영구 삭제")
+                .kind(MessageDialogKind::Warning).buttons(MessageDialogButtons::OkCancelCustom("데이터 영구 삭제".into(),"취소".into())).parent(&window).blocking_show())
+        })
+    })).await.map_err(|_|"자동 복원 결과를 확인하지 못했습니다. 전원 및 연결을 유지하고 상태를 직접 점검하세요.".to_string())?
+}
+#[tauri::command]
 async fn failsafe_window_hint(isolated: bool) -> Result<bool,String> {
     if !isolated {return Err("LAN1 직결 및 다른 네트워크 분리를 확인하세요.".into());}
     tauri::async_runtime::spawn_blocking(failsafe_hint::wait).await.map_err(|_|"부팅 신호 감지가 중단되었습니다.".to_string())?
@@ -244,7 +257,7 @@ fn main() {
     let _instance = network::instance_lock().expect("Another installer is running or the recovery directory is inaccessible");
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, boot_recheck, diagnostics_save, local_factory_prepare, recovery_pilot_test])
+        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, boot_recheck, diagnostics_save, local_factory_prepare, recovery_pilot_test, stock_prepare_auto])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]

@@ -13,7 +13,7 @@ test('pilot host key and progress messages are strictly bounded',()=>{
 });
 test('pilot command is journaled, cannot issue an OEM receipt, and leaves manual route intact',()=>{
  const main=read('src-tauri/src/main.rs'),ui=read('src/main.tsx'),pilot=read('src-tauri/src/recovery_pilot.rs');
- const command=main.slice(main.indexOf('async fn recovery_pilot_test'),main.indexOf('async fn failsafe_window_hint'));
+ const command=main.slice(main.indexOf('async fn recovery_pilot_test'),main.indexOf('async fn stock_prepare_auto'));
  assert.match(command,/!isolated.*request.model!=oem_recovery::MODEL/);
  assert.match(command,/network::with_failsafe/);assert.match(command,/session.restore\(\)/);
  assert.doesNotMatch(command,/prepare_recovery|take_stock|transfer_stock|firmware::/);
@@ -21,7 +21,7 @@ test('pilot command is journaled, cannot issue an OEM receipt, and leaves manual
  assert.match(pilot,/RECOVERY_PILOT_ARMED session=\{id\}/);
  assert.match(pilot,/RECOVERY_PILOT_CANCELLED/);
  assert.doesNotMatch(pilot,/ubirmvol|mount_root|firstboot|sh -s|recovery_entry|accept-new/);
- const run=ui.slice(ui.indexOf('async function runRecoveryPilot'),ui.indexOf('async function verifyStockFailsafe'));
+ const run=ui.slice(ui.indexOf('async function runRecoveryPilot'),ui.indexOf('async function runAutoRestore'));
  assert.match(run,/!pilotMode/);assert.match(run,/resetFailsafe\(\)/);
  assert.doesNotMatch(run,/setFailsafeVerified\(true\)|setStockPrepared|stock_prepare_recovery/);
  assert.match(ui,/!pilotMode&&failsafeVerified&&!stockPrepError/);

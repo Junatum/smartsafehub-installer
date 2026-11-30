@@ -17,7 +17,7 @@ pub fn required_pebs(bytes: usize) -> u32 {
     ((bytes + 126975) / 126976) as u32 + 2
 }
 
-fn parse_prepared(stdout: &[u8], minimum: u32) -> Result<Prepared,String> {
+pub(crate) fn parse_prepared(stdout: &[u8], minimum: u32) -> Result<Prepared,String> {
     let text = std::str::from_utf8(stdout).map_err(|_| unknown())?;
     let mut fields = text.trim().split_whitespace();
     if fields.next() != Some("PREPARED") { return Err(unknown()); }
@@ -70,7 +70,7 @@ fn run_ssh(source: Ipv4Addr, minimum: Option<u32>) -> Result<Vec<u8>,String> {
     let ssh=ssh_path().ok_or("시스템 OpenSSH 클라이언트가 없습니다. 설치한 후 다시 진행하세요.")?;
     let dir=TempDir::create()?;
     let argument=minimum.map(|n|n.to_string()).unwrap_or_default();
-    let entry: &'static [u8]=if minimum.is_some() { b"\nrecovery_entry \"$@\"\n" } else { b"\nrecovery_verify_entry\n" };
+    let entry: &'static [u8]=if minimum.is_some() { b"\nrecovery_lock_dir=/tmp/smartsafehub-oem-recovery.lock\nrecovery_entry \"$@\"\n" } else { b"\nrecovery_verify_entry\n" };
     // Fixed local system binary, no user ssh config, passwords, agent, private keys,
     // forwarding, proxy, local commands, arbitrary destinations or persistent host keys.
     // OpenWrt generates a fresh host key for each failsafe boot. TOFU here is restricted

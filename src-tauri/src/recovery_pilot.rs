@@ -1,4 +1,4 @@
-//! Non-destructive AX3000SM ROM pilot only. Never issues OEM preparation commands.
+//! Pinned AX3000SM SSH transport, with separate pilot and opt-in ROM restore sessions.
 use std::{fs, io::{Read, Write}, net::{TcpListener, TcpStream}, path::PathBuf, process::{Command, Stdio, ExitStatus}, time::{Duration, Instant}};
 use crate::network::FailsafeSession;
 
@@ -159,7 +159,7 @@ fn ssh(dir: &WorkDir, command: &str, password: Option<&Password>) -> Result<Repl
     if password.is_some() {cmd.args(["-o","BatchMode=no","-o","PreferredAuthentications=password","-o","PubkeyAuthentication=no","-o","PasswordAuthentication=yes"]);}
     else {cmd.args(["-o","BatchMode=yes","-o","PreferredAuthentications=publickey","-o","PasswordAuthentication=no","-i","./client"]);}
     cmd.args([TARGET,command]);
-    execute(cmd,password,COMMAND_TIMEOUT)
+    execute(cmd,password,if command.starts_with("prepare ") {Duration::from_secs(90)} else {COMMAND_TIMEOUT})
 }
 fn wait_peer(session: &FailsafeSession, deadline: Instant) -> Result<(),String> {
     while Instant::now()<deadline {
@@ -181,6 +181,39 @@ fn ready(dir: &WorkDir, session: &FailsafeSession, id: &str) -> Result<(),String
     Err(error("자동 복구 환경 재접속 시간 초과"))
 }
 pub fn run(session: &FailsafeSession, pin: &str, password: &Password, progress: impl Fn(&'static str)) -> Result<(),String> {
+    run_mode(session,pin,password,progress,None,|_,_,_|Ok(None)).map(|_|())
+}
+
+pub fn run_restore(session: &FailsafeSession, pin: &str, password: &Password, minimum:u32,
+    progress: impl Fn(&'static str), approve: impl FnOnce(&crate::oem_recovery::Prepared)->Result<bool,String>,
+    mark_attempted: impl FnOnce()->Result<(),String>) -> Result<Option<crate::oem_recovery::Prepared>,String> {
+    run_mode(session,pin,password,&progress,Some(minimum),|dir,id,session| {
+        progress("inspecting");
+        let reply=ssh(dir,&format!("inspect {id} {minimum}"),None)?;
+        let prefix=format!("RECOVERY_RESTORE_READY session={id} ");
+        let expected=if reply.status.success() {reply.out.strip_prefix(prefix.as_bytes()).ok_or_else(||reply.safe_error())?} else {return Err(reply.safe_error());};
+        let inspected=crate::oem_recovery::parse_prepared(expected,minimum)?;
+        progress("approval");
+        if !approve(&inspected)? {return Ok(None);}
+        // Same pinned host, session key, peer and ROM mode after user approval.
+        session.verify()?;
+        let status=ssh(dir,&format!("status {id}"),None)?;
+        if !status.exact(&format!("RECOVERY_PILOT_READY schema=1 model=iptime,ax3000sm session={id} root=ro-squashfs overlay=unmounted\n")) {return Err(status.safe_error());}
+        session.verify()?;
+        mark_attempted()?;
+        progress("preparing");
+        // Exactly one destructive request; never retry or send cancel afterwards.
+        let reply=ssh(dir,&format!("prepare {id} {minimum}"),None)?;
+        if !reply.status.success() {return Err(reply.safe_error());}
+        let prepared=crate::oem_recovery::parse_prepared(&reply.out,minimum)?;
+        if prepared.boot_mac!=inspected.boot_mac || prepared.released_pebs!=inspected.released_pebs || prepared.available_pebs<inspected.available_pebs {return Err(error("복원 준비 결과가 사전 검사와 다릅니다."));}
+        session.verify()?;
+        Ok(Some(prepared))
+    })
+}
+
+fn run_mode(session: &FailsafeSession, pin: &str, password: &Password, progress: impl Fn(&'static str),
+    restore:Option<u32>, on_ready:impl FnOnce(&WorkDir,&str,&FailsafeSession)->Result<Option<crate::oem_recovery::Prepared>,String>) -> Result<Option<crate::oem_recovery::Prepared>,String> {
     if !valid_key(pin) {return Err(error("UART에서 확인한 Ed25519 공개키(Base64)를 입력하세요."));}
     let dir=WorkDir::new()?;
     fs::write(dir.0.join("known_hosts"),format!("192.168.1.1 ssh-ed25519 {pin}\n")).map_err(|_| error("SSH 호스트 키 저장 실패"))?;
@@ -192,22 +225,26 @@ pub fn run(session: &FailsafeSession, pin: &str, password: &Password, progress: 
     let mut fields=public.split_whitespace();
     if fields.next()!=Some("ssh-ed25519") {return Err(error("임시 키 형식 오류"));}
     let client=fields.next().filter(|k|valid_key(k)).ok_or("임시 키 형식 오류")?;
-    let support=format!("{SUPPORT}{pin}\n");
+    let (support_command,arm_command,support)=if let Some(minimum)=restore {
+        if !(1..=880).contains(&minimum) {return Err(error("복원 공간 한도 오류"));}
+        ("restore-support","arm-restore",format!("RECOVERY_RESTORE_SUPPORTED schema=1 model=iptime,ax3000sm host=ssh-ed25519 {pin}\n"))
+    } else {("support","arm",format!("{SUPPORT}{pin}\n"))};
     progress("support");
     session.verify()?;
-    let reply=ssh(&dir,&format!("{CONTROL} support"),Some(password))?;
+    let reply=ssh(&dir,&format!("{CONTROL} {support_command}"),Some(password))?;
     if !reply.exact(&support) {return Err(reply.safe_error());}
     session.verify()?;
     progress("arming");
     // From here on, an ambiguous error may mean a durable arm request exists.
     // Never retry arm or fall back to an unauthenticated session automatically.
     let outcome=(|| {
-        let reply=ssh(&dir,&format!("{CONTROL} arm {id} {client} {pin}"),Some(password))?;
+        let reply=ssh(&dir,&format!("{CONTROL} {arm_command} {id} {client} {pin}"),Some(password))?;
         if !reply.exact(&format!("RECOVERY_PILOT_ARMED session={id}\n")) {return Err(reply.safe_error());}
         progress("reconnecting");
         // Avoid treating the previous normal SSH service as the recovery server.
         std::thread::sleep(Duration::from_secs(15));
         ready(&dir,session,&id)?;
+        if let Some(prepared)=on_ready(&dir,&id,session)? {return Ok(Some(prepared));}
         progress("ready");
         let reply=ssh(&dir,&format!("cancel {id}"),None)?;
         if !reply.exact("RECOVERY_PILOT_CANCELLED\n") {return Err(reply.safe_error());}
@@ -216,15 +253,15 @@ pub fn run(session: &FailsafeSession, pin: &str, password: &Password, progress: 
         let deadline=Instant::now()+WAIT;
         loop {
             wait_peer(session,deadline)?;
-            let reply=ssh(&dir,&format!("{CONTROL} support"),Some(password))?;
+            let reply=ssh(&dir,&format!("{CONTROL} {support_command}"),Some(password))?;
             if reply.exact(&support) {session.verify()?;break;}
             if !reply.transient() {return Err(reply.safe_error());}
             if Instant::now()>=deadline {return Err(error("정상 부팅 확인 시간 초과"));}
             std::thread::sleep(Duration::from_secs(2));
         }
-        Ok(())
+        Ok(None)
     })();
-    outcome.map_err(|e|format!("{e} 자동 요청을 반복하지 마세요. 전원을 유지하고 최대 5분의 복구 세션 만료 및 정상 부팅을 직접 확인한 후 수동 경로를 사용하세요. 데이터는 삭제하지 않았습니다."))
+    if restore.is_some() {outcome} else {outcome.map_err(|e|format!("{e} 자동 요청을 반복하지 마세요. 전원을 유지하고 최대 5분의 복구 세션 만료 및 정상 부팅을 직접 확인한 후 수동 경로를 사용하세요. 데이터는 삭제하지 않았습니다."))}
 }
 
 #[cfg(test)] mod tests {

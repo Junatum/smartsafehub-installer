@@ -12,6 +12,7 @@ recovery_uint() {
 # Print a snapshot: available blocks, overlay blocks, then each preserved volume.
 # Refuse unknown layouts instead of guessing which volume may be removed.
 recovery_snapshot() (
+    set +f # fixed sysfs glob, even under the forced-command wrapper
     sys="$1"
     base="$sys/class/ubi/ubi0"
     mtd="$(cat "$base/mtd_num")" || exit 1
@@ -85,6 +86,7 @@ recovery_remove_overlay() {
 recovery_prepare() (
     sys="$1"; proc="$2"; minimum="$3"
     before="$(recovery_snapshot "$sys")" || exit 1
+    [ -z "${recovery_expected_snapshot:-}" ] || [ "$before" = "$recovery_expected_snapshot" ] || exit 1
     set -- $before
     available="$1"; overlay="$2"; shift 2; preserved="$*"
     [ "$overlay" -gt 0 ] || { recovery_error OVERLAY_ABSENT_NO_RECEIPT; exit 1; }
@@ -93,6 +95,8 @@ recovery_prepare() (
     sync || exit 1
     # Recheck immediately before the only destructive operation.
     [ "$(recovery_snapshot "$sys")" = "$before" ] && recovery_mount_safe "$proc" || exit 1
+    # Automatic wrapper supplies a live authenticated state check at the final boundary.
+    if [ "${recovery_auto:-}" = 1 ]; then recovery_verify_state || exit 1; fi
     recovery_remove_overlay || { recovery_error REMOVE_FAILED; exit 1; }
     sync || exit 1
     after="$(recovery_snapshot "$sys")" || { recovery_error POSTCHECK_FAILED; exit 1; }
@@ -109,6 +113,7 @@ recovery_prepare() (
 # may differ from U-Boot's ethaddr. AX3000SM's observed non-redundant environment
 # occupies one 128 KiB eraseblock in its 512 KiB u-boot-env partition.
 recovery_boot_mac() (
+    set +f # fixed MTD sysfs glob
     envdev=''
     for entry in /sys/class/mtd/mtd[0-9]*; do
         [ -r "$entry/name" ] || continue
@@ -124,7 +129,7 @@ recovery_boot_mac() (
     done
     [ -n "$tool" ] || exit 1
     # A bad CRC/default environment warning is never accepted. Keep all files in RAM.
-    dir=/tmp/smartsafehub-oem-recovery.lock
+    dir="$recovery_lock_dir"
     printf '%s 0x0 0x20000 0x20000 1\n' "$envdev" > "$dir/fw_env.config" || exit 1
     values="$("$tool" -c "$dir/fw_env.config" product_id ethaddr 2>"$dir/env.err")" || exit 1
     [ ! -s "$dir/env.err" ] || exit 1
@@ -153,6 +158,11 @@ recovery_verify_entry() {
     printf 'FAILSAFE_READY\n'
 }
 
+recovery_lock_dir=/tmp/smartsafehub/oem-recovery.lock
+recovery_auto=0
+recovery_expected_snapshot=
+recovery_expected_mac=
+
 # Only a numeric transport-space bound is supplied by the native installer.
 # No user-provided shell, file path or model reaches this script.
 recovery_entry() {
@@ -166,8 +176,9 @@ recovery_entry() {
     done
     [ -n "$recovery_tool" ] || { recovery_error UBIRMVOL_MISSING; return 1; }
     # Leave the lock on success OR failure; do not retry a possibly destructive operation.
-    mkdir /tmp/smartsafehub-oem-recovery.lock || { recovery_error ALREADY_ATTEMPTED; return 1; }
+    mkdir "$recovery_lock_dir" || { recovery_error ALREADY_ATTEMPTED; return 1; }
     boot_mac="$(recovery_boot_mac)" || { recovery_error BOOT_MAC_UNAVAILABLE; return 1; }
+    [ -z "${recovery_expected_mac:-}" ] || [ "$boot_mac" = "$recovery_expected_mac" ] || return 1
     # Capture the exact success line, then add the independently read U-Boot MAC.
     result="$(recovery_prepare /sys /proc "$1")" || return 1
     printf '%s boot_mac=%s\n' "$result" "$boot_mac"
