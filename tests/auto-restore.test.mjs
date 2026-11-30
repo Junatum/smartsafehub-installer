@@ -38,3 +38,20 @@ test('approved restore retains both network checks and exactly one destructive r
  assert.match(verify,/backend\("failsafe_verify",Some\(self.request\)\)/);
  assert.doesNotMatch(verify,/failsafe_apply|failsafe_probe|prepare|arm-restore/);
 });
+
+test('macOS Failsafe verification polls only classified direct route gaps without network mutations',()=>{
+ const n=read('src-tauri/src/network.rs'),u=read('src-tauri/src/unix_network.rs');
+ const retry=n.slice(n.indexOf('fn verify_failsafe_attempts'),n.indexOf('fn failsafe_target'));
+ assert.match(retry,/Err\(e\) if transient_failsafe_route\(&e\) && attempt\+1<attempts/);
+ assert.match(retry,/Err\(e\)=>return Err\(e\)/);
+ const route=u.slice(u.indexOf('fn mac_failsafe_route_result'),u.indexOf('struct MacNeighbor'));
+ assert.match(route,/source==FAILSAFE_LOCAL&&target==BOOT/);
+ assert.match(route,/interface!=name/);
+ assert.match(route,/"REJECT"\|"BLACKHOLE"/);
+ assert.match(route,/flags.contains\(&"GATEWAY"\)/);
+ assert.match(route,/command\("\/sbin\/route",&\["-n","get",/);
+ assert.doesNotMatch(route,/privileged\(|alias\(|"-ifscope"|"add"|"delete"/);
+ const peer=u.slice(u.indexOf('fn peer('),u.indexOf('pub fn backend'));
+ assert.ok(peer.indexOf('route_ok(n,source,target)?')<peer.indexOf('let _=ping(n,source,target)?'));
+ assert.ok(peer.lastIndexOf('route_ok(n,source,target)?')>peer.indexOf('let _=ping(n,source,target)?'));
+});

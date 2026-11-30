@@ -270,8 +270,42 @@ fn restore()->Result<(),String>{
     if local_alias_for(n,local)? {return Err(err("임시 IP 제거를 확인하지 못했습니다."));}
     fs::remove_file(journal_path()?).map_err(|_|err("복구 기록을 정리하지 못했습니다."))?; Ok(())
 }
+// Use the ordinary (unscoped) route, as the OpenSSH client binds the source IP
+// but does not pin a Darwin socket to an interface. A scoped-only route is not
+// sufficient to authorize SSH. Never accept a gateway or a different NIC.
+#[cfg(any(target_os="macos",test))]
+fn mac_failsafe_route_result(success:bool,stdout:&str,stderr:&str,name:&str)->Result<(),String>{
+    use crate::network::{FAILSAFE_ROUTE_MISSING,FAILSAFE_ROUTE_GATEWAY};
+    if !success {
+        let detail=format!("{stdout}\n{stderr}").to_ascii_lowercase();
+        if ["not in table","network is unreachable","no route to host"].iter().any(|s|detail.contains(*s)){
+            return Err(err(FAILSAFE_ROUTE_MISSING));
+        }
+        return Err(err("macOS 복구 라우팅 조회 명령에 실패했습니다."));
+    }
+    let mut interfaces=stdout.lines().filter_map(|l|l.trim().strip_prefix("interface:").map(str::trim));
+    let interface=interfaces.next().ok_or("macOS 복구 라우팅 결과에 어댑터 정보가 없습니다.")?;
+    if interfaces.next().is_some()||interface.is_empty(){return Err(err("macOS 복구 라우팅 결과가 불명확합니다."));}
+    if interface!=name{return Err(err("복구 대상의 경로가 선택한 유선 어댑터와 다릅니다. Wi-Fi/VPN 및 다른 연결을 확인하세요."));}
+    let mut fields=stdout.lines().filter_map(|l|l.trim().strip_prefix("flags:").map(str::trim));
+    let flags=fields.next().and_then(|v|v.strip_prefix('<')).and_then(|v|v.strip_suffix('>')).ok_or("macOS 복구 라우팅 플래그를 확인하지 못했습니다.")?;
+    if fields.next().is_some()||flags.is_empty(){return Err(err("macOS 복구 라우팅 플래그가 불명확합니다."));}
+    let flags:Vec<_>=flags.split(',').collect();
+    if flags.iter().any(|f|matches!(*f,"REJECT"|"BLACKHOLE")){return Err(err("macOS에서 복구 대상 경로가 차단되었습니다."));}
+    if !flags.contains(&"UP"){return Err(err(FAILSAFE_ROUTE_MISSING));}
+    if flags.contains(&"GATEWAY"){return Err(err(FAILSAFE_ROUTE_GATEWAY));}
+    Ok(())
+}
 fn route_ok(n:&Nic,source:Ipv4Addr,target:Ipv4Addr)->Result<bool,String>{
     if !n.up||!n.addresses.iter().any(|a|a.ip==source&&contains(a,target)){return Ok(false);}
+    #[cfg(target_os="macos")]
+    if source==FAILSAFE_LOCAL&&target==BOOT {
+        let o=command("/sbin/route",&["-n","get",&target.to_string()])?;
+        let stdout=std::str::from_utf8(&o.stdout).map_err(|_|err("macOS 복구 라우팅 결과 형식 오류"))?;
+        let stderr=std::str::from_utf8(&o.stderr).map_err(|_|err("macOS 복구 라우팅 결과 형식 오류"))?;
+        mac_failsafe_route_result(o.status.success(),stdout,stderr,&n.name)?;
+        return Ok(true);
+    }
     let target=target.to_string();
     #[cfg(target_os="macos")] {
         let route=read("/sbin/route",&["-n","get",&target])?;
@@ -445,6 +479,26 @@ mod tests {
         let [mut nic]=all;
         nic.ethernet=false;
         assert!(selected(&[nic],&valid).is_err());
+    }
+    #[test] fn mac_failsafe_route_distinguishes_direct_gap_and_unsafe_paths(){
+        use crate::network::{FAILSAFE_ROUTE_MISSING,FAILSAFE_ROUTE_GATEWAY};
+        let direct="   route to: 192.168.1.1\n  interface: en7\n      flags: <UP,HOST,DONE,LLINFO,IFSCOPE,IFREF>\n";
+        assert_eq!(mac_failsafe_route_result(true,direct,"","en7"),Ok(()));
+        assert_eq!(mac_failsafe_route_result(true,&direct.replace("UP,HOST","UP,GATEWAY,HOST"),"","en7"),Err(err(FAILSAFE_ROUTE_GATEWAY)));
+        assert_eq!(mac_failsafe_route_result(false,"","route: writing to routing socket: not in table","en7"),Err(err(FAILSAFE_ROUTE_MISSING)));
+        assert_eq!(mac_failsafe_route_result(true,&direct.replace("UP,HOST","HOST"),"","en7"),Err(err(FAILSAFE_ROUTE_MISSING)));
+        for invalid in [direct.replace("en7","en0"),direct.replace("en7","utun4"),direct.replace("UP,HOST","UP,REJECT,HOST"),direct.replace("UP,HOST","UP,BLACKHOLE,HOST"),direct.replace("flags:","unknown:"),format!("{direct}interface: en7\n"),format!("{direct}flags: <UP>\n")] {
+            let e=mac_failsafe_route_result(true,&invalid,"","en7").unwrap_err();
+            assert_ne!(e,FAILSAFE_ROUTE_MISSING);assert_ne!(e,FAILSAFE_ROUTE_GATEWAY);
+        }
+        assert!(mac_failsafe_route_result(false,"","permission denied","en7").is_err());
+        assert_ne!(mac_failsafe_route_result(false,"","permission denied","en7").unwrap_err(),FAILSAFE_ROUTE_MISSING);
+    }
+    #[test] fn mac_failsafe_static_primary_address_does_not_conflict_with_alias(){
+        let a=Address{ip:"192.168.1.101".parse().unwrap(),prefix:24};
+        assert!(original_safe_for(&a,true,FAILSAFE_LOCAL));
+        assert!(!original_safe_for(&a,false,FAILSAFE_LOCAL));
+        assert!(!original_safe_for(&Address{ip:FAILSAFE_LOCAL,prefix:24},true,FAILSAFE_LOCAL));
     }
     #[test] fn scoped_dynamic_neighbor(){let s="? (192.168.0.1) at 2:11:22:33:44:55 on en5 ifscope [ethernet]";assert_eq!(mac_neighbor(s,"en5","192.168.0.1").unwrap().as_deref(),Some("02-11-22-33-44-55"));assert!(mac_neighbor(s,"en0","192.168.0.1").is_err());assert!(mac_neighbor(&format!("{s} permanent"),"en5","192.168.0.1").is_err());}
     #[test] fn mac_delete_scope_and_disappearance(){

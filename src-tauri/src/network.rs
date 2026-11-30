@@ -76,14 +76,26 @@ fn probe_attempts(attempts:usize,mut probe:impl FnMut(usize)->Result<Status,Stri
     }
     unreachable!()
 }
+// Only these read-only macOS route observations can settle without a mutation.
+// A different adapter, blocked route, invalid journal or changed MAC is fatal.
+#[cfg(any(target_os="macos",test))]
+pub(crate) const FAILSAFE_ROUTE_MISSING: &str = "복구 대상의 직접 연결 경로가 아직 없습니다.";
+#[cfg(any(target_os="macos",test))]
+pub(crate) const FAILSAFE_ROUTE_GATEWAY: &str = "선택한 유선 어댑터에 직접 연결 경로가 없고 게이트웨이 경로만 있습니다.";
+fn transient_failsafe_route(e:&str)->bool {
+    #[cfg(any(target_os="macos",test))]
+    {matches!(e,FAILSAFE_ROUTE_MISSING|FAILSAFE_ROUTE_GATEWAY)}
+    #[cfg(not(any(target_os="macos",test)))]
+    {let _=e;false}
+}
 /// A distinct, journaled 192.168.1.100 transaction before the ordinary
 /// 192.168.0.100 bootloader transaction. Never mix their probes or journals.
 pub struct FailsafeSession<'a> { request: &'a Request, pub source: std::net::Ipv4Addr, pub peer_mac: String }
 impl FailsafeSession<'_> {
     pub fn verify(&self) -> Result<(),String> {
-        // macOS may briefly lack a resolved neighbor after reboot or approval.
+        // macOS can temporarily lose the direct route as its DHCP state changes.
         // Poll only the read-only verifier, never the SSH command or deletion.
-        let attempts=if cfg!(target_os="macos") {5} else {1};
+        let attempts=if cfg!(target_os="macos") {10} else {1};
         verify_failsafe_attempts(self.source,&self.peer_mac,attempts,
             || backend("failsafe_verify",Some(self.request)),
             || std::thread::sleep(std::time::Duration::from_millis(750)))
@@ -101,13 +113,18 @@ impl FailsafeSession<'_> {
         Ok(())
     }
 }
-// A missing neighbor is transient only while the same authorized transaction
-// remains valid. Never retry backend errors or contradictory identity evidence.
+// Retry only a missing neighbor or an explicitly classified macOS route gap.
+// Every attempt checks the same journal, adapter, source and peer. No packet is
+// sent while the backend cannot confirm a direct route. Other errors are fatal.
 fn verify_failsafe_attempts(source:std::net::Ipv4Addr,expected_mac:&str,attempts:usize,
     mut probe:impl FnMut()->Result<Status,String>,mut pause:impl FnMut())->Result<(),String>{
     let source=source.to_string();
     for attempt in 0..attempts {
-        let status=probe()?;
+        let status=match probe() {
+            Ok(status)=>status,
+            Err(e) if transient_failsafe_route(&e) && attempt+1<attempts=>{pause();continue;},
+            Err(e)=>return Err(e),
+        };
         if !status.pending || !status.supported || !status.elevated {
             return Err("복구 네트워크 작업 상태가 변경되었습니다.".into());
         }
@@ -342,6 +359,29 @@ mod tests {
             assert!(verify_failsafe_attempts(source,mac,5,||Ok(status.take().expect("must not retry")),||panic!("must not retry")).is_err());
         }
         assert_eq!(verify_failsafe_attempts(source,mac,5,||Err("route changed".into()),||panic!("must not retry")).unwrap_err(),"route changed");
+    }
+    #[test] fn failsafe_verify_retries_only_classified_route_gaps(){
+        let source=std::net::Ipv4Addr::new(192,168,1,100);
+        let mac="02-11-22-33-44-55";
+        let found=||Status{pending:true,supported:true,elevated:true,peer_mac:Some(mac.into()),boot_source:Some(source.to_string())};
+        let mut calls=0;let mut pauses=0;
+        assert!(verify_failsafe_attempts(source,mac,10,||{
+            calls+=1;match calls {1=>Err(FAILSAFE_ROUTE_MISSING.into()),2=>Err(FAILSAFE_ROUTE_GATEWAY.into()),_=>Ok(found())}
+        },||pauses+=1).is_ok());
+        assert_eq!((calls,pauses),(3,2));
+        for error in [FAILSAFE_ROUTE_MISSING,FAILSAFE_ROUTE_GATEWAY] {
+            let mut calls=0;let mut pauses=0;
+            assert_eq!(verify_failsafe_attempts(source,mac,10,||{calls+=1;Err(error.into())},||pauses+=1).unwrap_err(),error);
+            assert_eq!((calls,pauses),(10,9));
+        }
+        for error in ["wrong adapter","blocked route","malformed route","authorization failed"] {
+            assert_eq!(verify_failsafe_attempts(source,mac,10,||Err(error.into()),||panic!("must not retry")).unwrap_err(),error);
+        }
+        let mut calls=0;
+        assert!(verify_failsafe_attempts(source,mac,10,||{
+            calls+=1;if calls==1 {Err(FAILSAFE_ROUTE_MISSING.into())} else {Ok(Status{peer_mac:Some("02-11-22-33-44-56".into()),..found()})}
+        },||{}).is_err());
+        assert_eq!(calls,2);
     }
     #[test] fn reject_invalid_requests() {
         let mut r = Request { model:"iptime-ax3000sm".into(), index:4, guid:"11111111-2222-3333-4444-555555555555".into(), mac:"00-11-22-33-44-55".into() };
