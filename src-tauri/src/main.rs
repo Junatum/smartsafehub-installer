@@ -6,6 +6,9 @@ mod boot;
 mod diagnostics;
 mod oem_recovery;
 mod failsafe_hint;
+mod recovery_pilot;
+#[cfg(target_os = "macos")]
+mod mac_pilot_auth;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod unix_network;
 use tauri::Emitter;
@@ -82,6 +85,16 @@ async fn stock_verify_failsafe(request: network::Request, isolated: bool) -> Res
         session.verify()?;
         session.restore()
     })).await.map_err(|_|"Failsafe 확인 작업이 중단되었습니다. PC 네트워크 상태를 확인하세요.".to_string())?
+}
+// Non-destructive engineering pilot: never grants a manual verification or OEM receipt.
+#[tauri::command]
+async fn recovery_pilot_test(app: tauri::AppHandle, request: network::Request, isolated: bool, host_key: String, password: String) -> Result<(),String> {
+    let password=recovery_pilot::Password::new(password)?;
+    if !isolated || request.model!=oem_recovery::MODEL || !transfer_enabled(&request.model) {return Err("AX3000SM 시험 기기와 LAN1 직결을 확인하세요.".into());}
+    tauri::async_runtime::spawn_blocking(move || network::with_failsafe_pilot(&request,|session| {
+        recovery_pilot::run(session,&host_key,&password,|stage| {let _=app.emit("pilot-progress",stage);})?;
+        session.restore()
+    })).await.map_err(|_|"자동 복구 시험이 중단되었습니다. 세션 만료 및 정상 부팅, PC 네트워크 상태를 확인하세요.".to_string())?
 }
 #[tauri::command]
 async fn failsafe_window_hint(isolated: bool) -> Result<bool,String> {
@@ -224,13 +237,14 @@ async fn boot_open() -> Result<(),String> {
 #[tauri::command]
 fn diagnostics_save(app: tauri::AppHandle, report: diagnostics::Report)->Result<String,String>{diagnostics::save(app,report)}
 fn main() {
+    if let Some(code)=recovery_pilot::askpass_entry() {std::process::exit(code);}
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     if unsafe { libc::geteuid() } == 0 { panic!("Run the GUI as a normal user, not root"); }
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     let _instance = network::instance_lock().expect("Another installer is running or the recovery directory is inaccessible");
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, boot_recheck, diagnostics_save, local_factory_prepare])
+        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, boot_recheck, diagnostics_save, local_factory_prepare, recovery_pilot_test])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]

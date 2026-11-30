@@ -1,0 +1,274 @@
+//! Non-destructive AX3000SM ROM pilot only. Never issues OEM preparation commands.
+use std::{fs, io::{Read, Write}, net::{TcpListener, TcpStream}, path::PathBuf, process::{Command, Stdio, ExitStatus}, time::{Duration, Instant}};
+use crate::network::FailsafeSession;
+
+const TARGET: &str = "root@192.168.1.1";
+const CONTROL: &str = "/usr/libexec/smartsafehub-recovery";
+const SUPPORT: &str = "RECOVERY_PILOT_SUPPORTED schema=1 model=iptime,ax3000sm host=ssh-ed25519 ";
+const LIMIT: u64 = 4096;
+const WAIT: Duration = Duration::from_secs(90);
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
+const ASK_ADDR: &str = "SSHUB_PILOT_ASK_ADDR";
+const ASK_TOKEN: &str = "SSHUB_PILOT_ASK_TOKEN";
+
+fn error(message: &str) -> String { message.to_string() }
+fn valid_key(key: &str) -> bool {
+    key.len() == 68 && key.starts_with("AAAAC3NzaC1lZDI1NTE5AAAAI") && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
+}
+fn random_hex() -> Result<String, String> {
+    let mut bytes = [0u8;16];
+    getrandom::fill(&mut bytes).map_err(|_| error("보안 난수 생성 실패"))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(""))
+}
+fn system_tool(name: &str) -> Result<PathBuf, String> {
+    #[cfg(target_os="windows")]
+    let path = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Windows 시스템 경로 없음")?).join("System32/OpenSSH").join(format!("{name}.exe"));
+    #[cfg(not(target_os="windows"))]
+    let path = std::path::Path::new("/usr/bin").join(name);
+    if !path.is_file() { return Err(error("시스템 OpenSSH 및 ssh-keygen이 필요합니다.")); }
+    Ok(path)
+}
+struct WorkDir(PathBuf);
+impl WorkDir {
+    fn new() -> Result<Self,String> {
+        // On Windows use the user's private LocalAppData ACL, not a shared temp root.
+        #[cfg(target_os="windows")]
+        let root = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("사용자 디렉터리 없음")?);
+        #[cfg(not(target_os="windows"))]
+        let root = std::env::temp_dir();
+        let path = root.join(format!("ssh-pilot-{}", random_hex()?));
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)] { use std::os::unix::fs::DirBuilderExt; builder.mode(0o700); }
+        builder.create(&path).map_err(|_| error("SSH 시험 디렉터리 생성 실패"))?;
+        Ok(Self(path))
+    }
+}
+impl Drop for WorkDir { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
+
+// Best-effort clearing of the native password buffer. No password is written to a file,
+// process argument, environment variable, diagnostic event, or remote command.
+pub struct Password(Vec<u8>);
+impl Password {
+    pub fn new(value: String) -> Result<Self,String> {
+        let secret = Self(value.into_bytes());
+        if secret.0.is_empty() || secret.0.len()>512 || secret.0.iter().any(|b| matches!(*b, 0|b'\r'|b'\n')) { return Err(error("관리자 비밀번호 형식을 확인하세요.")); }
+        Ok(secret)
+    }
+}
+impl Drop for Password { fn drop(&mut self) { self.0.fill(0); } }
+
+// The same executable is invoked by OpenSSH as an askpass helper. Only a fixed
+// password prompt is accepted. A per-process random capability authenticates the
+// one-shot loopback exchange; neither the capability nor the password is logged.
+// Local processes running as the same OS user are within the trust boundary.
+pub fn askpass_entry() -> Option<i32> {
+    let address = std::env::var(ASK_ADDR).ok();
+    let token = std::env::var(ASK_TOKEN).ok();
+    if address.is_none() && token.is_none() { return None; }
+    let result = (|| -> Result<(),()> {
+        let address: std::net::SocketAddr = address.ok_or(())?.parse().map_err(|_| ())?;
+        if !address.ip().is_loopback() { return Err(()); }
+        let token = token.ok_or(())?;
+        if token.len()!=32 || !token.bytes().all(|b| b.is_ascii_hexdigit()) { return Err(()); }
+        let mut args = std::env::args_os().skip(1);
+        let prompt = args.next().ok_or(())?;
+        if args.next().is_some() || prompt.to_str().map(str::trim) != Some("root@192.168.1.1's password:") { return Err(()); }
+        let mut socket = TcpStream::connect_timeout(&address, Duration::from_secs(2)).map_err(|_| ())?;
+        socket.set_read_timeout(Some(Duration::from_secs(2))).map_err(|_| ())?;
+        socket.set_write_timeout(Some(Duration::from_secs(2))).map_err(|_| ())?;
+        socket.write_all(token.as_bytes()).map_err(|_| ())?;
+        let mut password = Vec::new();
+        let read = socket.take(513).read_to_end(&mut password);
+        let valid = read.is_ok() && !password.is_empty() && password.len()<=512 && !password.iter().any(|b| matches!(*b, 0|b'\r'|b'\n'));
+        let result = if valid { let mut out=std::io::stdout().lock(); out.write_all(&password).and_then(|_|out.write_all(b"\n")).and_then(|_|out.flush()).map_err(|_| ()) } else { Err(()) };
+        password.fill(0);
+        result
+    })();
+    Some(if result.is_ok() {0} else {1})
+}
+struct Askpass<'a> { listener: TcpListener, token: String, password: &'a Password, sent: bool }
+impl<'a> Askpass<'a> {
+    fn new(password: &'a Password, cmd: &mut Command) -> Result<Self,String> {
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST,0)).map_err(|_| error("로컬 SSH 인증 채널 생성 실패"))?;
+        listener.set_nonblocking(true).map_err(|_| error("SSH 인증 채널 설정 실패"))?;
+        let token = random_hex()?;
+        let exe = std::env::current_exe().map_err(|_| error("SSH 인증 도우미 경로 확인 실패"))?;
+        cmd.env("SSH_ASKPASS",exe).env("SSH_ASKPASS_REQUIRE","force").env("DISPLAY","ssh-pilot:0")
+            .env(ASK_ADDR,listener.local_addr().map_err(|_| error("SSH 인증 채널 확인 실패"))?.to_string()).env(ASK_TOKEN,&token);
+        Ok(Self {listener,token,password,sent:false})
+    }
+    fn service(&mut self) {
+        if self.sent { return; }
+        if let Ok((mut socket,peer)) = self.listener.accept() {
+            if !peer.ip().is_loopback() || socket.set_nonblocking(false).is_err() {return;}
+            if socket.set_read_timeout(Some(Duration::from_millis(250))).is_err() || socket.set_write_timeout(Some(Duration::from_millis(250))).is_err() {return;}
+            let mut token = [0u8;32];
+            if socket.read_exact(&mut token).is_ok() && token.as_slice()==self.token.as_bytes() {
+                self.sent=true;
+                let _=socket.write_all(&self.password.0);
+            }
+        }
+    }
+}
+struct Reply { status: ExitStatus, out: Vec<u8>, err: Vec<u8> }
+impl Reply {
+    fn exact(&self, expected: &str) -> bool { self.status.success() && self.out.as_slice()==expected.as_bytes() }
+    fn transient(&self) -> bool {
+        if self.status.success() || !self.out.is_empty() { return false; }
+        let err=String::from_utf8_lossy(&self.err);
+        ["Network is unreachable","Connection refused","Operation timed out","Connection timed out","No route to host","Connection reset by peer","Connection closed by"].iter().any(|s|err.contains(*s)) && !err.contains("Host key verification failed") && !err.contains("Permission denied")
+    }
+    fn safe_error(&self) -> String {
+        let err=String::from_utf8_lossy(&self.err);
+        if err.contains("Host key verification failed") || err.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {return error("SSH 호스트 키 불일치. 연결을 중단했습니다.");}
+        if err.contains("Permission denied") {return error("SSH 인증 실패. 비밀번호/임시 키 및 정상 부팅 상태를 확인하세요.");}
+        for code in ["ROM_UNSUPPORTED","LOCAL_SSH_REQUIRED","PASSWORD_NOT_CONFIGURED","UBI_LAYOUT","OVERLAY_UNSUPPORTED","UPPER_UNSUPPORTED","HOST_KEY","HOST_KEY_NOT_IN_UPPER","PENDING","BUSY","COMMAND_DENIED"] {
+            let line=format!("RECOVERY_ERROR {code}");
+            if self.out.as_slice()==format!("{line}\n").as_bytes() || err.lines().any(|s|s==line.as_str()) {return format!("자동 복구 지원 검사 실패 ({code})");}
+        }
+        error("자동 복구 SSH 응답을 검증하지 못했습니다.")
+    }
+}
+fn execute(mut cmd: Command, password: Option<&Password>, timeout: Duration) -> Result<Reply,String> {
+    let mut ask = password.map(|p|Askpass::new(p,&mut cmd)).transpose()?;
+    #[cfg(target_os="windows")] { use std::os::windows::process::CommandExt; cmd.creation_flags(0x08000000); }
+    let mut child=cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|_| error("OpenSSH 실행 실패"))?;
+    let out=child.stdout.take().ok_or("SSH 출력 채널 없음")?;
+    let err=child.stderr.take().ok_or("SSH 오류 채널 없음")?;
+    let reader=|mut pipe: Box<dyn Read+Send>| std::thread::spawn(move || { let mut bytes=Vec::new(); (&mut pipe).take(LIMIT+1).read_to_end(&mut bytes).map(|_|bytes) });
+    let output=reader(Box::new(out)); let errors=reader(Box::new(err));
+    let start=Instant::now();
+    let status=loop {
+        if let Some(ask)=ask.as_mut() {ask.service();}
+        match child.try_wait() {
+            Ok(Some(status))=>break status,
+            Ok(None) if start.elapsed()<timeout=>std::thread::sleep(Duration::from_millis(50)),
+            _=>{let _=child.kill();let _=child.wait();return Err(error("SSH 작업 시간 초과 또는 종료 실패"));}
+        }
+    };
+    let out=output.join().map_err(|_| error("SSH 출력 읽기 실패"))?.map_err(|_| error("SSH 출력 읽기 실패"))?;
+    let err=errors.join().map_err(|_| error("SSH 오류 읽기 실패"))?.map_err(|_| error("SSH 오류 읽기 실패"))?;
+    if out.len()>LIMIT as usize || err.len()>LIMIT as usize { return Err(error("SSH 응답 크기 초과")); }
+    if status.success() && ask.as_ref().is_some_and(|a| !a.sent) {return Err(error("관리자 비밀번호 인증을 확인하지 못했습니다."));}
+    Ok(Reply{status,out,err})
+}
+fn ssh(dir: &WorkDir, command: &str, password: Option<&Password>) -> Result<Reply,String> {
+    let mut cmd=Command::new(system_tool("ssh")?);
+    cmd.current_dir(&dir.0).env_remove(ASK_ADDR).env_remove(ASK_TOKEN).env_remove("SSH_ASKPASS").env_remove("SSH_ASKPASS_REQUIRE").env("LC_ALL","C")
+        .args(["-F","none","-T","-b","192.168.1.100","-o","StrictHostKeyChecking=yes","-o","HostKeyAlgorithms=ssh-ed25519","-o","GlobalKnownHostsFile=none","-o","UserKnownHostsFile=./known_hosts","-o","CheckHostIP=no","-o","UpdateHostKeys=no","-o","IdentitiesOnly=yes","-o","IdentityAgent=none","-o","ClearAllForwardings=yes","-o","PermitLocalCommand=no","-o","ProxyCommand=none","-o","ControlMaster=no","-o","ConnectTimeout=5","-o","ConnectionAttempts=1","-o","NumberOfPasswordPrompts=1","-o","KbdInteractiveAuthentication=no"]);
+    if password.is_some() {cmd.args(["-o","BatchMode=no","-o","PreferredAuthentications=password","-o","PubkeyAuthentication=no","-o","PasswordAuthentication=yes"]);}
+    else {cmd.args(["-o","BatchMode=yes","-o","PreferredAuthentications=publickey","-o","PasswordAuthentication=no","-i","./client"]);}
+    cmd.args([TARGET,command]);
+    execute(cmd,password,COMMAND_TIMEOUT)
+}
+fn wait_peer(session: &FailsafeSession, deadline: Instant) -> Result<(),String> {
+    while Instant::now()<deadline {
+        if session.pilot_peer()? {return Ok(());}
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    Err(error("재부팅 후 선택한 공유기 연결을 확인하지 못했습니다."))
+}
+fn ready(dir: &WorkDir, session: &FailsafeSession, id: &str) -> Result<(),String> {
+    let deadline=Instant::now()+WAIT;
+    let expected=format!("RECOVERY_PILOT_READY schema=1 model=iptime,ax3000sm session={id} root=ro-squashfs overlay=unmounted\n");
+    while Instant::now()<deadline {
+        wait_peer(session,deadline)?;
+        let reply=ssh(dir,&format!("status {id}"),None)?;
+        if reply.exact(&expected) {session.verify()?; return Ok(());}
+        if !reply.transient() {return Err(reply.safe_error());}
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    Err(error("자동 복구 환경 재접속 시간 초과"))
+}
+pub fn run(session: &FailsafeSession, pin: &str, password: &Password, progress: impl Fn(&'static str)) -> Result<(),String> {
+    if !valid_key(pin) {return Err(error("UART에서 확인한 Ed25519 공개키(Base64)를 입력하세요."));}
+    let dir=WorkDir::new()?;
+    fs::write(dir.0.join("known_hosts"),format!("192.168.1.1 ssh-ed25519 {pin}\n")).map_err(|_| error("SSH 호스트 키 저장 실패"))?;
+    let id=random_hex()?;
+    let mut keygen=Command::new(system_tool("ssh-keygen")?);
+    keygen.current_dir(&dir.0).args(["-q","-t","ed25519","-N","","-f","client"]);
+    if !execute(keygen,None,COMMAND_TIMEOUT)?.status.success() {return Err(error("임시 SSH 키 생성 실패"));}
+    let public=fs::read_to_string(dir.0.join("client.pub")).map_err(|_| error("임시 공개키 읽기 실패"))?;
+    let mut fields=public.split_whitespace();
+    if fields.next()!=Some("ssh-ed25519") {return Err(error("임시 키 형식 오류"));}
+    let client=fields.next().filter(|k|valid_key(k)).ok_or("임시 키 형식 오류")?;
+    let support=format!("{SUPPORT}{pin}\n");
+    progress("support");
+    session.verify()?;
+    let reply=ssh(&dir,&format!("{CONTROL} support"),Some(password))?;
+    if !reply.exact(&support) {return Err(reply.safe_error());}
+    session.verify()?;
+    progress("arming");
+    // From here on, an ambiguous error may mean a durable arm request exists.
+    // Never retry arm or fall back to an unauthenticated session automatically.
+    let outcome=(|| {
+        let reply=ssh(&dir,&format!("{CONTROL} arm {id} {client} {pin}"),Some(password))?;
+        if !reply.exact(&format!("RECOVERY_PILOT_ARMED session={id}\n")) {return Err(reply.safe_error());}
+        progress("reconnecting");
+        // Avoid treating the previous normal SSH service as the recovery server.
+        std::thread::sleep(Duration::from_secs(15));
+        ready(&dir,session,&id)?;
+        progress("ready");
+        let reply=ssh(&dir,&format!("cancel {id}"),None)?;
+        if !reply.exact("RECOVERY_PILOT_CANCELLED\n") {return Err(reply.safe_error());}
+        progress("returning");
+        std::thread::sleep(Duration::from_secs(20));
+        let deadline=Instant::now()+WAIT;
+        loop {
+            wait_peer(session,deadline)?;
+            let reply=ssh(&dir,&format!("{CONTROL} support"),Some(password))?;
+            if reply.exact(&support) {session.verify()?;break;}
+            if !reply.transient() {return Err(reply.safe_error());}
+            if Instant::now()>=deadline {return Err(error("정상 부팅 확인 시간 초과"));}
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        Ok(())
+    })();
+    outcome.map_err(|e|format!("{e} 자동 요청을 반복하지 마세요. 전원을 유지하고 최대 5분의 복구 세션 만료 및 정상 부팅을 직접 확인한 후 수동 경로를 사용하세요. 데이터는 삭제하지 않았습니다."))
+}
+
+#[cfg(test)] mod tests {
+    use super::*;
+    #[cfg(unix)]
+    #[test] fn exact_protocol_rejects_extra_output_and_failed_exit() {
+        use std::os::unix::process::ExitStatusExt;
+        let expected="RECOVERY_PILOT_CANCELLED\n";
+        let reply=|status, out: &str, err: &str|Reply{status:ExitStatus::from_raw(status),out:out.as_bytes().to_vec(),err:err.as_bytes().to_vec()};
+        assert!(reply(0,expected,"").exact(expected));
+        assert!(!reply(256,expected,"").exact(expected));
+        assert!(!reply(0,&format!("{expected}extra\n"),"").exact(expected));
+        assert!(reply(256,"","ssh: connect to host 192.168.1.1 port 22: Network is unreachable").transient());
+        assert!(!reply(256,"","Permission denied (publickey).").transient());
+        assert!(!reply(256,"","Host key verification failed.").transient());
+    }
+    #[test] fn one_shot_askpass_rejects_wrong_token() {
+        let password=Password::new("synthetic-test-password".into()).unwrap();
+        let mut command=Command::new("unused");
+        let mut helper=Askpass::new(&password,&mut command).unwrap();
+        let address=helper.listener.local_addr().unwrap();
+        let exchange=|helper: &mut Askpass<'_>, token: String| {
+            let client=std::thread::spawn(move || {
+                let mut stream=TcpStream::connect(address).unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                stream.write_all(token.as_bytes()).unwrap();
+                let mut out=Vec::new(); stream.read_to_end(&mut out).unwrap();out
+            });
+            let deadline=Instant::now()+Duration::from_secs(2);
+            while !client.is_finished() && Instant::now()<deadline {helper.service();std::thread::sleep(Duration::from_millis(10));}
+            client.join().unwrap()
+        };
+        let wrong=if helper.token=="0".repeat(32) {"1".repeat(32)} else {"0".repeat(32)};
+        assert!(exchange(&mut helper,wrong).is_empty());
+        assert!(!helper.sent);
+        let token=helper.token.clone();
+        assert_eq!(exchange(&mut helper,token).as_slice(),b"synthetic-test-password");
+        assert!(helper.sent);
+    }
+    #[test] fn pilot_pin_requires_exact_base64_format() {
+        let key="AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        assert!(valid_key(key));
+        for wrong in ["", "ssh-ed25519", "a;reboot", &format!("{key}\n")] {assert!(!valid_key(wrong));}
+        assert_eq!(random_hex().unwrap().len(),32);
+        assert!(Password::new("bad\npassword".into()).is_err());
+    }
+}

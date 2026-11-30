@@ -133,13 +133,17 @@ fn check_auth_marker()->Result<(),String>{
     let p=auth_marker()?;
     match fs::symlink_metadata(p){Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok(()),_=>Err(err("이전 관리자 권한 요청이 중단되었을 수 있습니다. 인증 창을 모두 닫고 docs/PLATFORMS.md의 복구 절차를 따르세요. 복구 기록은 유지됩니다."))}
 }
-fn auth_command(exe:&str,args:&[&str])->Result<Output,String>{
+fn with_auth_marker<T>(work:impl FnOnce()->Result<T,String>)->Result<T,String>{
     let p=auth_marker()?;
     let mut f=OpenOptions::new().create_new(true).write(true).mode(0o600).open(&p).map_err(|_|err("이전 관리자 권한 요청 확인이 필요합니다."))?;
     f.write_all(b"Authorization may still be running. See docs/PLATFORMS.md.\n").and_then(|_|f.sync_all()).and_then(|_|sync_dir(p.parent().unwrap())).map_err(|_|err("인증 기록 저장 실패"))?;
-    let result=command(exe,args)?;
-    // Only clear after the child has returned. A killed GUI leaves the marker for review.
+    let result=work()?;
+    // Only clear after a completed command result. A killed GUI or ambiguous
+    // worker failure leaves the marker for review.
     fs::remove_file(p).map_err(|_|err("인증 기록 정리 실패"))?;Ok(result)
+}
+fn auth_command(exe:&str,args:&[&str])->Result<Output,String>{
+    with_auth_marker(||command(exe,args))
 }
 // Stable, redacted messages also serve as the diagnostic category boundary.
 const AUTH_CANCELLED: &str = "관리자 인증을 취소했습니다.";
@@ -171,6 +175,10 @@ fn privileged(exe:&str,args:&[&str])->Result<(),String> {
     if unsafe { libc::geteuid() }==0 { return Err(err("GUI를 root로 실행하지 마세요.")); }
     #[cfg(target_os="macos")] {
         if ![IFCONFIG,ARP].contains(&exe) || !args.iter().all(|a|!a.is_empty()&&a.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'.'|b'_'|b'-'|b'/'))) { return Err(err("허용되지 않은 네트워크 명령")); }
+        if crate::mac_pilot_auth::active() {
+            let result=with_auth_marker(||crate::mac_pilot_auth::run(exe,args))?;
+            return mac_auth_result(true,&result);
+        }
         // Quoted fixed tokens only. A fixed shell suffix reports the actual command exit
         // separately from authorization; never return raw stderr or user/network data.
         const SCRIPT:&str=r#"on run argv

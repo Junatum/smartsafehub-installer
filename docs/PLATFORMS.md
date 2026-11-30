@@ -23,6 +23,8 @@ First verify temporary IP application/restoration and ARP discovery in the defau
 
 Do not launch the app with `sudo`. macOS authorization is requested only for IP addition/removal and existing dynamic ARP cache deletion. Canceling authentication fails that command; retain/check recovery state. Restore using the same account. If macOS requests local network access, allow it only for a trusted local build. Do not bypass organizational policies or Gatekeeper. Official .app/DMG packaging, notarization and signing remain outside the current build scope.
 
+The non-destructive automatic Failsafe pilot reuses one macOS AppleScript authorization session for its fixed 192.168.1.100 alias addition, optional scoped ARP refresh, and alias removal. The router password is separate and is never used for macOS authorization. macOS normally caches authentication within one script for five minutes; system policy or expiration may require another prompt. The manual recovery and ordinary installation workflows are unchanged. The existing per-command authorization marker and network journal remain in effect; if a prompt or worker is interrupted, cancel any outstanding prompt and follow the recovery procedure below. Do not run the GUI as root.
+
 ## Linux (Ubuntu 24.04 x64 first; other distributions unverified)
 
 Requires Node.js 24.x, Rust stable, a GUI desktop session, WebKitGTK 4.1 and a working graphical polkit authentication agent. Example Ubuntu setup:

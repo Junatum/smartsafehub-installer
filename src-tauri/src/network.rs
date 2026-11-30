@@ -87,6 +87,14 @@ impl FailsafeSession<'_> {
         }
         Ok(())
     }
+    // Retry only within the same journal and operation lock; a different peer is fatal.
+    pub fn pilot_peer(&self) -> Result<bool,String> {
+        let Ok(status)=backend("failsafe_verify",Some(self.request)) else {return Ok(false);};
+        if !status.pending || !status.supported || !status.elevated {return Err("복구 네트워크 작업 상태가 변경되었습니다.".into());}
+        let Some(mac)=status.peer_mac else {return Ok(false);};
+        if !mac.eq_ignore_ascii_case(&self.peer_mac) || status.boot_source.as_deref()!=Some("192.168.1.100") {return Err("선택한 공유기의 연결 대상이 변경되었습니다.".into());}
+        Ok(true)
+    }
     pub fn restore(&self) -> Result<(),String> {
         if backend("restore",None)?.pending {return Err("Failsafe 임시 IP 복구 기록이 남아 있습니다.".into());}
         Ok(())
@@ -114,6 +122,16 @@ pub fn with_failsafe<T>(req:&Request, work:impl FnOnce(&FailsafeSession)->Result
         if backend("restore",None)?.pending {return Err("복구 기록이 남아 있습니다.".into());}
         Ok(())
     })
+}
+
+/// Only the non-destructive pilot shares the macOS authorization invocation.
+/// The worker is lazy: no prompt until with_failsafe owns the operation lock
+/// and the original network state has been journaled.
+pub fn with_failsafe_pilot<T>(req:&Request, work:impl FnOnce(&FailsafeSession)->Result<T,String>)->Result<T,String> {
+    #[cfg(target_os="macos")]
+    { crate::mac_pilot_auth::scoped(||with_failsafe(req,work)) }
+    #[cfg(not(target_os="macos"))]
+    { with_failsafe(req,work) }
 }
 
 /// Keep the same operation lock from the final native probe through post-ACK settling, restore and observation.

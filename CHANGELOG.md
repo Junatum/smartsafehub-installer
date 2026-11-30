@@ -2,6 +2,25 @@
 
 Historical entries describe the behavior and restrictions at the time of each version. See the current [README](README.md) and [development guide](DEVELOPMENT.md) for current requirements.
 
+## 1.1.9
+
+### Fixes
+- Reuse one macOS administrator authorization session for the automatic Failsafe trial's temporary IP setup, optional ARP refresh, and restoration instead of starting a separate authorization for each operation.
+- Keep the router password separate and preserve the network recovery journal and manual recovery path.
+
+### Tests
+- Cover the pilot-only authorization scope, fixed network command allowlist, and retained recovery records on ambiguous authorization failures.
+
+## 1.1.8
+
+### Improvements
+- Add a non-destructive automatic Failsafe trial to the AX3000SM restore screen, using a verified Ed25519 host key, administrator password and a temporary SSH key.
+- Reuse the existing network journal and lock, check the exact ROM protocol, reconnect after reboot, cancel the pilot and verify normal boot before restoring PC networking.
+- Keep the manual WPS path and its separate data-deletion approval unchanged. The automatic trial cannot authorize an OEM restore or write firmware.
+
+### Tests
+- Add pilot protocol, credential handling, UI isolation and command boundary regression coverage. Hardware validation remains required.
+
 ## 1.1.7
 
 ### Improvements

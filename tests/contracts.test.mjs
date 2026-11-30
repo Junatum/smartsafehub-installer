@@ -5,7 +5,7 @@ import {demoDevices} from '../src/model.ts';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 test('native app exposes bounded network commands and local assets',()=>{
  const main=read('src-tauri/src/main.rs');
- assert.match(main,/generate_handler!\[list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, boot_recheck, diagnostics_save, local_factory_prepare\]/);
+ assert.match(main,/generate_handler!\[list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, boot_recheck, diagnostics_save, local_factory_prepare, recovery_pilot_test\]/);
  const config=JSON.parse(read('src-tauri/tauri.conf.json'));
  assert.equal(config.bundle.active,false);assert.equal(config.build.frontendDist,'../dist');assert.ok(config.app.security.csp.includes("script-src 'self'"));
  assert.deepEqual(JSON.parse(read('src-tauri/capabilities/main.json')).permissions,['core:default']);
