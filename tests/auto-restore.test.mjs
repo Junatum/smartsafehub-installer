@@ -22,3 +22,19 @@ test('automatic preparation reuses native locked cache and one-use receipt; rend
  assert.ok(a.indexOf('session.restore()')<a.indexOf('entry.receipt=Some(StockReceipt'));
  assert.match(ui,/invoke<[^\n]+>\('stock_prepare_auto'/);assert.match(ui,/stock&&\(!stockPrepared\|\|!stockDirectBoot\)/);
 });
+
+test('approved restore retains both network checks and exactly one destructive request',()=>{
+ const p=read('src-tauri/src/recovery_pilot.rs'),n=read('src-tauri/src/network.rs');
+ const mode=p.slice(p.indexOf('pub fn run_restore'),p.indexOf('fn run_mode'));
+ const checks=[...mode.matchAll(/session\.verify\(\)\.map_err/g)].map(m=>m.index);
+ assert.equal(checks.length,3);
+ assert.ok(mode.indexOf('approve(&inspected)')<checks[0]);
+ assert.ok(checks[0]<mode.indexOf('status {id}'));
+ assert.ok(mode.indexOf('status {id}')<checks[1]);
+ assert.ok(checks[1]<mode.indexOf('mark_attempted()?'));
+ assert.ok(mode.indexOf('prepare {id} {minimum}')<checks[2]);
+ const verify=n.slice(n.indexOf('pub fn verify(&self)'),n.indexOf('pub fn pilot_peer'));
+ assert.match(verify,/verify_failsafe_attempts/);
+ assert.match(verify,/backend\("failsafe_verify",Some\(self.request\)\)/);
+ assert.doesNotMatch(verify,/failsafe_apply|failsafe_probe|prepare|arm-restore/);
+});

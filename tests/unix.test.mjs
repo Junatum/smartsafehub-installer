@@ -37,7 +37,7 @@ test('recovery uses scoped dynamic ARP and explicit source route; boot remains r
  assert.match(clear,/vec!\["-d",target\]/);assert.match(clear,/if entry.scoped \{args.extend_from_slice\(&\["ifscope",name\]\)/);assert.match(clear,/if e\.as_str\(\)!=COMMAND_FAILED/);assert.match(clear,/mac_entry\(&snapshot\(\)\?,name,target\)\?\.is_some_and\(\|entry\|entry.mac.is_some\(\)\)/);
  assert.match(p,/fresh&&neighbor\(n,target\)\?\.is_some/);assert.match(u,/"-j","route","get",&target,"from",&source/);
  const b=u.slice(u.indexOf('"boot"=>{'),u.indexOf('_=>return Err',u.indexOf('"boot"=>{')));
- assert.match(b,/peer\(n,source,BOOT,false\)/);assert.doesNotMatch(b,/alias\(|privileged\(/);
+ assert.match(b,/peer\(n,source,BOOT,false,false\)/);assert.doesNotMatch(b,/alias\(|privileged\(/);
 });
 test('운영체제 전용 도구는 해당 플랫폼에서만 컴파일하고 파서의 교차 플랫폼 테스트는 유지한다',()=>{
  const groups=[

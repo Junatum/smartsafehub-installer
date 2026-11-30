@@ -81,11 +81,12 @@ fn probe_attempts(attempts:usize,mut probe:impl FnMut(usize)->Result<Status,Stri
 pub struct FailsafeSession<'a> { request: &'a Request, pub source: std::net::Ipv4Addr, pub peer_mac: String }
 impl FailsafeSession<'_> {
     pub fn verify(&self) -> Result<(),String> {
-        let (source,mac)=failsafe_target(self.request,"failsafe_verify")?;
-        if source!=self.source || !mac.eq_ignore_ascii_case(&self.peer_mac) {
-            return Err("Failsafe 연결이 변경되었습니다. 복원 결과를 직접 확인하세요.".into());
-        }
-        Ok(())
+        // macOS may briefly lack a resolved neighbor after reboot or approval.
+        // Poll only the read-only verifier, never the SSH command or deletion.
+        let attempts=if cfg!(target_os="macos") {5} else {1};
+        verify_failsafe_attempts(self.source,&self.peer_mac,attempts,
+            || backend("failsafe_verify",Some(self.request)),
+            || std::thread::sleep(std::time::Duration::from_millis(750)))
     }
     // Retry only within the same journal and operation lock; a different peer is fatal.
     pub fn pilot_peer(&self) -> Result<bool,String> {
@@ -99,6 +100,25 @@ impl FailsafeSession<'_> {
         if backend("restore",None)?.pending {return Err("Failsafe 임시 IP 복구 기록이 남아 있습니다.".into());}
         Ok(())
     }
+}
+// A missing neighbor is transient only while the same authorized transaction
+// remains valid. Never retry backend errors or contradictory identity evidence.
+fn verify_failsafe_attempts(source:std::net::Ipv4Addr,expected_mac:&str,attempts:usize,
+    mut probe:impl FnMut()->Result<Status,String>,mut pause:impl FnMut())->Result<(),String>{
+    let source=source.to_string();
+    for attempt in 0..attempts {
+        let status=probe()?;
+        if !status.pending || !status.supported || !status.elevated {
+            return Err("복구 네트워크 작업 상태가 변경되었습니다.".into());
+        }
+        match (status.peer_mac.as_deref(),status.boot_source.as_deref()) {
+            (Some(mac),Some(ip)) if mac.eq_ignore_ascii_case(expected_mac) && ip==source.as_str()=>return Ok(()),
+            (None,None)=>{},
+            _=>return Err("Failsafe 연결 대상 또는 임시 IP가 변경되었습니다. 복원 결과를 직접 확인하세요.".into()),
+        }
+        if attempt+1<attempts {pause();}
+    }
+    Err("선택한 유선 어댑터에서 Failsafe 대상 MAC을 다시 확인하지 못했습니다 (ARP 응답 없음).".into())
 }
 fn failsafe_target(req:&Request, op:&str)->Result<(std::net::Ipv4Addr,String),String> {
     let s=backend(op,Some(req))?;
@@ -303,6 +323,25 @@ mod tests {
         let mut calls=0;
         assert_eq!(probe_attempts(5,|_|{calls+=1;Err("authorization cancelled".into())},||panic!("must not retry")).unwrap_err(),"authorization cancelled");assert_eq!(calls,1);
         let result=probe_attempts(5,|_|{let mut s=status(None);s.pending=false;Ok(s)},||panic!("must not retry without a journal")).unwrap();assert!(!result.pending);
+    }
+    #[test] fn failsafe_verify_retries_only_missing_neighbor_and_requires_same_identity(){
+        let source=std::net::Ipv4Addr::new(192,168,1,100);
+        let mac="02-11-22-33-44-55";
+        let missing=||Status{pending:true,supported:true,elevated:true,peer_mac:None,boot_source:None};
+        let found=||Status{peer_mac:Some(mac.into()),boot_source:Some(source.to_string()),..missing()};
+        let mut calls=0;let mut pauses=0;
+        assert!(verify_failsafe_attempts(source,mac,5,||{calls+=1;Ok(if calls==3 {found()} else {missing()})},||pauses+=1).is_ok());
+        assert_eq!((calls,pauses),(3,2));
+        let mut calls=0;let mut pauses=0;
+        assert!(verify_failsafe_attempts(source,mac,5,||{calls+=1;Ok(missing())},||pauses+=1).unwrap_err().contains("ARP"));
+        assert_eq!((calls,pauses),(5,4));
+        for status in [Status{pending:false,..missing()},Status{supported:false,..missing()},Status{elevated:false,..missing()},
+            Status{peer_mac:Some("02-11-22-33-44-56".into()),..found()},Status{boot_source:Some("192.168.1.101".into()),..found()},
+            Status{boot_source:Some(source.to_string()),..missing()},Status{boot_source:None,..found()}] {
+            let mut status=Some(status);
+            assert!(verify_failsafe_attempts(source,mac,5,||Ok(status.take().expect("must not retry")),||panic!("must not retry")).is_err());
+        }
+        assert_eq!(verify_failsafe_attempts(source,mac,5,||Err("route changed".into()),||panic!("must not retry")).unwrap_err(),"route changed");
     }
     #[test] fn reject_invalid_requests() {
         let mut r = Request { model:"iptime-ax3000sm".into(), index:4, guid:"11111111-2222-3333-4444-555555555555".into(), mac:"00-11-22-33-44-55".into() };

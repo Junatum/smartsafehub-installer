@@ -30,7 +30,8 @@ test('macOS discovery clears only once per attempt and final transfer still requ
  assert.match(n,/recovery_peer_matches\(&s, expected_mac\)/);
  assert.match(u,/if entry.mac.is_none\(\)\{return Ok\(\(\)\);\}/);
  assert.match(u,/matches!\(op,"probe"\|"failsafe_probe"\)/);
- assert.match(u,/let strict_route=fresh\|\|target==REMOTE/);
+ assert.match(u,/let strict_route=fresh\|\|require_route\|\|target==REMOTE/);
+ assert.match(u,/peer\(n,local,remote,matches!\(op,"probe"\|"failsafe_probe"\),op=="failsafe_verify"\)/);
  assert.match(u,/if !local_alias_for\(n,local\)\?/);
 });
 test('failed discovery does not discard the active session or trigger a second privileged operation',()=>{

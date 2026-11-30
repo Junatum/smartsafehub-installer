@@ -196,10 +196,10 @@ pub fn run_restore(session: &FailsafeSession, pin: &str, password: &Password, mi
         progress("approval");
         if !approve(&inspected)? {return Ok(None);}
         // Same pinned host, session key, peer and ROM mode after user approval.
-        session.verify()?;
+        session.verify().map_err(|e|format!("삭제 승인 직후 네트워크 확인: {e}"))?;
         let status=ssh(dir,&format!("status {id}"),None)?;
         if !status.exact(&format!("RECOVERY_PILOT_READY schema=1 model=iptime,ax3000sm session={id} root=ro-squashfs overlay=unmounted\n")) {return Err(status.safe_error());}
-        session.verify()?;
+        session.verify().map_err(|e|format!("삭제 명령 직전 네트워크 확인: {e}"))?;
         mark_attempted()?;
         progress("preparing");
         // Exactly one destructive request; never retry or send cancel afterwards.
@@ -207,7 +207,7 @@ pub fn run_restore(session: &FailsafeSession, pin: &str, password: &Password, mi
         if !reply.status.success() {return Err(reply.safe_error());}
         let prepared=crate::oem_recovery::parse_prepared(&reply.out,minimum)?;
         if prepared.boot_mac!=inspected.boot_mac || prepared.released_pebs!=inspected.released_pebs || prepared.available_pebs<inspected.available_pebs {return Err(error("복원 준비 결과가 사전 검사와 다릅니다."));}
-        session.verify()?;
+        session.verify().map_err(|e|format!("삭제 결과 수신 후 네트워크 확인: {e}"))?;
         Ok(Some(prepared))
     })
 }

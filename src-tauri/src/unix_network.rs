@@ -358,10 +358,10 @@ fn ping(n:&Nic,source:Ipv4Addr,target:Ipv4Addr)->Result<bool,String>{
     let o=o.map_err(|_|err(PROBE_PING_FAILED))?;
     ping_result(o.status.code(),&o.stderr,cfg!(target_os="macos"))
 }
-fn peer(n:&Nic,source:Ipv4Addr,target:Ipv4Addr,fresh:bool)->Result<Option<String>,String>{
+fn peer(n:&Nic,source:Ipv4Addr,target:Ipv4Addr,fresh:bool,require_route:bool)->Result<Option<String>,String>{
     // A fresh probe must actually invalidate the old neighbor before any
     // read-only retry can use a later response. Fail closed on route changes.
-    let strict_route=fresh||target==REMOTE;
+    let strict_route=fresh||require_route||target==REMOTE;
     if !route_ok(n,source,target)?{return if strict_route {Err(err("복구 대상의 유선 경로를 확인하지 못했습니다."))} else {Ok(None)};}
     // A cached entry is insufficient for recovery. Clear only the exact entry.
     #[cfg(target_os="macos")]
@@ -401,14 +401,14 @@ pub fn backend(op:&str,req:Option<&Request>)->Result<Status,String>{
             let j=journal()?.ok_or("임시 IP를 먼저 적용하세요.")?;
             if j.failsafe!=failsafe||j.request!=*r||j.name!=n.name||n.addresses.iter().filter(|a|a.ip!=local).any(|a|!original_safe_for(a,cfg!(target_os="macos"),local))||all.iter().filter(|x|x.name!=n.name).any(|x|x.addresses.iter().any(|a|overlaps(a,local))){return Err(err("복구 대상 주소 또는 어댑터가 변경되었습니다. Wi-Fi/VPN 등 충돌 연결을 확인하세요."));}
             if !local_alias_for(n,local)?{return Err(err("전원 재연결 후 임시 IP를 찾지 못했습니다. 기존 PC 설정 복원 후 임시 IP를 다시 적용하세요."));}
-            s.peer_mac=peer(n,local,remote,matches!(op,"probe"|"failsafe_probe"))?;
+            s.peer_mac=peer(n,local,remote,matches!(op,"probe"|"failsafe_probe"),op=="failsafe_verify")?;
             if failsafe&&s.peer_mac.is_some(){s.boot_source=Some(local.to_string());}
         },
         "boot"=>{
             if s.pending{return Ok(s);}
             let sources:Vec<_>=n.addresses.iter().filter(|a|a.ip!=BOOT&&contains(a,BOOT)&&a.ip.octets()[..3]==BOOT.octets()[..3]).collect();
             if sources.len()!=1||all.iter().filter(|x|x.name!=n.name).any(|x|x.addresses.iter().any(|a|overlaps(a,BOOT))){return Ok(s);}
-            let source=sources[0].ip; s.peer_mac=peer(n,source,BOOT,false)?;if s.peer_mac.is_some(){s.boot_source=Some(source.to_string());}
+            let source=sources[0].ip; s.peer_mac=peer(n,source,BOOT,false,false)?;if s.peer_mac.is_some(){s.boot_source=Some(source.to_string());}
         },
         _=>return Err(err("지원하지 않는 네트워크 작업")),
     } Ok(s)
