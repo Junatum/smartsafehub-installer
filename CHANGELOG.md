@@ -2,6 +2,15 @@
 
 Historical entries describe the behavior and restrictions at the time of each version. See the current [README](README.md) and [development guide](DEVELOPMENT.md) for current requirements.
 
+## 1.1.1
+
+### Improvements
+- Match vertical and horizontal window and main panel padding, with compact spacing for smaller windows.
+- Separate transfer stage labels, markers and status text and increase the gap between columns.
+
+### Tests
+- Verify layout spacing and status separation in native and simulation progress views, and keep application version metadata consistent.
+
 ## 1.1.0
 
 ### Improvements
