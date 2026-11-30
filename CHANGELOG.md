@@ -2,6 +2,16 @@
 
 Historical entries describe the behavior and restrictions at the time of each version. See the current [README](README.md) and [development guide](DEVELOPMENT.md) for current requirements.
 
+## 1.1.5
+
+### Improvements
+- Guide AX3000SM users through LAN1 isolation, power cycling and the short WPS press separately from the U-Boot RESET procedure.
+- Optionally alert on the OpenWrt boot-time UDP hint with a visual prompt and sound; retain manual LED guidance when the signal is missed.
+- Verify Failsafe over SSH without deleting data before offering the separate, explicitly confirmed space reclamation action.
+
+### Tests
+- Cover the fixed read-only SSH entry point, exact UDP hint matching, and independent destructive-action gates.
+
 ## 1.1.4
 
 ### Fixes

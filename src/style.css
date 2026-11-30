@@ -96,3 +96,7 @@ main{padding:22px}h1{font-size:24px;margin-bottom:4px}p{line-height:1.4;margin:5
  .shell:has(.recovery-guide,.result-columns,.finish,.stock-file){padding:16px}
  .wizard-content:has(.recovery-guide,.result-columns,.finish,.stock-file)>main{padding:14px}
 }
+
+/* OpenWrt Failsafe is distinct from the later U-Boot RESET guide. */
+.failsafe-guide .failsafe-connection{display:flex;align-items:center;gap:8px;justify-content:center;margin:8px 0;flex-wrap:wrap}.failsafe-connection>span:not(.failsafe-wire){border:1px solid currentColor;border-radius:6px;padding:5px 10px;font-size:13px;font-weight:600}.failsafe-wire{height:2px;width:45px;background:currentColor;opacity:.65}.failsafe-instructions{display:grid;gap:5px;margin:8px 0}.failsafe-instructions>div{display:flex;align-items:flex-start;gap:8px}.failsafe-instructions b{border:1px solid currentColor;border-radius:50%;width:20px;height:20px;flex:none;text-align:center;line-height:18px;font-size:12px}.failsafe-cue{border:1px solid currentColor;border-radius:8px;padding:10px;margin:8px 0;font-weight:600}.failsafe-press{background:#fff0db;color:#805018;border-color:#d5aa70;font-size:18px}.failsafe-success{font-weight:700;color:#185e52}.failsafe-guide .website-actions{margin:6px 0}.failsafe-guide .muted{font-size:13px}
+@media(prefers-color-scheme:dark){.failsafe-press{background:#493727;color:#ffddac}.failsafe-success{color:#a3e8d7}}

@@ -138,16 +138,26 @@ recovery_boot_mac() (
     printf '%s\n' "$mac" | tr 'a-f:' 'A-F-'
 )
 
-# Only a numeric transport-space bound is supplied by the native installer.
-# No user-provided shell, file path or model reaches this script.
-recovery_entry() {
-    [ "$#" -eq 1 ] && recovery_uint "$1" && [ "$1" -gt 0 ] && [ "$1" -le 880 ] || return 1
+recovery_verify_state() {
     [ "$(id -u)" = 0 ] && [ -f /tmp/failsafe ] &&
         [ "$(cat /tmp/sysinfo/board_name)" = iptime,ax3000sm ] &&
         tr '\000' '\n' < /proc/device-tree/compatible | grep -qx 'iptime,ax3000sm' || {
         recovery_error NOT_AX3000SM_FAILSAFE; return 1;
     }
     recovery_mount_safe /proc || { recovery_error OVERLAY_OR_ROOT_UNSAFE; return 1; }
+}
+
+# Read-only entry: no lock, sync, environment read, or volume deletion.
+recovery_verify_entry() {
+    recovery_verify_state || return 1
+    printf 'FAILSAFE_READY\n'
+}
+
+# Only a numeric transport-space bound is supplied by the native installer.
+# No user-provided shell, file path or model reaches this script.
+recovery_entry() {
+    [ "$#" -eq 1 ] && recovery_uint "$1" && [ "$1" -gt 0 ] && [ "$1" -le 880 ] || return 1
+    recovery_verify_state || return 1
     [ -c /dev/ubi0 ] || { recovery_error UBI_DEVICE_MISSING; return 1; }
     # Only tools already available in the read-only firmware. No downloads or installs.
     recovery_tool=''

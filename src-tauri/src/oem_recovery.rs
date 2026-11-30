@@ -53,11 +53,24 @@ impl TempDir {
 impl Drop for TempDir { fn drop(&mut self) { let _=fs::remove_dir_all(&self.0); } }
 
 pub fn prepare(source: Ipv4Addr, size: usize) -> Result<Prepared,String> {
+    let minimum=required_pebs(size);
+    let stdout=run_ssh(source, Some(minimum))?;
+    parse_prepared(&stdout,minimum)
+}
+
+pub fn verify_failsafe(source: Ipv4Addr) -> Result<(),String> {
+    let stdout=run_ssh(source,None).map_err(|e| if e==unknown() { "Failsafe SSH에 연결하거나 상태를 확인하지 못했습니다. LAN1, LED, OpenSSH를 확인하고 다시 시도하세요. 데이터를 삭제하지 않았습니다.".into() } else { e })?;
+    if stdout == b"FAILSAFE_READY\n" { Ok(()) } else { Err("Failsafe 상태 응답을 확인하지 못했습니다. 데이터를 삭제하지 않았습니다.".into()) }
+}
+
+// Only fixed entry points; the read-only probe never calls recovery_entry.
+fn run_ssh(source: Ipv4Addr, minimum: Option<u32>) -> Result<Vec<u8>,String> {
     let octets=source.octets();
     if octets[..3] != [192,168,1] || !(2..=254).contains(&octets[3]) { return Err("Failsafe용 PC 주소를 확인하세요.".into()); }
     let ssh=ssh_path().ok_or("시스템 OpenSSH 클라이언트가 없습니다. 설치한 후 다시 진행하세요.")?;
     let dir=TempDir::create()?;
-    let minimum=required_pebs(size);
+    let argument=minimum.map(|n|n.to_string()).unwrap_or_default();
+    let entry: &'static [u8]=if minimum.is_some() { b"\nrecovery_entry \"$@\"\n" } else { b"\nrecovery_verify_entry\n" };
     // Fixed local system binary, no user ssh config, passwords, agent, private keys,
     // forwarding, proxy, local commands, arbitrary destinations or persistent host keys.
     // OpenWrt generates a fresh host key for each failsafe boot. TOFU here is restricted
@@ -70,7 +83,7 @@ pub fn prepare(source: Ipv4Addr, size: usize) -> Result<Prepared,String> {
         "-o","GlobalKnownHostsFile=none","-o","UserKnownHostsFile=./known_hosts",
         "-o","StrictHostKeyChecking=accept-new","-o","CheckHostIP=no","-o","UpdateHostKeys=no",
         "-o","ConnectTimeout=5","-o","ConnectionAttempts=1","-o","ServerAliveInterval=3","-o","ServerAliveCountMax=2",
-        "-o","LogLevel=ERROR","root@192.168.1.1","sh -s --", &minimum.to_string()]);
+        "-o","LogLevel=ERROR","root@192.168.1.1","sh -s --", &argument]);
     #[cfg(target_os="windows")] { use std::os::windows::process::CommandExt; cmd.creation_flags(0x08000000); }
     let mut child=cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|_|unknown())?;
     // Bounded drain on independent readers; never expose raw SSH/remote output in diagnostics.
@@ -79,12 +92,13 @@ pub fn prepare(source: Ipv4Addr, size: usize) -> Result<Prepared,String> {
     let out=std::thread::spawn(move || {let mut bytes=Vec::new(); stdout.take(MAX_REPLY+1).read_to_end(&mut bytes).map(|_|bytes)});
     let err=std::thread::spawn(move || {let mut bytes=Vec::new(); stderr.take(MAX_REPLY+1).read_to_end(&mut bytes).map(|_|bytes)});
     let mut input=child.stdin.take().ok_or_else(unknown)?;
-    let writer=std::thread::spawn(move || input.write_all(SCRIPT.as_bytes()).and_then(|_|input.write_all(b"\nrecovery_entry \"$@\"\n")));
+    let writer=std::thread::spawn(move || input.write_all(SCRIPT.as_bytes()).and_then(|_|input.write_all(entry)));
+    let deadline=if minimum.is_some() {DEADLINE} else {Duration::from_secs(20)};
     let start=Instant::now();
     let status=loop {
         match child.try_wait() {
             Ok(Some(status))=>break status,
-            Ok(None) if start.elapsed()<DEADLINE=>std::thread::sleep(Duration::from_millis(100)),
+            Ok(None) if start.elapsed()<deadline=>std::thread::sleep(Duration::from_millis(100)),
             _=>{let _=child.kill();let _=child.wait();return Err(unknown());}
         }
     };
@@ -107,7 +121,7 @@ pub fn prepare(source: Ipv4Addr, size: usize) -> Result<Prepared,String> {
         ] { if error.lines().any(|line|line==format!("ERROR: {code}")) {return Err(message.into());} }
         return Err(unknown());
     }
-    parse_prepared(&stdout,minimum)
+    Ok(stdout)
 }
 
 #[cfg(test)] mod tests {

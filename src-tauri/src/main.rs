@@ -5,6 +5,7 @@ mod firmware;
 mod boot;
 mod diagnostics;
 mod oem_recovery;
+mod failsafe_hint;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod unix_network;
 use tauri::Emitter;
@@ -58,6 +59,20 @@ async fn stock_prepare(window: tauri::WebviewWindow, code: String, confirmed: bo
                 .transpose()
         })
     }).await.map_err(|_|"펌웨어 파일 선택 작업이 중단되었습니다.".to_string())?
+}
+#[tauri::command]
+async fn stock_verify_failsafe(request: network::Request, isolated: bool) -> Result<(),String> {
+    if !isolated || request.model!=oem_recovery::MODEL || !transfer_enabled(&request.model) {return Err("AX3000SM과 LAN1 직결을 확인하세요.".into());}
+    tauri::async_runtime::spawn_blocking(move || network::with_failsafe(&request,|session| {
+        oem_recovery::verify_failsafe(session.source)?;
+        session.verify()?;
+        session.restore()
+    })).await.map_err(|_|"Failsafe 확인 작업이 중단되었습니다. PC 네트워크 상태를 확인하세요.".to_string())?
+}
+#[tauri::command]
+async fn failsafe_window_hint(isolated: bool) -> Result<bool,String> {
+    if !isolated {return Err("LAN1 직결 및 다른 네트워크 분리를 확인하세요.".into());}
+    tauri::async_runtime::spawn_blocking(failsafe_hint::wait).await.map_err(|_|"부팅 신호 감지가 중단되었습니다.".to_string())?
 }
 #[tauri::command]
 async fn stock_prepare_recovery(request: network::Request, confirmed: bool) -> Result<oem_recovery::Prepared,String> {
@@ -200,7 +215,7 @@ fn main() {
     let _instance = network::instance_lock().expect("Another installer is running or the recovery directory is inaccessible");
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, boot_recheck, diagnostics_save])
+        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, boot_recheck, diagnostics_save])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
