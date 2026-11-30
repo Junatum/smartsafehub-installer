@@ -5,10 +5,15 @@ Historical entries describe the behavior and restrictions at the time of each ve
 ## 1.1.0
 
 ### Added
-- Add a separate official firmware restore workflow for AX3000SM and AX3000SE using a user-selected local image, with explicit brick-risk consent and manual boot confirmation.
+- Add a separate official firmware restore workflow for AX3000SM (engineering preview) using a user-selected local image, with explicit brick-risk consent and manual boot confirmation.
 - Keep OEM file bytes separate from verified SmartSafeHub installation images; do not download or authenticate OEM images.
 
+### Fixes
+- Require OpenWrt Failsafe space preparation before OEM TFTP; reclaim only the unmounted `rootfs_data` volume, verify available space, and require a matching one-use native receipt.
+- Temporarily disable AX3000SE OEM restoration pending hardware validation; keep SmartSafeHub installation unchanged.
+
 ### Tests
+- Exercise UBI preparation against isolated filesystem fixtures and reject unsafe layouts, active overlays and failed postchecks.
 - Cover local image transport limits, consent, model binding, expiry and manual restore confirmation.
 
 ## 1.0.3

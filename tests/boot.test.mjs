@@ -19,7 +19,7 @@ test('post-ACK processing stays inside network operation and restores before pro
  assert.ok(m.indexOf('network::with_recovery')<m.indexOf('boot::complete(session'));
  assert.ok(m.indexOf('if let Err(e) = transfer_result')<m.indexOf('boot::complete(session'));
  assert.ok(m.indexOf('boot::settle("failure_settling"')<m.indexOf('return Err(format!("TFTP'));
- assert.ok(n.indexOf('check_session(req)?',n.indexOf('pub fn with_recovery'))<n.indexOf('finish_recovery(||'));
+ assert.ok(n.indexOf('check_session(req)?',n.indexOf('pub fn with_recovery'))<n.indexOf('finish_recovery(||',n.indexOf('pub fn with_recovery')));
  assert.ok(b.indexOf('boot::SETTLE')<b.indexOf('session.restore()'));
  assert.ok(b.indexOf('session.restore()')<b.indexOf('session.boot_source(mac)'));
  assert.match(b,/consecutive>=2/);assert.match(b,/s==source/);assert.match(n,/OPERATION\.try_lock\(\)/);

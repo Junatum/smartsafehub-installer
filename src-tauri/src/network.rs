@@ -59,6 +59,46 @@ pub fn probe(req: &Request) -> Result<Status,String> {
     }
     unreachable!()
 }
+/// A distinct, journaled 192.168.1.100 transaction before the ordinary
+/// 192.168.0.100 bootloader transaction. Never mix their probes or journals.
+pub struct FailsafeSession<'a> { request: &'a Request, pub source: std::net::Ipv4Addr, pub peer_mac: String }
+impl FailsafeSession<'_> {
+    pub fn verify(&self) -> Result<(),String> {
+        let (source,mac)=failsafe_target(self.request,"failsafe_verify")?;
+        if source!=self.source || !mac.eq_ignore_ascii_case(&self.peer_mac) {
+            return Err("Failsafe 연결이 변경되었습니다. 복원 결과를 직접 확인하세요.".into());
+        }
+        Ok(())
+    }
+    pub fn restore(&self) -> Result<(),String> {
+        if backend("restore",None)?.pending {return Err("Failsafe 임시 IP 복구 기록이 남아 있습니다.".into());}
+        Ok(())
+    }
+}
+fn failsafe_target(req:&Request, op:&str)->Result<(std::net::Ipv4Addr,String),String> {
+    let s=backend(op,Some(req))?;
+    if !s.pending || !s.supported || !s.elevated || s.boot_source.as_deref()!=Some("192.168.1.100") {
+        return Err("선택한 유선 어댑터에서 Failsafe 주소를 확인하지 못했습니다. 연결과 LED 상태를 확인하세요.".into());
+    }
+    let mac=s.peer_mac.filter(|m|m.len()==17 && m.bytes().enumerate().all(|(i,b)|if i%3==2 {b==b'-'} else {b.is_ascii_hexdigit()})).ok_or("Failsafe 대상 MAC을 확인하지 못했습니다.")?;
+    Ok((std::net::Ipv4Addr::new(192,168,1,100),mac))
+}
+pub fn with_failsafe<T>(req:&Request, work:impl FnOnce(&FailsafeSession)->Result<T,String>)->Result<T,String> {
+    if !req.valid() || req.model!=crate::oem_recovery::MODEL {return Err("지원하지 않는 복원 모델 또는 어댑터입니다.".into());}
+    let _guard=OPERATION.try_lock().map_err(|_|"다른 네트워크 작업이 진행 중입니다.")?;
+    if CLOSING.load(Ordering::SeqCst) {return Err("프로그램 종료 중입니다.".into());}
+    if backend("status",None)?.pending {return Err("이전 네트워크 설정을 먼저 복원하세요.".into());}
+    backend("failsafe_apply",Some(req))?;
+    // A failed peer check or SSH command restores only this transaction.
+    finish_recovery(|| {
+        let (source,peer_mac)=failsafe_target(req,"failsafe_probe")?;
+        work(&FailsafeSession{request:req,source,peer_mac})
+    },|| {},|| {
+        if backend("restore",None)?.pending {return Err("복구 기록이 남아 있습니다.".into());}
+        Ok(())
+    })
+}
+
 /// Keep the same operation lock from the final native probe through post-ACK settling, restore and observation.
 /// Restore/apply cannot run concurrently with transfer.
 pub fn with_recovery<T>(req: &Request, expected_mac: &str, work: impl FnOnce(&RecoverySession)->Result<T,String>, on_failure_restore: impl FnOnce()) -> Result<T,String> {

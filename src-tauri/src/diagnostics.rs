@@ -12,7 +12,7 @@ enum Code {
     RecoveryRevalidateStart,TransferIoStart,TransferNotStarted,RecoveryRevalidateFailed,TransferPrepareFailed,TransferIoFailed,TransferOutcomeUnknown,
     AuthorizationCancelled,AuthorizationFailed,AuthorizationUnknown,NetworkCommandFailed,ArpRefreshFailed,
     BootSettling,BootRestoring,BootChecking,BootFailureSettling,BootFailureRestoring,
-    WebReady,WebUnconfirmed,IdentityMatch,IdentityMismatch,IdentityUnavailable,StockManualRequired,StockManualConfirmed,Finish,
+    WebReady,WebUnconfirmed,IdentityMatch,IdentityMismatch,IdentityUnavailable,StockRecoveryPrepareStart,StockRecoveryPrepared,StockRecoveryPrepareFailed,StockManualRequired,StockManualConfirmed,Finish,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]

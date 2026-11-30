@@ -4,6 +4,7 @@ mod network;
 mod firmware;
 mod boot;
 mod diagnostics;
+mod oem_recovery;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod unix_network;
 use tauri::Emitter;
@@ -47,6 +48,11 @@ fn stock_prepare(request: tauri::ipc::Request<'_>) -> Result<installer_engine::f
     firmware::prepare_stock(code,bytes,confirmed)
 }
 #[tauri::command]
+async fn stock_prepare_recovery(request: network::Request, confirmed: bool) -> Result<oem_recovery::Prepared,String> {
+    if !confirmed || request.model!=oem_recovery::MODEL || !transfer_enabled(&request.model) {return Err("AX3000SM과 데이터 삭제 동의를 확인하세요.".into());}
+    tauri::async_runtime::spawn_blocking(move || network::with_failsafe(&request,|session|firmware::prepare_stock_recovery(&request,session))).await.map_err(|_|"복원 준비 작업 결과를 확인하지 못했습니다. 전원을 유지하고 상태를 점검하세요.".to_string())?
+}
+#[tauri::command]
 fn firmware_clear() -> Result<(), String> { boot::clear()?; firmware::clear() }
 fn transfer_enabled(code: &str) -> bool {
     cfg!(any(target_os = "windows", target_os = "macos", target_os = "linux")) && installer_engine::recovery::transfer_allowed(code)
@@ -79,7 +85,7 @@ impl TransferFailure {
     }
 }
 #[tauri::command]
-async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, expected_mac: String, confirmed: bool, restore_stock: Option<bool>) -> Result<boot::Report,TransferFailure> {
+async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, expected_mac: String, confirmed: bool, restore_stock: Option<bool>, stock_direct_boot: Option<bool>) -> Result<boot::Report,TransferFailure> {
     if !confirmed || !transfer_enabled(&request.model) { return Err(TransferFailure::new("지원되지 않는 기기 또는 환경이거나 설치 확인이 필요합니다.".into(),TransferPhase::Preparing)); }
     tauri::async_runtime::spawn_blocking(move || {
         let mut phase=TransferPhase::Revalidating;
@@ -88,7 +94,7 @@ async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, exp
         phase=TransferPhase::Preparing;
         boot::clear()?;
         let (image,stock)=if restore_stock==Some(true) {
-            (None,Some(firmware::take_stock(&request.model)?))
+            (None,Some(firmware::take_stock(&request,&expected_mac,stock_direct_boot==Some(true))?))
         } else {(Some(firmware::take_for_transfer(&request.model)?),None)};
         let info=match (&image,&stock) {
             (Some(image),None)=>image.info(),
@@ -161,7 +167,7 @@ fn main() {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     let _instance = network::instance_lock().expect("Another installer is running or the recovery directory is inaccessible");
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, firmware_clear, recovery_probe, recovery_transfer, boot_open, boot_recheck, diagnostics_save])
+        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, boot_recheck, diagnostics_save])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::{fs::{self, File, OpenOptions}, io::{self, Write}, net::Ipv4Addr, os::unix::{fs::{OpenOptionsExt, PermissionsExt, MetadataExt, DirBuilderExt}, io::AsRawFd}, path::{Path, PathBuf}, process::{Command, Output}};
 const LOCAL: Ipv4Addr = Ipv4Addr::new(192,168,0,100);
 const REMOTE: Ipv4Addr = Ipv4Addr::new(192,168,0,1);
+const FAILSAFE_LOCAL: Ipv4Addr = Ipv4Addr::new(192,168,1,100);
 const BOOT: Ipv4Addr = installer_engine::boot::TARGET;
 const PREFIX: u8 = 24;
 #[cfg(target_os = "macos")]
@@ -103,15 +104,17 @@ pub fn list_adapters()->Result<Vec<Adapter>,String> { Ok(nics()?.iter().filter(|
 fn selected<'a>(all:&'a[Nic],r:&Request)->Result<&'a Nic,String> {
     all.iter().find(|n|eligible(n)&&r.matches_adapter(n.index,&identity(n.index,&n.mac),&n.mac)).ok_or_else(||err("같은 물리 유선 어댑터를 다시 연결하세요."))
 }
-fn original_safe(a:&Address, allow_same_subnet:bool)->bool {
-    a.prefix<=32 && (!overlaps(a,LOCAL) || (allow_same_subnet && a.prefix==PREFIX && a.ip!=LOCAL))
+fn original_safe_for(a:&Address, allow_same_subnet:bool, local:Ipv4Addr)->bool {
+    a.prefix<=32 && (!overlaps(a,local) || (allow_same_subnet && a.prefix==PREFIX && a.ip!=local))
 }
-fn preflight(all:&[Nic], selected_name:&str)->Result<(),String> {
+#[cfg(test)] fn original_safe(a:&Address, allow_same_subnet:bool)->bool {original_safe_for(a,allow_same_subnet,LOCAL)}
+fn preflight_for(all:&[Nic], selected_name:&str, local:Ipv4Addr)->Result<(),String> {
     // macOS can safely remove a single exact IPv4 alias from an existing /24.
     // Linux keeps this case locked: deleting a primary address can remove secondary addresses.
-    if all.iter().any(|n|n.addresses.iter().any(|a|!original_safe(a,cfg!(target_os="macos")&&n.name==selected_name))) { return Err(err("192.168.0.0/24 대역 또는 겹치는 주소가 이미 사용 중입니다. Wi-Fi/VPN 등 충돌 연결을 분리하세요.")); }
+    if all.iter().any(|n|n.addresses.iter().any(|a|!original_safe_for(a,cfg!(target_os="macos")&&n.name==selected_name,local))) { return Err(err("임시 IP 대역 또는 겹치는 주소가 이미 사용 중입니다. Wi-Fi/VPN 등 충돌 연결을 분리하세요.")); }
     Ok(())
 }
+#[cfg(test)] fn preflight(all:&[Nic], selected_name:&str)->Result<(),String> {preflight_for(all,selected_name,LOCAL)}
 fn auth_available()->bool {
     #[cfg(target_os="macos")] { ["/usr/bin/osascript",IFCONFIG,ARP,"/sbin/route","/sbin/ping","/usr/sbin/networksetup"].iter().all(|p|Path::new(p).is_file()) }
     #[cfg(target_os="linux")] { Path::new("/usr/bin/pkexec").is_file() && tool(IP_PATHS).is_ok() && tool(PING_PATHS).is_ok() }
@@ -191,10 +194,12 @@ end run"#;
         match o.status.code(){Some(0)=>Ok(()),Some(126)=>Err(err(AUTH_CANCELLED)),Some(127)|None=>Err(err(AUTH_UNKNOWN)),_=>Err(err(COMMAND_FAILED))}
     }
 }
-fn alias(name:&str,add:bool)->Result<(),String> {
+fn alias(name:&str,add:bool,local:Ipv4Addr)->Result<(),String> {
+    if ![LOCAL,FAILSAFE_LOCAL].contains(&local) {return Err(err("허용되지 않은 임시 IP"));}
+    let address=local.to_string();
     if !safe_name(name) {return Err(err("인터페이스 이름 오류"));}
-    #[cfg(target_os="macos")] { if !mac_name(name){return Err(err("인터페이스 이름 오류"));} if add {privileged(IFCONFIG,&[name,"inet","192.168.0.100","netmask","255.255.255.0","alias"])} else {privileged(IFCONFIG,&[name,"inet","192.168.0.100","-alias"])} }
-    #[cfg(target_os="linux")] { privileged(tool(IP_PATHS)?,&["address",if add{"add"}else{"del"},"192.168.0.100/24","dev",name]) }
+    #[cfg(target_os="macos")] { if !mac_name(name){return Err(err("인터페이스 이름 오류"));} if add {privileged(IFCONFIG,&[name,"inet",&address,"netmask","255.255.255.0","alias"])} else {privileged(IFCONFIG,&[name,"inet",&address,"-alias"])} }
+    #[cfg(target_os="linux")] { privileged(tool(IP_PATHS)?,&["address",if add{"add"}else{"del"},&format!("{address}/24"),"dev",name]) }
 }
 fn directory()->io::Result<PathBuf> {
     // Per-user recovery records, never stored in a privileged directory.
@@ -211,13 +216,14 @@ pub fn instance_lock()->io::Result<File> {
 }
 #[derive(Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Journal { schema:u8, request:Request, name:String, original:Vec<Address> }
+struct Journal { schema:u8, request:Request, name:String, original:Vec<Address>, #[serde(default)] failsafe:bool }
+impl Journal {fn local(&self)->Ipv4Addr {if self.failsafe {FAILSAFE_LOCAL} else {LOCAL}}}
 fn journal_path()->Result<PathBuf,String>{Ok(directory().map_err(|_|err("복구 디렉터리 접근 오류"))?.join("network-recovery.json"))}
 fn journal()->Result<Option<Journal>,String>{
     let p=journal_path()?;
     match fs::symlink_metadata(&p) {Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(None),Ok(m) if m.is_file()&&m.len()<65536=>{},_=>return Err(err("복구 기록 형식 오류"))}
     let j:Journal=serde_json::from_slice(&fs::read(p).map_err(|_|err("복구 기록 읽기 오류"))?).map_err(|_|err("복구 기록 형식 오류"))?;
-    if j.schema!=1||!j.request.valid()||!safe_name(&j.name)||j.original.iter().any(|a|!original_safe(a,cfg!(target_os="macos"))){return Err(err("복구 기록 검증 실패"));} Ok(Some(j))
+    if j.schema!=1||!j.request.valid()||!safe_name(&j.name)||(j.failsafe&&j.request.model!=crate::oem_recovery::MODEL)||j.original.iter().any(|a|!original_safe_for(a,cfg!(target_os="macos"),j.local())){return Err(err("복구 기록 검증 실패"));} Ok(Some(j))
 }
 fn save(j:&Journal)->Result<(),String>{
     let path=journal_path()?;
@@ -228,25 +234,28 @@ fn save(j:&Journal)->Result<(),String>{
     let result=(||->io::Result<()>{f.write_all(&bytes)?;f.sync_all()?;fs::hard_link(&tmp,&path)?;sync_dir(path.parent().unwrap())?;Ok(())})();
     let _=fs::remove_file(tmp);result.map_err(|_|err("복구 기록 저장 실패"))
 }
-fn local_alias(n:&Nic)->Result<bool,String>{
-    let a:Vec<_>=n.addresses.iter().filter(|a|a.ip==LOCAL).collect();
+fn local_alias_for(n:&Nic,local:Ipv4Addr)->Result<bool,String>{
+    let a:Vec<_>=n.addresses.iter().filter(|a|a.ip==local).collect();
     match a.as_slice(){[]=>Ok(false),[a] if a.prefix==PREFIX=>Ok(true),_=>Err(err("설치용 IP가 수동 변경되어 자동 처리를 중단했습니다."))}
 }
-fn removal_safe(n:&Nic, linux:bool)->bool {
-    !linux || !n.addresses.iter().any(|a|a.ip!=LOCAL&&overlaps(a,LOCAL))
+fn removal_safe_for(n:&Nic, linux:bool,local:Ipv4Addr)->bool {
+    !linux || !n.addresses.iter().any(|a|a.ip!=local&&overlaps(a,local))
 }
+#[cfg(test)] fn local_alias(n:&Nic)->Result<bool,String>{local_alias_for(n,LOCAL)}
+#[cfg(test)] fn removal_safe(n:&Nic,linux:bool)->bool{removal_safe_for(n,linux,LOCAL)}
 fn restore()->Result<(),String>{
     check_auth_marker()?;
     let Some(j)=journal()? else{return Ok(())};
     let all=nics()?; let n=selected(&all,&j.request)?;
     if n.name!=j.name{return Err(err("어댑터 이름이 변경되었습니다."));}
-    if local_alias(n)? {
+    let local=j.local();
+    if local_alias_for(n,local)? {
         // On Linux never delete an alias if new addresses appeared in that subnet.
-        if !removal_safe(n,cfg!(target_os="linux")){return Err(err("같은 대역의 다른 주소가 추가되어 자동 제거를 중단했습니다."));}
-        alias(&n.name,false)?;
+        if !removal_safe_for(n,cfg!(target_os="linux"),local){return Err(err("같은 대역의 다른 주소가 추가되어 자동 제거를 중단했습니다."));}
+        alias(&n.name,false,local)?;
     }
     let all=nics()?;let n=selected(&all,&j.request)?;
-    if local_alias(n)? {return Err(err("임시 IP 제거를 확인하지 못했습니다."));}
+    if local_alias_for(n,local)? {return Err(err("임시 IP 제거를 확인하지 못했습니다."));}
     fs::remove_file(journal_path()?).map_err(|_|err("복구 기록을 정리하지 못했습니다."))?; Ok(())
 }
 fn route_ok(n:&Nic,source:Ipv4Addr,target:Ipv4Addr)->Result<bool,String>{
@@ -341,16 +350,22 @@ pub fn backend(op:&str,req:Option<&Request>)->Result<Status,String>{
     let r=req.ok_or("어댑터 요청 없음")?;
     let all=nics()?;let n=selected(&all,r)?;if !n.up{return Err(err("유선 연결을 확인하세요."));}
     match op {
-        "apply"=>{
-            if s.pending{return Err(err("이전 복구 기록을 먼저 복원하세요."));}preflight(&all,&n.name)?;
-            save(&Journal{schema:1,request:r.clone(),name:n.name.clone(),original:n.addresses.clone()})?;
-            let changed=alias(&n.name,true).and_then(|_|{let all=nics()?;let n=selected(&all,r)?;if !local_alias(n)?||all.iter().filter(|x|x.name!=n.name).any(|x|x.addresses.iter().any(|a|overlaps(a,LOCAL)))||!route_ok(n,LOCAL,REMOTE)?{return Err(err("임시 IP 또는 경로 검증 실패"));}Ok(())});
+        "apply"|"failsafe_apply"=>{
+            let failsafe=op=="failsafe_apply";
+            if failsafe && r.model!=crate::oem_recovery::MODEL{return Err(err("지원하지 않는 복원 모델"));}
+            let (local,remote)=if failsafe {(FAILSAFE_LOCAL,BOOT)} else {(LOCAL,REMOTE)};
+            if s.pending{return Err(err("이전 복구 기록을 먼저 복원하세요."));}preflight_for(&all,&n.name,local)?;
+            save(&Journal{schema:1,request:r.clone(),name:n.name.clone(),original:n.addresses.clone(),failsafe})?;
+            let changed=alias(&n.name,true,local).and_then(|_|{let all=nics()?;let n=selected(&all,r)?;if !local_alias_for(n,local)?||all.iter().filter(|x|x.name!=n.name).any(|x|x.addresses.iter().any(|a|overlaps(a,local)))||!route_ok(n,local,remote)?{return Err(err("임시 IP 또는 경로 검증 실패"));}Ok(())});
             if let Err(e)=changed{if restore().is_err(){return Err(format!("{e} 복구 기록을 유지했습니다. 기존 설정 복원을 실행하세요."));}return Err(e);}s.pending=true;
         },
-        "probe"=>{
+        "probe"|"failsafe_probe"|"failsafe_verify"=>{
+            let failsafe=op!="probe";
+            let (local,remote)=if failsafe {(FAILSAFE_LOCAL,BOOT)} else {(LOCAL,REMOTE)};
             let j=journal()?.ok_or("임시 IP를 먼저 적용하세요.")?;
-            if j.request!=*r||j.name!=n.name||!local_alias(n)?||n.addresses.iter().filter(|a|a.ip!=LOCAL).any(|a|!original_safe(a,cfg!(target_os="macos")))||all.iter().filter(|x|x.name!=n.name).any(|x|x.addresses.iter().any(|a|overlaps(a,LOCAL))){return Err(err("복구 대상 주소 또는 어댑터가 변경되었습니다."));}
-            s.peer_mac=peer(n,LOCAL,REMOTE,true)?;
+            if j.failsafe!=failsafe||j.request!=*r||j.name!=n.name||!local_alias_for(n,local)?||n.addresses.iter().filter(|a|a.ip!=local).any(|a|!original_safe_for(a,cfg!(target_os="macos"),local))||all.iter().filter(|x|x.name!=n.name).any(|x|x.addresses.iter().any(|a|overlaps(a,local))){return Err(err("복구 대상 주소 또는 어댑터가 변경되었습니다."));}
+            s.peer_mac=peer(n,local,remote,op!="failsafe_verify")?;
+            if failsafe&&s.peer_mac.is_some(){s.boot_source=Some(local.to_string());}
         },
         "boot"=>{
             if s.pending{return Ok(s);}

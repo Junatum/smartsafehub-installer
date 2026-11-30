@@ -99,8 +99,9 @@ function Write-Journal($data) {
 function Read-Journal {
     $j = Get-Content -LiteralPath $journal -Raw -Encoding UTF8 | ConvertFrom-Json
     # Legacy 0.1.1–0.1.4 journals used 192.168.1.2. Never accept an arbitrary address.
-    if ($j.prefix -ne $prefix -or $j.ip -notin @('192.168.1.2','192.168.0.100')) { throw 'BAD_JOURNAL' }
+    if ($j.prefix -ne $prefix -or $j.ip -notin @('192.168.1.2','192.168.0.100','192.168.1.100')) { throw 'BAD_JOURNAL' }
     if ($j.ip -eq '192.168.0.100' -and $j.model -notin @('iptime-ax3000sm','iptime-ax3000se')) { throw 'BAD_JOURNAL' }
+    if ($j.ip -eq '192.168.1.100' -and $j.model -ne 'iptime-ax3000sm') { throw 'BAD_JOURNAL' }
     $script:ip = [string]$j.ip
     if ($j.schema -eq 1) { Check-Baseline $j.original }
     elseif ($j.schema -eq 2 -and $j.mode -eq 'static-alias') { Check-StaticBaseline $j.original }
@@ -223,8 +224,9 @@ public static class SshubArp {
 function Probe {
     Require-Admin
     if (!(Test-Path -LiteralPath $journal)) { throw 'PENDING_REQUIRED' }
+    $expectedIp = $ip
     $j = Read-Journal
-    if ($j.ip -ne '192.168.0.100' -or $j.model -ne $env:SSHUB_MODEL -or $j.guid -ne $env:SSHUB_GUID -or $j.mac -ne $env:SSHUB_MAC) { throw 'CONFIG_CHANGED' }
+    if ($j.ip -ne $expectedIp -or $j.model -ne $env:SSHUB_MODEL -or $j.guid -ne $env:SSHUB_GUID -or $j.mac -ne $env:SSHUB_MAC) { throw 'CONFIG_CHANGED' }
     $a = Resolve-Adapter $j.guid $j.mac
     $i = [uint32]$a.ifIndex
     if ($i -ne [uint32]$env:SSHUB_INDEX -or [string]$a.Status -ne 'Up') { throw 'ADAPTER_CHANGED' }
@@ -235,7 +237,7 @@ function Probe {
     } elseif ($s.dhcp -ne 'Disabled' -or $s.persistentDhcp -ne 'Enabled' -or @($s.persistentAddresses).Count -ne 0 -or $s.persistentRouteCount -ne 0 -or @($s.addresses | Where-Object { $_.origin -notin @('WellKnown') }).Count -ne 1 -or @($s.routes | Where-Object { $_.protocol -ne 'Local' }).Count -ne 0) { throw 'CONFIG_CHANGED' }
     Check-Overlap $i
     # Reject custom more-specific routes even on the selected interface.
-    if (@($s.routes | Where-Object { $_.destination -eq '192.168.0.0/24' -and $_.nextHop -eq '0.0.0.0' -and $_.protocol -eq 'Local' }).Count -ne 1) { throw 'CONFIG_CHANGED' }
+    if (@($s.routes | Where-Object { $_.destination -eq ($peerIp -replace '\.1$','.0/24') -and $_.nextHop -eq '0.0.0.0' -and $_.protocol -eq 'Local' }).Count -ne 1) { throw 'CONFIG_CHANGED' }
     $mac = Get-PeerMac $i
     if (!$mac) { return $null }
     if ($mac -notmatch '^([0-9A-F]{2}-){5}[0-9A-F]{2}$' -or $mac -eq '00-00-00-00-00-00' -or $mac -eq $j.mac -or ([Convert]::ToInt32($mac.Substring(0,2),16) -band 1)) { throw 'BAD_PEER' }
@@ -279,6 +281,15 @@ try {
         'restore' { Restore }
         'probe' { $peerMac = Probe }
         'boot' { $peerMac = Boot-Candidate }
+        'failsafe_apply' {
+            if ($env:SSHUB_MODEL -ne 'iptime-ax3000sm') { throw 'BAD_MODEL' }
+            $ip = '192.168.1.100'; $peerIp = '192.168.1.1'; Apply
+        }
+        { $_ -in @('failsafe_probe','failsafe_verify') } {
+            if ($env:SSHUB_MODEL -ne 'iptime-ax3000sm') { throw 'BAD_MODEL' }
+            $ip = '192.168.1.100'; $peerIp = '192.168.1.1'; $peerMac = Probe
+            if ($peerMac) { $bootSource = $ip }
+        }
         default { throw 'BAD_OPERATION' }
     }
     @{pending=(Test-Path -LiteralPath $journal); elevated=(Admin); supported=$true; peerMac=$peerMac; bootSource=$bootSource} | ConvertTo-Json -Compress
