@@ -114,7 +114,15 @@ pub fn recheck() -> Result<Report,String> {
 /// existing desktop shell; the operator must explicitly request this action.
 pub fn open() -> Result<(),String> {
     let context = CONTEXT.lock().map_err(|_| "설치 확인 상태 오류")?.clone().ok_or("확인된 공유기 웹사이트가 없습니다.")?;
-    if context.report.observation != "shell_ready" || !network::check_boot_target(&context.request,&context.mac)? { return Err("공유기 연결이 달라졌습니다. 브라우저에서 직접 확인하세요.".into()); }
+    // The verified path keeps its original peer and shell checks. For an
+    // unconfirmed result, the explicit manual-inspection button may open the
+    // fixed candidate address without claiming any identity or changing CONTEXT.
+    let safe=if context.report.observation == "shell_ready" {
+        network::check_boot_target(&context.request,&context.mac)?
+    } else {
+        network::check_manual_browser_target(&context.request)?
+    };
+    if !safe { return Err("공유기 웹사이트를 안전하게 열 수 없습니다. PC와 대상 공유기의 LAN 직결을 유지하고 IP 할당 및 다른 네트워크와의 주소 충돌을 확인하세요. 기본 주소: http://192.168.1.1/".into()); }
     #[cfg(target_os = "windows")]
     {
         let root=std::env::var_os("SystemRoot").ok_or("Windows 경로 오류")?;

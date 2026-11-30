@@ -2,6 +2,15 @@
 
 Historical entries describe the behavior and restrictions at the time of each version. See the current [README](README.md) and [development guide](DEVELOPMENT.md) for current requirements.
 
+## 1.0.3
+
+### Improvements
+- Open the router website in the default browser from the installation result and completion screens, including when automatic website confirmation is unavailable.
+- Keep manual navigation separate from installation verification and require restored networking and a safe direct LAN connection.
+
+### Tests
+- Cover website action guards, both result screens, fixed-address navigation and read-only manual route validation.
+
 ## 1.0.2
 
 ### Improvements

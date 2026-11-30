@@ -68,3 +68,9 @@ main{padding:14px 22px}h1{font-size:24px;margin-bottom:4px}p{line-height:1.4;mar
 .shell[data-mode="simulation"] progress{accent-color:#405ba5}
 @media(prefers-color-scheme:dark){.guide-highlight{stroke:#7de1cc}.shell[data-mode="simulation"] progress{accent-color:#8197d4}}
 @media(max-height:650px){.recovery-illustration{height:48px;width:140px}.footer-tools{gap:5px}}
+
+/* Keep browser navigation and read-only recheck distinct and compact. */
+.website-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0}.website-actions button{max-width:100%}.finish-actions{justify-content:center;margin:14px 0 4px}.website-hint{font-size:12px}
+/* The manual result has two actions plus identity fields. Keep the normal
+   viewport compact; expanded details and errors still use the shared scroll. */
+.result-columns>.info:not(.install-progress)>p{margin:2px 0 3px}.result-columns .website-actions{margin:4px 0;gap:6px}.result-columns .website-actions button{padding-inline:10px}.result-columns .check{margin:6px 0}.result-columns .info details summary{margin:3px 0}

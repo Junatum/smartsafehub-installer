@@ -126,6 +126,17 @@ pub fn check_boot_target(req: &Request, mac: &str) -> Result<bool,String> {
     Ok(boot_source(req,mac)? == Some(source))
 }
 
+/// Manual browser navigation is not installation verification. Require the original
+/// selected adapter, a direct non-overlapping route and a responding neighbor,
+/// but allow a different boot-time MAC or web shell for explicit manual inspection.
+pub fn check_manual_browser_target(req: &Request) -> Result<bool,String> {
+    let _guard=OPERATION.try_lock().map_err(|_| "다른 네트워크 작업이 진행 중입니다.".to_string())?;
+    if CLOSING.load(Ordering::SeqCst) { return Ok(false); }
+    let s=backend("boot",Some(req))?;
+    Ok(!s.pending && s.supported && s.elevated && s.peer_mac.is_some() &&
+        s.boot_source.as_deref().and_then(|ip| ip.parse::<std::net::Ipv4Addr>().ok()).is_some())
+}
+
 /// Read-only identity probe guarded by the same adapter, route and MAC checks.
 pub fn check_boot_identity(req: &Request, mac: &str, build_id: &str) -> Result<&'static str,String> {
     let _guard=OPERATION.try_lock().map_err(|_| "다른 네트워크 작업이 진행 중입니다.".to_string())?;

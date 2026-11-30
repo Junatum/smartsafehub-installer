@@ -60,3 +60,40 @@ test('자동 웹 확인 실패 후 재확인 안내와 최종 WAN 연결 안내�
  assert.match(finish,/WAN\(인터넷\) 포트/);assert.match(finish,/LAN 포트에 그대로/);
  assert.match(finish,/WAN 연결 및 인터넷 작동 여부는 직접 확인/);
 });
+
+test('router website shortcut is available after ACK and restoration on both real result screens',async()=>{
+ const {canOpenRouterWebsite,initial}=await import('../src/model.ts');
+ const action={native:true,demo:false,busy:false,firmwareBusy:false,networkBlocked:false};
+ for(const step of [4,5]){
+  const s={...initial(),step,device:report.expectedModel};
+  for(const observation of ['shell_ready','no_route','no_http','redirect','other_page','restore_failed']){
+   const r={...report,observation};
+   assert.equal(canOpenRouterWebsite(s,r,net,action,'acked'),true);
+   for(const patch of [{native:false},{demo:true},{busy:true},{firmwareBusy:true},{networkBlocked:true}])assert.equal(canOpenRouterWebsite(s,r,net,{...action,...patch},'acked'),false);
+   for(const transfer of ['idle','sending','failed'])assert.equal(canOpenRouterWebsite(s,r,net,action,transfer),false);
+   assert.equal(canOpenRouterWebsite(s,r,{...net,pending:true},action,'acked'),false);
+   assert.equal(canOpenRouterWebsite(s,r,null,action,'acked'),false);
+   assert.equal(canOpenRouterWebsite(s,null,net,action,'acked'),false);
+   assert.equal(canOpenRouterWebsite({...s,device:'other'},r,net,action,'acked'),false);
+  }
+ }
+ for(const step of [0,1,2,3])assert.equal(canOpenRouterWebsite({...initial(),step,device:report.expectedModel},report,net,action,'acked'),false);
+ const ui=read('src/main.tsx');
+ assert.equal((ui.match(/disabled=\{!websiteOpenReady\} onClick=\{\(\)=>void openRouterWebsite\(\)\}/g)||[]).length,2);
+ assert.match(ui,/async function openRouterWebsite\(\)\{\s*if\(!canOpenRouterWebsite/);
+ assert.match(ui,/await invoke\('boot_open'\)/);
+ const finish=ui.slice(ui.indexOf('{state.step===5&&'),ui.indexOf('</main>'));
+ assert.match(finish,/finish-actions/);assert.match(finish,/기본 브라우저에서 열립니다/);
+});
+
+test('manual browser navigation preserves strict automatic verification and fixed native URL',()=>{
+ const boot=read('src-tauri/src/boot.rs'), n=read('src-tauri/src/network.rs'), main=read('src-tauri/src/main.rs');
+ const open=boot.slice(boot.indexOf('pub fn open()'),boot.indexOf('#[cfg(test)]'));
+ assert.match(open,/context.report.observation == "shell_ready"[\s\S]*network::check_boot_target\(&context.request,&context.mac\)\?[\s\S]*network::check_manual_browser_target\(&context.request\)\?/);
+ assert.match(open,/if !safe/);assert.equal((open.match(/\.arg\(boot::URL\)/g)||[]).length,2);
+ assert.doesNotMatch(open,/remember\(|report\.identity\s*=|network::apply|recovery::transfer|firmware::/);
+ assert.match(main,/async fn boot_open\(\)/);
+ const guard=n.slice(n.indexOf('pub fn check_manual_browser_target'),n.indexOf('pub fn check_boot_identity'));
+ assert.match(guard,/OPERATION.try_lock\(\)/);assert.match(guard,/CLOSING.load/);assert.match(guard,/backend\("boot",Some\(req\)\)/);assert.match(guard,/!s.pending && s.supported && s.elevated && s.peer_mac.is_some\(\)/);
+ assert.match(guard,/s.boot_source/);assert.doesNotMatch(guard,/network::apply|recovery::transfer|installer_engine::boot::probe/);
+});

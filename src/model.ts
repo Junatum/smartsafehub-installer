@@ -84,6 +84,9 @@ export type ActionState = {native:boolean; demo:boolean; busy:boolean; firmwareB
 export function canSwitchMode(a:ActionState):boolean {
   return a.native && !a.busy && !a.firmwareBusy && !a.networkBlocked;
 }
+export function canOpenRouterWebsite(s:Wizard, report:BootReport|null, net:NetworkStatus|null, a:ActionState, transferState:string):boolean {
+  return canSwitchMode(a) && !a.demo && (s.step===4 || s.step===5) && transferState==='acked' && !!report && report.expectedModel===s.device && net?.pending===false;
+}
 export function canPrepareFirmware(s:Wizard,a:ActionState,preparing:boolean):boolean {
   return canSwitchMode(a) && !a.demo && s.consent && !!s.device && !preparing;
 }
