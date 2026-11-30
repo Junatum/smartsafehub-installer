@@ -20,7 +20,7 @@
 
 ### Installation automation and diagnostics
 - Never bypass SmartSafeHub installation firmware verification, direct LAN and temporary network change consent, recovery LED confirmation or final installation consent. Auto-select only when exactly one adapter is connected.
-- Simulation must not invoke real downloads, network changes or firmware transfer. Diagnostic exports contain only allowlisted events and relative times, never tokens, addresses, raw errors or credentials.
+- Simulation must not invoke real downloads, network changes or firmware transfer. Diagnostic exports contain only allowlisted events, relative times and bounded TFTP counters/error categories, never tokens, addresses, filenames, raw errors or credentials. Keep retries limited to the outstanding block and enforce the overall deadline; never restart a whole image automatically.
 - The router installation status API accepts only an exact model and actual firmware release identity match. Never treat a missing response after a mismatch as success. Support manual confirmation for older firmware.
 
 - Manufacturer firmware restoration is a separate explicit native workflow: the operator obtains and chooses the correct recovery-compatible image and acknowledges brick/data-loss risk. Do not fetch OEM firmware or claim authenticity or compatibility checks; enforce transport bounds, selected profile binding, expiry, existing recovery safety gates and manual boot confirmation. Never allow local OEM images in the Hub install path. AX3000SM-only OEM recovery requires isolated OpenWrt Failsafe, validated UBI layout and unmounted overlay, space reclamation, a one-use native receipt and matching bootloader MAC; block unprepared OEM TFTP. Do not alter bootloader or Factory partitions.

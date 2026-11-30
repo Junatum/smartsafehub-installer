@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {canRetryRecoveryProbe,shouldAutoProbe} from '../src/model.ts';
-import {decodeProbeFailure,addDiagnostic} from '../src/diagnostics.ts';
+import {decodeProbeFailure,decodeTransferFailure,addDiagnostic} from '../src/diagnostics.ts';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 const pending={pending:true,supported:true,elevated:true};
 test('failed discovery requires explicit retry with a valid pending session, firmware and LED',()=>{
@@ -15,7 +15,7 @@ test('failed discovery requires explicit retry with a valid pending session, fir
  assert.equal(shouldAutoProbe(3,false,true,pending,true,false,'idle',false),true);
 });
 test('discovery diagnostics distinguish no response from native authorization and ARP failures',()=>{
- for(const code of ['probe_failed','authorization_cancelled','authorization_failed','authorization_unknown','network_command_failed','arp_refresh_failed']){
+ for(const code of ['probe_failed','authorization_cancelled','authorization_failed','authorization_unknown','network_command_failed','arp_refresh_failed','probe_arp_lookup_failed','probe_ping_failed','probe_local_network_denied']){
   assert.deepEqual(decodeProbeFailure({message:'safe error',code}),{message:'safe error',code});
   assert.equal(addDiagnostic([],code,1)[0].code,code);
  }
@@ -26,7 +26,7 @@ test('discovery diagnostics distinguish no response from native authorization an
 test('macOS discovery clears only once per attempt and final transfer still requires fresh verification',()=>{
  const n=read('src-tauri/src/network.rs'),u=read('src-tauri/src/unix_network.rs');
  assert.match(n,/cfg!\(target_os="macos"\) && attempt > 0 \{ "probe_wait" \} else \{ "probe" \}/);
- assert.match(n,/let s = backend\("probe",Some\(req\)\)\?/);
+ assert.match(n,/let s = probe_recovery\(req,true\)\?/);
  assert.match(n,/recovery_peer_matches\(&s, expected_mac\)/);
  assert.match(u,/if entry.mac.is_none\(\)\{return Ok\(\(\)\);\}/);
  assert.match(u,/matches!\(op,"probe"\|"failsafe_probe"\)/);
@@ -40,4 +40,21 @@ test('failed discovery does not discard the active session or trigger a second p
  assert.match(probe,/if\(!status.pending\|\|!status.supported\|\|!status.elevated\)\{setActive\(false\);setGuideReady\(false\);\}/);
  assert.match(probe,/probeStarted.current=false;setPeer\(''\);setFlashConfirmed\(false\);setStockDirectBoot\(false\)/);
  assert.match(app,/action==='restore'&&result.pending\)throw/);
+});
+
+test('macOS recovery binds both source and interface, polls longer, and does not hide unsafe ARP lookups',()=>{
+ const n=read('src-tauri/src/network.rs'),u=read('src-tauri/src/unix_network.rs');
+ assert.match(n,/let attempts=if cfg!\(target_os="macos"\) \{10\} else if final_check \{1\} else \{5\}/);
+ assert.match(n,/probe_attempts\(attempts,/);
+ assert.match(u,/"-b",&n.name,"-c","2","-W","1000","-t","3","-S",&s,&t/);
+ assert.match(u,/mac_entry\(text,name,target\).map_err\(\|_\|err\(ARP_LOOKUP_FAILED\)\)\?/);
+ assert.match(u,/let _=ping\(n,source,target\)\?;/);
+});
+test('native probe failures are exported and remain pre-transfer failures during revalidation',()=>{
+ const rust=read('src-tauri/src/diagnostics.rs');
+ for(const [code,variant] of [['probe_arp_lookup_failed','ProbeArpLookupFailed'],['probe_ping_failed','ProbePingFailed'],['probe_local_network_denied','ProbeLocalNetworkDenied']]){
+  assert.ok(rust.includes(variant));
+  assert.equal(decodeProbeFailure({code,message:'safe'}).code,code);
+  assert.deepEqual(decodeTransferFailure({code,message:'safe',transferNotStarted:true}),{code,message:'safe',transferNotStarted:true});
+ }
 });

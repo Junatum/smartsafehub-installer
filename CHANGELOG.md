@@ -5,6 +5,7 @@ Historical entries describe the behavior and restrictions at the time of each ve
 ## 1.1.0
 
 ### Improvements
+- Retain precise TFTP ACK bytes, block numbers, retry counts and redacted error categories in diagnostic exports and show the last acknowledged amount on failure.
 - Start the RESET power/link detection automatically after temporary IP setup or on entering simulation; restart detection without an extra click. Keep explicit LED confirmation and transfer consent.
 
 ### Added
@@ -12,11 +13,15 @@ Historical entries describe the behavior and restrictions at the time of each ve
 - Keep OEM file bytes separate from verified SmartSafeHub installation images; do not download or authenticate OEM images.
 
 ### Fixes
+- Allow up to eight sends per outstanding TFTP block, tolerate interrupted socket calls and enforce the overall deadline even during retries. Never restart a whole image automatically or treat a missing final ACK as success.
+- Bind macOS recovery discovery to the selected Ethernet interface and temporary source IP, allow delayed ARP replies, and distinguish probe execution/permission errors from missing responses. Repeat bounded discovery for final peer verification without relaxing MAC matching.
 - Keep temporary IP settings after failed recovery discovery and offer an explicit connection retry instead of immediately prompting for PC network restoration. On macOS, avoid deleting incomplete ARP entries or repeating privileged cache refreshes within the same search.
 - Require OpenWrt Failsafe space preparation before OEM TFTP; reclaim only the unmounted `rootfs_data` volume, verify available space, and require a matching one-use native receipt.
 - Temporarily disable AX3000SE OEM restoration pending hardware validation; keep SmartSafeHub installation unchanged.
 
 ### Tests
+- Add UDP loopback cases for repeated loss, partial-transfer failure, missing empty final ACK, deadline and peer errors; cover bounded diagnostic summaries and privacy.
+- Cover delayed discovery, interface binding, ARP lookup errors and redacted ping error categories.
 - Cover discovery retry guards, bounded ARP polling and separate authorization/no-response diagnostics.
 - Exercise UBI preparation against isolated filesystem fixtures and reject unsafe layouts, active overlays and failed postchecks.
 - Cover local image transport limits, consent, model binding, expiry and manual restore confirmation.

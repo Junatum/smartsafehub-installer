@@ -1,5 +1,5 @@
 // Only bounded categorical milestones; never export raw exception text or network identifiers.
-export const diagnosticCodes=['firmware_start','firmware_ready','firmware_failed','adapter_found','adapter_missing','adapter_failed','network_apply','network_applied','network_failed','restore_start','restored','restore_failed','reset_idle','reset_wait_off','reset_wait_on','reset_countdown','reset_done','reset_timeout','reset_led_confirmed','probe_start','probe_found','probe_no_response','probe_failed','transfer_start','transfer_acked','transfer_failed','recovery_revalidate_start','transfer_io_start','transfer_not_started','recovery_revalidate_failed','transfer_prepare_failed','transfer_io_failed','transfer_outcome_unknown','authorization_cancelled','authorization_failed','authorization_unknown','network_command_failed','arp_refresh_failed','boot_settling','boot_restoring','boot_checking','boot_failure_settling','boot_failure_restoring','web_ready','web_unconfirmed','identity_match','identity_mismatch','identity_unavailable','stock_recovery_prepare_start','stock_recovery_prepared','stock_recovery_prepare_failed','stock_manual_required','stock_manual_confirmed','finish'] as const;
+export const diagnosticCodes=['firmware_start','firmware_ready','firmware_failed','adapter_found','adapter_missing','adapter_failed','network_apply','network_applied','network_failed','restore_start','restored','restore_failed','reset_idle','reset_wait_off','reset_wait_on','reset_countdown','reset_done','reset_timeout','reset_led_confirmed','probe_start','probe_found','probe_no_response','probe_failed','transfer_start','transfer_acked','transfer_failed','recovery_revalidate_start','transfer_io_start','transfer_not_started','recovery_revalidate_failed','transfer_prepare_failed','transfer_io_failed','transfer_outcome_unknown','authorization_cancelled','authorization_failed','authorization_unknown','network_command_failed','arp_refresh_failed','probe_arp_lookup_failed','probe_ping_failed','probe_local_network_denied','boot_settling','boot_restoring','boot_checking','boot_failure_settling','boot_failure_restoring','web_ready','web_unconfirmed','identity_match','identity_mismatch','identity_unavailable','stock_recovery_prepare_start','stock_recovery_prepared','stock_recovery_prepare_failed','stock_manual_required','stock_manual_confirmed','finish'] as const;
 export type DiagnosticCode=typeof diagnosticCodes[number];
 export type DiagnosticEvent={code:DiagnosticCode;elapsedMs:number};
 export function addDiagnostic(events:DiagnosticEvent[],code:DiagnosticCode,elapsedMs:number):DiagnosticEvent[]{
@@ -10,7 +10,7 @@ export function addDiagnostic(events:DiagnosticEvent[],code:DiagnosticCode,elaps
 
 // An unexpected IPC error is not proof that the native transfer did not start.
 export function decodeTransferFailure(error:unknown):{message:string;code:DiagnosticCode;transferNotStarted:boolean}{
- const before=['recovery_revalidate_failed','transfer_prepare_failed','authorization_cancelled','authorization_failed','authorization_unknown','network_command_failed','arp_refresh_failed'];
+ const before=['recovery_revalidate_failed','transfer_prepare_failed','authorization_cancelled','authorization_failed','authorization_unknown','network_command_failed','arp_refresh_failed','probe_arp_lookup_failed','probe_ping_failed','probe_local_network_denied'];
  if(typeof error==='object'&&error!==null&&'message' in error&&typeof error.message==='string'&&'code' in error&&typeof error.code==='string'&&'transferNotStarted' in error){
    if(error.transferNotStarted===true&&before.includes(error.code))return {message:error.message,code:error.code as DiagnosticCode,transferNotStarted:true};
    if(error.transferNotStarted===false&&['transfer_io_failed','transfer_outcome_unknown'].includes(error.code))return {message:error.message,code:error.code as DiagnosticCode,transferNotStarted:false};
@@ -20,7 +20,26 @@ export function decodeTransferFailure(error:unknown):{message:string;code:Diagno
 
 // Only bounded native categories are written to the diagnostics report.
 export function decodeProbeFailure(error:unknown):{message:string;code:DiagnosticCode}{
- const codes=['probe_failed','authorization_cancelled','authorization_failed','authorization_unknown','network_command_failed','arp_refresh_failed'];
+ const codes=['probe_failed','authorization_cancelled','authorization_failed','authorization_unknown','network_command_failed','arp_refresh_failed','probe_arp_lookup_failed','probe_ping_failed','probe_local_network_denied'];
  if(typeof error==='object'&&error!==null&&'message' in error&&typeof error.message==='string'&&'code' in error&&typeof error.code==='string'&&codes.includes(error.code))return {message:error.message,code:error.code as DiagnosticCode};
  return {message:typeof error==='string'?error:'복구 연결 확인 작업이 중단되었습니다.',code:'probe_failed'};
+}
+
+// Native TFTP summary contains only counters, block numbers and allowlisted error categories.
+const outcomes=['completed','invalid_input','bind_failed','socket_config_failed','send_failed','receive_failed','ack_timeout','deadline_exceeded','peer_error'] as const;
+const ioKinds=['timed_out','would_block','interrupted','permission_denied','addr_not_available','addr_in_use','connection_reset','connection_refused','network_unreachable','other'] as const;
+export type TftpSummary={imageSize:number;acknowledgedBytes:number;lastAckBlock:number|null;failedBlock:number|null;retransmissions:number;ackTimeouts:number;sendTimeouts:number;duplicateAcks:number;ignoredPackets:number;interruptedIo:number;elapsedMs:number;outcome:typeof outcomes[number];peerErrorCode:number|null;ioErrorKind:typeof ioKinds[number]|null};
+export function parseTftpSummary(value:unknown):TftpSummary|null {
+ if(!value||typeof value!=='object')return null;
+ const v=value as Record<string,unknown>;
+ const integer=(n:unknown,max:number):n is number=>typeof n==='number'&&Number.isSafeInteger(n)&&n>=0&&n<=max;
+ const nullable=(n:unknown,max:number)=>n===null||integer(n,max);
+ const counters=['retransmissions','ackTimeouts','sendTimeouts','duplicateAcks','ignoredPackets','interruptedIo'];
+ if(!integer(v.imageSize,32*1024*1024-1024)||v.imageSize===0||!integer(v.acknowledgedBytes,v.imageSize)||!nullable(v.lastAckBlock,65535)||!nullable(v.failedBlock,65535)||!nullable(v.peerErrorCode,65535)||!integer(v.elapsedMs,86_400_000)||!counters.every(key=>integer(v[key],0xffffffff))||!outcomes.includes(v.outcome as TftpSummary['outcome'])||(v.ioErrorKind!==null&&!ioKinds.includes(v.ioErrorKind as NonNullable<TftpSummary['ioErrorKind']>)))return null;
+ const t=v as TftpSummary;
+ const finalBlock=Math.floor(t.imageSize/512)+1, ack=t.lastAckBlock??0;
+ if(ack>finalBlock||t.acknowledgedBytes!==Math.min(ack*512,t.imageSize)||(t.failedBlock!==null&&(t.failedBlock>finalBlock||t.failedBlock!==(t.lastAckBlock===null?0:ack+1))))return null;
+ if(t.outcome==='completed'?(t.lastAckBlock!==finalBlock||t.failedBlock!==null||t.peerErrorCode!==null||t.ioErrorKind!==null):((t.outcome==='peer_error')!==(t.peerErrorCode!==null)||t.ioErrorKind===null))return null;
+ // Rebuild from the allowlist, even if an unexpected event contains extra fields.
+ return {imageSize:t.imageSize,acknowledgedBytes:t.acknowledgedBytes,lastAckBlock:t.lastAckBlock,failedBlock:t.failedBlock,retransmissions:t.retransmissions,ackTimeouts:t.ackTimeouts,sendTimeouts:t.sendTimeouts,duplicateAcks:t.duplicateAcks,ignoredPackets:t.ignoredPackets,interruptedIo:t.interruptedIo,elapsedMs:t.elapsedMs,outcome:t.outcome,peerErrorCode:t.peerErrorCode,ioErrorKind:t.ioErrorKind};
 }

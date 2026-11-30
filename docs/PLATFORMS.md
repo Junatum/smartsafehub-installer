@@ -84,3 +84,18 @@ Before starting TFTP, the installer rechecks the selected Ethernet route and rec
 The macOS dialog may still appear for ARP deletion and for removing the temporary address. The installer never stores a password or runs the GUI as root. Diagnostic exports contain categorical errors rather than raw command output. A native pre-transfer failure explicitly reports that the firmware transfer did not start; once the transfer routine is entered, an error or a zero ACK count does not prove that no firmware data reached the router. The existing safe settling and no-automatic-retransmission behavior remains in place. Hardware validation is still required on each supported platform.
 
 If discovery fails before any firmware transfer, the active temporary IP is kept for an explicit retry. No automatic PC network restoration is triggered by discovery failure alone. Cancel the operation using the PC settings restore button when appropriate. If the temporary alias disappeared during a link interruption, the native check rejects discovery; restore the journaled settings and apply the temporary IP again. Apply rollback, normal exit and transfer cleanup remain unchanged. Diagnostics distinguish no response and native authorization/ARP failures.
+
+### Troubleshooting a U-Boot TFTP listener that is not discovered (macOS)
+
+A serial `Listening for TFTP transfer on 192.168.0.1` line indicates that the bootloader is waiting for a transfer, not that the PC can reach it. Repeated `T` / retry messages are not a transfer success. macOS discovery binds ping to both the selected Ethernet interface and the temporary source IP. It checks up to ten times, with a three-second ping deadline per attempt and a short pause; administrator authorization is separate. On macOS the final peer check uses the same bounded discovery; other platforms retain their existing single final probe. No TFTP request or firmware data is sent during discovery.
+
+If discovery still fails, keep the temporary address active and check the selected interface (replace `en5` with the interface selected in Installer). Run only read-only checks:
+
+```sh
+/sbin/ifconfig en5
+/sbin/route -n get 192.168.0.1
+/sbin/ping -n -b en5 -S 192.168.0.100 -c 3 -t 5 192.168.0.1
+/usr/sbin/arp -n -a
+```
+
+The temporary IP must exist and the route must be direct on the selected interface. An incomplete ARP entry means no usable MAC has been learned. A ping timeout alone is not proof of missing ARP. Check macOS local network permissions if applicable, and use a direct LAN port, not WAN. Export diagnostics before canceling. Do not manually add a static ARP entry or bypass peer verification. To distinguish a missing wire reply from an OS cache issue, optionally capture ARP traffic with `sudo tcpdump -ni en5 arp` during a retry, then stop with Ctrl-C. The capture is not part of the diagnostic export.

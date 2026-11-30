@@ -1,4 +1,4 @@
-//! Local, opt-in export of bounded categorical events. No tokens, raw errors or addresses.
+//! Local, opt-in export of bounded categorical events and TFTP counters. No tokens, raw errors or addresses.
 use serde::{Deserialize, Serialize};
 use std::{fs::{self, OpenOptions}, io::Write, path::Path, time::{SystemTime, UNIX_EPOCH}};
 use tauri::Manager;
@@ -10,7 +10,7 @@ enum Code {
     ResetIdle,ResetWaitOff,ResetWaitOn,ResetCountdown,ResetDone,ResetTimeout,ResetLedConfirmed,
     ProbeStart,ProbeFound,ProbeNoResponse,ProbeFailed,TransferStart,TransferAcked,TransferFailed,
     RecoveryRevalidateStart,TransferIoStart,TransferNotStarted,RecoveryRevalidateFailed,TransferPrepareFailed,TransferIoFailed,TransferOutcomeUnknown,
-    AuthorizationCancelled,AuthorizationFailed,AuthorizationUnknown,NetworkCommandFailed,ArpRefreshFailed,
+    AuthorizationCancelled,AuthorizationFailed,AuthorizationUnknown,NetworkCommandFailed,ArpRefreshFailed,ProbeArpLookupFailed,ProbePingFailed,ProbeLocalNetworkDenied,
     BootSettling,BootRestoring,BootChecking,BootFailureSettling,BootFailureRestoring,
     WebReady,WebUnconfirmed,IdentityMatch,IdentityMismatch,IdentityUnavailable,StockRecoveryPrepareStart,StockRecoveryPrepared,StockRecoveryPrepareFailed,StockManualRequired,StockManualConfirmed,Finish,
 }
@@ -22,10 +22,10 @@ struct Event { code:Code, elapsed_ms:u64 }
 enum Mode { Install, Restore, Simulation }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct Report { mode:Mode, model:Option<String>, events:Vec<Event> }
+pub struct Report { mode:Mode, model:Option<String>, events:Vec<Event>, #[serde(default,skip_serializing_if="Option::is_none")] tftp:Option<installer_engine::tftp::TransferStats> }
 impl Report {
     fn valid(&self)->bool {
-        self.model.as_deref().map_or(true,|m|installer_engine::devices::find(m).is_some()) && self.events.len()<=256 && self.events.iter().all(|e|e.elapsed_ms<=86_400_000)
+        self.model.as_deref().map_or(true,|m|installer_engine::devices::find(m).is_some()) && self.events.len()<=256 && self.events.iter().all(|e|e.elapsed_ms<=86_400_000) && self.tftp.as_ref().map_or(true,|t|!matches!(self.mode,Mode::Simulation) && t.valid())
     }
 }
 pub fn save(app:tauri::AppHandle, report:Report)->Result<String,String>{
@@ -110,4 +110,14 @@ fn save_to_download_dir(dir:&Path, report:Report, timestamp:u128)->Result<String
         assert!(serde_json::from_str::<Report>(r#"{"mode":"install","model":null,"events":[{"code":"token","elapsedMs":1}]}"#).is_err());
         assert!(serde_json::from_str::<Report>(r#"{"mode":"install","model":null,"events":[],"password":"secret"}"#).is_err());
     }
+    #[test] fn tftp_summary_is_optional_bounded_and_rejects_private_fields(){
+        let tftp=serde_json::json!({"imageSize":513,"acknowledgedBytes":512,"lastAckBlock":1,"failedBlock":2,"retransmissions":7,"ackTimeouts":8,"sendTimeouts":0,"duplicateAcks":0,"ignoredPackets":0,"interruptedIo":0,"elapsedMs":16000,"outcome":"ack_timeout","peerErrorCode":null,"ioErrorKind":"timed_out"});
+        let mut value=serde_json::json!({"mode":"install","model":"iptime-ax3000sm","events":[],"tftp":tftp});
+        let report:Report=serde_json::from_value(value.clone()).unwrap();assert!(report.valid());
+        assert_eq!(serde_json::to_value(report).unwrap()["tftp"]["failedBlock"],2);
+        for key in ["address","filename","rawError","token"] {let mut invalid=value.clone();invalid["tftp"][key]=serde_json::json!("private");assert!(serde_json::from_value::<Report>(invalid).is_err());}
+        value["mode"]=serde_json::json!("simulation");assert!(!serde_json::from_value::<Report>(value.clone()).unwrap().valid());
+        value["mode"]=serde_json::json!("install");value["tftp"]["acknowledgedBytes"]=serde_json::json!(513);assert!(!serde_json::from_value::<Report>(value).unwrap().valid());
+    }
+
 }

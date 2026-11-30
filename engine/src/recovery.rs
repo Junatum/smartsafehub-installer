@@ -23,17 +23,17 @@ pub fn transfer_allowed(code: &str) -> bool {
     profile(code).is_some()
 }
 /// No frontend supplied address, filename, or bytes. Final ACK is not flash completion.
-pub fn transfer(code: &str, firmware: &VerifiedFirmware, progress: impl FnMut(usize)) -> io::Result<()> {
+pub fn transfer(code: &str, firmware: &VerifiedFirmware, progress: impl FnMut(usize), stats:&mut tftp::TransferStats) -> io::Result<()> {
     if !transfer_allowed(code) { return Err(io::Error::new(io::ErrorKind::PermissionDenied,"unsupported recovery profile")); }
     let p = profile(code).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput,"unsupported device"))?;
     let bytes = firmware.bytes_for(code).map_err(|e| io::Error::new(io::ErrorKind::InvalidData,e.message()))?;
-    tftp::upload(SocketAddr::from((p.local,0)), SocketAddr::from((p.remote,p.port)),p.filename,bytes,tftp::Options::default(),progress)
+    tftp::upload(SocketAddr::from((p.local,0)), SocketAddr::from((p.remote,p.port)),p.filename,bytes,tftp::Options::default(),progress,stats)
 }
 /// Stock images have a distinct local type and cannot enter the Hub install path.
-pub fn transfer_stock(code: &str, firmware: &crate::stock::LocalStock, progress: impl FnMut(usize)) -> io::Result<()> {
+pub fn transfer_stock(code: &str, firmware: &crate::stock::LocalStock, progress: impl FnMut(usize), stats:&mut tftp::TransferStats) -> io::Result<()> {
     let p = profile(code).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput,"unsupported device"))?;
     let bytes = firmware.bytes_for(code).map_err(|e| io::Error::new(io::ErrorKind::InvalidData,e))?;
-    tftp::upload(SocketAddr::from((p.local,0)), SocketAddr::from((p.remote,p.port)),p.filename,bytes,tftp::Options::default(),progress)
+    tftp::upload(SocketAddr::from((p.local,0)), SocketAddr::from((p.remote,p.port)),p.filename,bytes,tftp::Options::default(),progress,stats)
 }
 #[cfg(test)]
 mod tests {

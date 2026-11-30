@@ -79,7 +79,7 @@ struct TransferProgress { acknowledged: usize, total: usize }
 enum TransferPhase { Revalidating, Preparing, Transferring, Unknown }
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct TransferFailure { message: String, code: &'static str, transfer_not_started: bool }
+struct TransferFailure { message: String, code: &'static str, transfer_not_started: bool, #[serde(skip_serializing_if="Option::is_none")] tftp: Option<installer_engine::tftp::TransferStats> }
 impl TransferFailure {
     fn new(message:String,phase:TransferPhase)->Self {
         let fallback=match phase {
@@ -92,7 +92,7 @@ impl TransferFailure {
         let code=if matches!(phase,TransferPhase::Revalidating) {unix_network::diagnostic_code(&message).unwrap_or(fallback)} else {fallback};
         #[cfg(not(any(target_os="macos",target_os="linux")))]
         let code=fallback;
-        Self{message,code,transfer_not_started:matches!(phase,TransferPhase::Revalidating|TransferPhase::Preparing)}
+        Self{message,code,transfer_not_started:matches!(phase,TransferPhase::Revalidating|TransferPhase::Preparing),tftp:None}
     }
 }
 #[tauri::command]
@@ -100,6 +100,7 @@ async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, exp
     if !confirmed || !transfer_enabled(&request.model) { return Err(TransferFailure::new("지원되지 않는 기기 또는 환경이거나 설치 확인이 필요합니다.".into(),TransferPhase::Preparing)); }
     tauri::async_runtime::spawn_blocking(move || {
         let mut phase=TransferPhase::Revalidating;
+        let mut tftp_summary=None;
         let _=app.emit("boot-progress",BootProgress{stage:"revalidating",remaining:0});
         let result=network::with_recovery(&request,&expected_mac,|session| {
         phase=TransferPhase::Preparing;
@@ -123,11 +124,19 @@ async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, exp
                 let _ = app.emit("recovery-progress", TransferProgress { acknowledged, total });
             }
         };
+        let mut stats=installer_engine::tftp::TransferStats::default();
         let transfer_result=match (&image,&stock) {
-            (Some(image),None)=>installer_engine::recovery::transfer(&request.model,image,progress),
-            (None,Some(stock))=>installer_engine::recovery::transfer_stock(&request.model,stock,progress),
+            (Some(image),None)=>installer_engine::recovery::transfer(&request.model,image,progress,&mut stats),
+            (None,Some(stock))=>installer_engine::recovery::transfer_stock(&request.model,stock,progress,&mut stats),
             _=>unreachable!(),
         };
+        // Publish exact final counters before the safety wait, even on partial transfer.
+        // The failure payload also carries the summary if the WebView misses this event.
+        if stats.valid() {
+            let _=app.emit("recovery-progress",TransferProgress{acknowledged:stats.acknowledged_bytes,total});
+            let _=app.emit("tftp-summary",stats.clone());
+            tftp_summary=Some(stats);
+        }
         if let Err(e) = transfer_result {
             // A missing final ACK does not mean the router is not writing flash.
             boot::settle("failure_settling", |stage,remaining| {
@@ -146,7 +155,7 @@ async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, exp
             let _ = app.emit("boot-progress", BootProgress { stage, remaining });
         }))
         }, || { let _ = app.emit("boot-progress", BootProgress { stage:"failure_restoring", remaining:0 }); });
-        result.map_err(|message|TransferFailure::new(message,phase))
+        result.map_err(|message|{let mut failure=TransferFailure::new(message,phase);failure.tftp=tftp_summary;failure})
     }).await.map_err(|_| TransferFailure::new("전송 작업이 중단되었습니다. 전원을 끄지 말고 장치 상태를 확인하세요.".into(),TransferPhase::Unknown))?
 }
 #[cfg(test)]

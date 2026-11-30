@@ -47,7 +47,7 @@ test('discovery is ARP candidate only; validates journal, adapter, source and ro
 test('transfer rechecks peer under network lock and consumes image; final ACK is not installed',()=>{
  const n=read('src-tauri/src/network.rs'), m=read('src-tauri/src/main.rs'), f=read('src-tauri/src/firmware.rs'), ui=read('src/main.tsx');
  const block=n.slice(n.indexOf('pub fn with_recovery'),n.indexOf('pub struct RecoverySession'));
- assert.ok(block.indexOf('OPERATION.lock()')<block.indexOf('backend("probe",Some(req))'));
+ assert.ok(block.indexOf('OPERATION.lock()')<block.indexOf('probe_recovery(req,true)'));
  assert.ok(block.indexOf('recovery_peer_matches(&s, expected_mac)')<block.indexOf('work(&session)'));
  assert.match(block,/check_session\(req\)\?/);assert.match(n,/OPERATION\.try_lock\(\)/);
  assert.match(m,/if !confirmed \|\| !transfer_enabled/);assert.match(m,/network::with_recovery/);

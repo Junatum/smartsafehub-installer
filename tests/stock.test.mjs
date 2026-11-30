@@ -34,7 +34,7 @@ test('OEM workflow uses raw local bytes and separate cache/transfer, no Hub look
  const ui=read('src/main.tsx'), main=read('src-tauri/src/main.rs'), fw=read('src-tauri/src/firmware.rs'), boot=read('src-tauri/src/boot.rs');
  assert.match(ui,/file\.arrayBuffer\(\)/);assert.match(ui,/if\(stock\)return;\s*autoPrepareFirmware/);
  assert.match(ui,/잘못된 펌웨어를 전송하면 공유기가 부팅 불능 상태가 되거나 영구적으로 고장날 수 있습니다/);
- assert.match(main,/InvokeBody::Raw\(bytes\)/);assert.match(main,/recovery::transfer_stock\(&request.model,stock,progress\)/);
+ assert.match(main,/InvokeBody::Raw\(bytes\)/);assert.match(main,/recovery::transfer_stock\(&request.model,stock,progress,&mut stats\)/);
  assert.match(fw,/Mutex<Option<StockCache>>/);assert.match(fw,/image: installer_engine::stock::LocalStock/);
  const complete=boot.slice(boot.indexOf('pub fn complete_stock'),boot.indexOf('fn retained_identity'));
  assert.match(complete,/settle\("settling"/);assert.match(complete,/session\.restore\(\)/);assert.doesNotMatch(complete,/boot::probe|remember\(/);

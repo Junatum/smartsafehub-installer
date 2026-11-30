@@ -52,7 +52,14 @@ pub fn probe(req: &Request) -> Result<Status,String> {
     let _guard = OPERATION.lock().map_err(|_| "네트워크 작업 잠금 오류".to_string())?;
     if CLOSING.load(Ordering::SeqCst) { return Err("프로그램 종료 중입니다.".into()); }
     check_session(req)?;
-    probe_attempts(|attempt| {
+    probe_recovery(req,false)
+}
+
+// Reuse the bounded discovery sequence for the final transfer check as well.
+// The caller holds OPERATION and has validated the active session.
+fn probe_recovery(req:&Request,final_check:bool)->Result<Status,String>{
+    let attempts=if cfg!(target_os="macos") {10} else if final_check {1} else {5};
+    probe_attempts(attempts,|attempt| {
         // macOS: invalidate an existing dynamic neighbor once, then poll for
         // the response without repeatedly deleting the new incomplete entry.
         // Each backend call still validates the journal, adapter and route.
@@ -60,10 +67,11 @@ pub fn probe(req: &Request) -> Result<Status,String> {
         backend(op,Some(req))
     }, || std::thread::sleep(std::time::Duration::from_millis(750)))
 }
-fn probe_attempts(mut probe:impl FnMut(usize)->Result<Status,String>,mut pause:impl FnMut())->Result<Status,String>{
-    for attempt in 0..5 {
+fn probe_attempts(attempts:usize,mut probe:impl FnMut(usize)->Result<Status,String>,mut pause:impl FnMut())->Result<Status,String>{
+    assert!(attempts>0);
+    for attempt in 0..attempts {
         let result=probe(attempt)?;
-        if !result.pending || !result.supported || !result.elevated || result.peer_mac.is_some() || attempt==4 {return Ok(result);}
+        if !result.pending || !result.supported || !result.elevated || result.peer_mac.is_some() || attempt+1==attempts {return Ok(result);}
         pause();
     }
     unreachable!()
@@ -118,7 +126,7 @@ pub fn with_recovery<T>(req: &Request, expected_mac: &str, work: impl FnOnce(&Re
     let session = RecoverySession { request:req };
     // Only restore this validated active session, under the same operation lock.
     finish_recovery(|| {
-        let s = backend("probe",Some(req))?;
+        let s = probe_recovery(req,true)?;
         if !recovery_peer_matches(&s, expected_mac) {
             return Err("복구 대상 연결이 달라졌습니다. 다시 확인하세요.".into());
         }
@@ -266,14 +274,17 @@ mod tests {
     #[test] fn discovery_retries_only_valid_pending_sessions_and_stops_on_error(){
         let status=|peer_mac:Option<String>| Status{pending:true,supported:true,elevated:true,peer_mac,boot_source:None};
         let mut calls=Vec::new();let mut pauses=0;
-        let result=probe_attempts(|attempt| {calls.push(attempt);Ok(status((attempt==2).then(||"02-11-22-33-44-55".into())))},||pauses+=1).unwrap();
+        let result=probe_attempts(5,|attempt| {calls.push(attempt);Ok(status((attempt==2).then(||"02-11-22-33-44-55".into())))},||pauses+=1).unwrap();
         assert!(result.peer_mac.is_some());assert_eq!(calls,vec![0,1,2]);assert_eq!(pauses,2);
         let mut calls=0;
-        let result=probe_attempts(|_|{calls+=1;Ok(status(None))},||{}).unwrap();
+        let result=probe_attempts(5,|_|{calls+=1;Ok(status(None))},||{}).unwrap();
         assert!(result.peer_mac.is_none());assert_eq!(calls,5);
         let mut calls=0;
-        assert_eq!(probe_attempts(|_|{calls+=1;Err("authorization cancelled".into())},||panic!("must not retry")).unwrap_err(),"authorization cancelled");assert_eq!(calls,1);
-        let result=probe_attempts(|_|{let mut s=status(None);s.pending=false;Ok(s)},||panic!("must not retry without a journal")).unwrap();assert!(!result.pending);
+        let result=probe_attempts(10,|attempt| {calls+=1;Ok(status((attempt==8).then(||"02-11-22-33-44-55".into())))},||{}).unwrap();
+        assert!(result.peer_mac.is_some());assert_eq!(calls,9);
+        let mut calls=0;
+        assert_eq!(probe_attempts(5,|_|{calls+=1;Err("authorization cancelled".into())},||panic!("must not retry")).unwrap_err(),"authorization cancelled");assert_eq!(calls,1);
+        let result=probe_attempts(5,|_|{let mut s=status(None);s.pending=false;Ok(s)},||panic!("must not retry without a journal")).unwrap();assert!(!result.pending);
     }
     #[test] fn reject_invalid_requests() {
         let mut r = Request { model:"iptime-ax3000sm".into(), index:4, guid:"11111111-2222-3333-4444-555555555555".into(), mac:"00-11-22-33-44-55".into() };

@@ -147,10 +147,14 @@ const AUTH_FAILED: &str = "관리자 인증에 실패했습니다.";
 const AUTH_UNKNOWN: &str = "관리자 인증 요청 결과를 확인하지 못했습니다.";
 const COMMAND_FAILED: &str = "관리자 인증 후 시스템 네트워크 명령이 실패했습니다.";
 const ARP_FAILED: &str = "복구 대상 ARP 캐시를 안전하게 갱신하지 못했습니다.";
+const ARP_LOOKUP_FAILED: &str = "복구 대상 ARP 항목이 충돌하거나 조회 결과가 올바르지 않습니다. 다른 네트워크 연결을 분리하세요.";
+const PROBE_PING_FAILED: &str = "복구 연결 확인용 ping 명령을 실행하지 못했습니다. 유선 어댑터와 임시 IP를 확인하세요.";
+const PROBE_LOCAL_NETWORK_DENIED: &str = "네트워크 탐색 권한이 거부되었습니다. 운영체제의 로컬 네트워크 접근 및 실행 권한을 확인하세요.";
 pub(crate) fn diagnostic_code(message: &str) -> Option<&'static str> {
     [(AUTH_CANCELLED,"authorization_cancelled"),(AUTH_FAILED,"authorization_failed"),
      (AUTH_UNKNOWN,"authorization_unknown"),(COMMAND_FAILED,"network_command_failed"),
-     (ARP_FAILED,"arp_refresh_failed")].into_iter().find_map(|(prefix,code)|message.starts_with(prefix).then_some(code))
+     (ARP_FAILED,"arp_refresh_failed"),(ARP_LOOKUP_FAILED,"probe_arp_lookup_failed"),
+     (PROBE_PING_FAILED,"probe_ping_failed"),(PROBE_LOCAL_NETWORK_DENIED,"probe_local_network_denied")].into_iter().find_map(|(prefix,code)|message.starts_with(prefix).then_some(code))
 }
 #[cfg(any(target_os = "macos", test))]
 fn mac_auth_result(success:bool, stdout:&str)->Result<(),String> {
@@ -294,8 +298,8 @@ fn mac_entry(text:&str,name:&str,target:&str)->Result<Option<MacNeighbor>,String
     Ok(entry)
 }
 #[cfg(any(target_os = "macos", test))]
-fn mac_neighbor(text:&str,name:&str,target:&str)->Option<String>{
-    mac_entry(text,name,target).ok().flatten().and_then(|e|e.mac)
+fn mac_neighbor(text:&str,name:&str,target:&str)->Result<Option<String>,String>{
+    Ok(mac_entry(text,name,target).map_err(|_|err(ARP_LOOKUP_FAILED))?.and_then(|e|e.mac))
 }
 #[cfg(target_os="macos")]
 fn mac_snapshot()->Result<String,String>{read(ARP,&["-n","-a"]).map_err(|_|err(ARP_FAILED))}
@@ -318,17 +322,33 @@ fn clear_mac_neighbor(name:&str,target:&str,mut snapshot:impl FnMut()->Result<St
 }
 fn neighbor(n:&Nic,target:Ipv4Addr)->Result<Option<String>,String>{
     let t=target.to_string();
-    #[cfg(target_os="macos")] { Ok(mac_neighbor(&mac_snapshot()?,&n.name,&t)) }
+    #[cfg(target_os="macos")] { mac_neighbor(&mac_snapshot().map_err(|_|err(ARP_LOOKUP_FAILED))?,&n.name,&t) }
     #[cfg(target_os="linux")] {
         let rows:Vec<serde_json::Value>=serde_json::from_str(&read(tool(IP_PATHS)?,&["-j","neigh","show","to",&t,"dev",&n.name])?).map_err(|_|err("ARP 조회 오류"))?;
         Ok(rows.iter().find_map(|v|{if v["dst"].as_str()!=Some(t.as_str())||!v["state"].as_array().is_some_and(|s|s.iter().any(|a|matches!(a.as_str(),Some("REACHABLE"|"STALE"|"DELAY"|"PROBE")))){return None;}v["lladdr"].as_str().and_then(normalize_mac)}))
     }
 }
-fn ping(source:Ipv4Addr,target:Ipv4Addr)->Result<bool,String>{
+// Keep command failure separate from a successful ARP trigger with no ICMP reply.
+// macOS ping exit 2 is ordinary no-reply; Linux iputils uses exit 1.
+fn ping_result(code:Option<i32>,stderr:&[u8],macos:bool)->Result<bool,String>{
+    let detail=String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    if ["operation not permitted","permission denied","local network prohibited","local network access denied"].iter().any(|text|detail.contains(*text)){
+        return Err(err(PROBE_LOCAL_NETWORK_DENIED));
+    }
+    match code {
+        Some(0)=>Ok(true),
+        Some(code) if code==(if macos {2} else {1})=>Ok(false),
+        _=>Err(err(PROBE_PING_FAILED)),
+    }
+}
+fn ping(n:&Nic,source:Ipv4Addr,target:Ipv4Addr)->Result<bool,String>{
     let s=source.to_string();let t=target.to_string();
-    #[cfg(target_os="macos")] let o=command("/sbin/ping",&["-n","-c","1","-W","1000","-t","2","-S",&s,&t])?;
-    #[cfg(target_os="linux")] let o=command(tool(PING_PATHS)?,&["-n","-c","1","-W","1","-w","2","-I",&s,&t])?;
-    Ok(o.status.success())
+    // -S alone selects the address, not the interface. Bind both after checking
+    // the normal route, so discovery does not escape to another network.
+    #[cfg(target_os="macos")] let o=command("/sbin/ping",&["-n","-b",&n.name,"-c","2","-W","1000","-t","3","-S",&s,&t]);
+    #[cfg(target_os="linux")] let o={let _=n;command(tool(PING_PATHS)?,&["-n","-c","1","-W","1","-w","2","-I",&s,&t])};
+    let o=o.map_err(|_|err(PROBE_PING_FAILED))?;
+    ping_result(o.status.code(),&o.stderr,cfg!(target_os="macos"))
 }
 fn peer(n:&Nic,source:Ipv4Addr,target:Ipv4Addr,fresh:bool)->Result<Option<String>,String>{
     // A fresh probe must actually invalidate the old neighbor before any
@@ -345,7 +365,7 @@ fn peer(n:&Nic,source:Ipv4Addr,target:Ipv4Addr,fresh:bool)->Result<Option<String
         if neighbor(n,target)?.is_some(){return Ok(None);}
     }
     if !route_ok(n,source,target)?{return if strict_route {Err(err("복구 대상의 유선 경로가 변경되었습니다."))} else {Ok(None)};}
-    let _=ping(source,target)?; // ARP-only bootloaders need not answer ICMP.
+    let _=ping(n,source,target)?; // ARP-only bootloaders need not answer ICMP.
     if !route_ok(n,source,target)?{return if strict_route {Err(err("복구 대상의 유선 경로가 변경되었습니다."))} else {Ok(None)};}
     Ok(neighbor(n,target)?.filter(|m|!m.eq_ignore_ascii_case(&n.mac)))
 }
@@ -418,7 +438,7 @@ mod tests {
         nic.ethernet=false;
         assert!(selected(&[nic],&valid).is_err());
     }
-    #[test] fn scoped_dynamic_neighbor(){let s="? (192.168.0.1) at 2:11:22:33:44:55 on en5 ifscope [ethernet]";assert_eq!(mac_neighbor(s,"en5","192.168.0.1").as_deref(),Some("02-11-22-33-44-55"));assert!(mac_neighbor(s,"en0","192.168.0.1").is_none());assert!(mac_neighbor(&format!("{s} permanent"),"en5","192.168.0.1").is_none());}
+    #[test] fn scoped_dynamic_neighbor(){let s="? (192.168.0.1) at 2:11:22:33:44:55 on en5 ifscope [ethernet]";assert_eq!(mac_neighbor(s,"en5","192.168.0.1").unwrap().as_deref(),Some("02-11-22-33-44-55"));assert!(mac_neighbor(s,"en0","192.168.0.1").is_err());assert!(mac_neighbor(&format!("{s} permanent"),"en5","192.168.0.1").is_err());}
     #[test] fn mac_delete_scope_and_disappearance(){
         let target="192.168.0.1";
         for (suffix,expected) in [(" ifscope",vec!["-d",target,"ifscope","en5"]),("",vec!["-d",target])] {
@@ -446,7 +466,7 @@ mod tests {
         }
         let mut snapshots=[resolved,incomplete].into_iter();
         assert_eq!(clear_mac_neighbor("en5",target,||Ok(snapshots.next().unwrap().into()),|_|Err(err(AUTH_CANCELLED))),Err(err(AUTH_CANCELLED)));
-        assert!(mac_neighbor(incomplete,"en5",target).is_none());
+        assert!(mac_neighbor(incomplete,"en5",target).unwrap().is_none());
     }
     #[test] fn mac_rejects_unsafe_entries_and_lookup_failure(){
         let target="192.168.0.1";
@@ -457,6 +477,22 @@ mod tests {
         assert!(mac_entry("? (192.168.0.1) at (incomplete) on en5 ifscope [ethernet]","en5",target).unwrap().unwrap().mac.is_none());
         let mut snapshots=vec![Ok(line.into()),Err(err(ARP_FAILED))].into_iter();
         assert!(clear_mac_neighbor("en5",target,||snapshots.next().unwrap(),|_|Err(err(COMMAND_FAILED))).is_err());
+    }
+    #[test] fn ping_distinguishes_no_reply_from_command_and_permission_errors(){
+        assert_eq!(ping_result(Some(0),b"",true),Ok(true));
+        assert_eq!(ping_result(Some(2),b"",true),Ok(false));
+        assert_eq!(ping_result(Some(1),b"",false),Ok(false));
+        assert_eq!(ping_result(Some(71),b"raw private error",true),Err(err(PROBE_PING_FAILED)));
+        assert_eq!(ping_result(Some(2),b"ping: sendto: Operation not permitted",true),Err(err(PROBE_LOCAL_NETWORK_DENIED)));
+        assert_eq!(ping_result(Some(1),b"Permission denied",false),Err(err(PROBE_LOCAL_NETWORK_DENIED)));
+        assert_eq!(ping_result(None,b"",true),Err(err(PROBE_PING_FAILED)));
+    }
+    #[test] fn mac_lookup_distinguishes_missing_incomplete_and_conflicting_entries(){
+        let target="192.168.0.1";
+        let line="? (192.168.0.1) at 2:11:22:33:44:55 on en5 ifscope [ethernet]";
+        assert_eq!(mac_neighbor("","en5",target),Ok(None));
+        assert_eq!(mac_neighbor("? (192.168.0.1) at (incomplete) on en5 ifscope [ethernet]","en5",target),Ok(None));
+        assert_eq!(mac_neighbor(&format!("{line}\n{line}"),"en5",target),Err(err(ARP_LOOKUP_FAILED)));
     }
     #[test] fn mac_authorization_result_is_redacted_and_distinct(){
         for (success,output,expected) in [(true,"SSHUB_EXIT_0",None),(true,"SSHUB_EXIT_1",Some(COMMAND_FAILED)),(true,"SSHUB_AUTH_CANCELLED",Some(AUTH_CANCELLED)),(true,"SSHUB_AUTH_FAILED",Some(AUTH_FAILED)),(false,"SSHUB_EXIT_0",Some(AUTH_UNKNOWN)),(true,"raw private data",Some(AUTH_UNKNOWN))] {
