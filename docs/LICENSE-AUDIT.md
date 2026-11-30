@@ -1,4 +1,4 @@
-# Dependency and asset audit (0.1.27)
+# Dependency and asset audit (0.1.28)
 
 This is a preliminary, reproducible metadata audit, not a legal clearance or a binary distribution notice. The source archive and previous OSS patch were the inputs; no registry packages were downloaded in the audit environment.
 

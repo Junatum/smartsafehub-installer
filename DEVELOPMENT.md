@@ -4,7 +4,7 @@
 
 Node.js 24.x, npm 및 Rust stable을 사용한다. nvm 사용 시 `nvm install`, `nvm use`로 `.nvmrc`를 적용하고 `node -v`로 확인한다. CI는 `.nvmrc`를 읽는다. npm은 `engine-strict=true`와 `engines.node`로 다른 Node.js 메이저 버전에서의 의존성 설치를 거부한다. Node.js 24의 기본 TypeScript 타입 제거 기능을 사용하므로 `npm test`에 실험적 플래그가 필요하지 않다.
 
-## CI 실행 정책 (0.1.27)
+## CI 실행 정책 (0.1.28)
 
 - Quick CI: `develop`, `main`, `production` 브랜치 push 및 모든 PR에서 실행한다. 다른 작업 브랜치는 PR을 열면 검증되며, PR이 없는 경우에는 Actions에서 수동 실행할 수 있다. 통합 브랜치 간 PR은 merge 결과를 별도로 검사할 수 있다.
 - Full CI: 모든 태그 push 또는 Actions → Installer CI → Run workflow에서 `full`을 선택(기본값)하면 실행한다. `full`을 해제하면 Quick CI만 실행한다. 배포 전에는 동일한 커밋에서 Full CI가 성공해야 한다.

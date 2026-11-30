@@ -21,6 +21,8 @@ test('developer preview documents distinguish licensing, official release and th
  const readme=read('README.md');
  assert.match(readme,/Developer Preview/);
  assert.match(readme,/GPL-3\.0-or-later/);
+ assert.deepEqual(readme.match(/^Copyright.*$/gm),['Copyright (c) 2026 SmartSafeHub Installer contributors.']);
+ assert.match(read('TRADEMARKS.md'),/does not add restrictions to GPL copyright permissions/);
  for(const file of ['SECURITY.md','CONTRIBUTING.md','TRADEMARKS.md','THIRD-PARTY-NOTICES.md']){
   assert.ok(readme.includes(`](${file})`),file);
   assert.ok(read(file).trim().length>0,file);
