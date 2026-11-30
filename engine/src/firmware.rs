@@ -1,5 +1,5 @@
-//! Stable Factory downloads only. HTTPS metadata and bounded, SHA-256 verified bytes.
-//! No flash, no disk cache, no URL or digest supplied by the frontend.
+//! Stable Hub Factory downloads and explicitly selected developer Factory images.
+//! Hub HTTPS policy is independent of the operator-supplied local test digest.
 use reqwest::{blocking::Client, redirect::Policy, Url};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -55,6 +55,36 @@ impl VerifiedFirmware {
         check_time(&self.manifest, now()?)?;
         Ok(&self.bytes)
     }
+}
+/// Local developer Factory image, never constructed by the Stable Hub resolver.
+/// A trusted build digest and expected ROM identity are supplied by the operator;
+/// the filename and digest do not independently establish image authenticity.
+pub struct LocalFactory { info: FirmwareInfo, bytes: Vec<u8> }
+pub const LOCAL_FACTORY_MODEL: &str = "iptime-ax3000sm";
+impl LocalFactory {
+    pub fn info(&self) -> FirmwareInfo { self.info.clone() }
+    pub fn bytes_for(&self, code: &str) -> Result<&[u8], Error> {
+        if code != self.info.device_code { return Err(Error::Policy); }
+        if now()? >= self.info.expires_at { return Err(Error::Expired); }
+        Ok(&self.bytes)
+    }
+}
+pub fn local_factory_filename(code: &str, filename: &str) -> bool {
+    code == LOCAL_FACTORY_MODEL && safe_segment(filename, 200) &&
+        crate::devices::find(code).is_some_and(|d| d.accepts_filename(filename)) &&
+        !filename.contains("sysupgrade") && !filename.contains("initramfs")
+}
+pub fn local_factory_metadata(code: &str, build_id: &str, sha256: &str, confirmed: bool) -> bool {
+    code == LOCAL_FACTORY_MODEL && confirmed && safe_segment(build_id, 128) &&
+        sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit())
+}
+pub fn prepare_local_factory(code: &str, filename: &str, bytes: Vec<u8>, build_id: &str, sha256: &str, confirmed: bool) -> Result<LocalFactory, Error> {
+    if !local_factory_metadata(code, build_id, sha256, confirmed) || !local_factory_filename(code, filename) { return Err(Error::Policy); }
+    if bytes.is_empty() || bytes.len() > crate::tftp::MAX_IMAGE { return Err(Error::Size); }
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    if !digest.eq_ignore_ascii_case(sha256) { return Err(Error::Hash); }
+    let info = FirmwareInfo { device_code: code.into(), version: String::new(), build_id: build_id.into(), filename: filename.into(), size_bytes: bytes.len(), expires_at: now()?.saturating_add(MAX_TTL), sha256: digest };
+    Ok(LocalFactory { info, bytes })
 }
 fn now() -> Result<u64, Error> { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).map_err(|_| Error::Clock) }
 fn safe_segment(s: &str, max: usize) -> bool {
@@ -143,6 +173,29 @@ mod tests {
     fn run(m: &Manifest, image: &[u8]) -> Result<VerifiedFirmware, Error> {
         let raw = serde_json::to_vec(m).unwrap(); let mut calls = 0;
         prepare_with(CODE,|_,_| { calls+=1; Ok(if calls==1 {raw.clone()} else {image.to_vec()}) },||Ok(NOW))
+    }
+    #[test] fn local_factory_requires_matching_model_filename_metadata_and_digest() {
+        let m = manifest();
+        let prepare = |code: &str, name: &str, bytes: &[u8], build: &str, digest: &str, confirmed| {
+            prepare_local_factory(code, name, bytes.to_vec(), build, digest, confirmed)
+        };
+        let mut image = prepare(CODE, &m.filename, IMAGE, &m.build_id, &m.sha256.to_uppercase(), true).unwrap();
+        assert_eq!(image.bytes_for(CODE).unwrap(), IMAGE);
+        assert_eq!(image.info().build_id, m.build_id);
+        assert_eq!(image.info().sha256, m.sha256);
+        assert!(image.bytes_for("iptime-ax3000se").is_err());
+        for name in ["firmware.bin", "openwrt-iptime_ax3000se-squashfs-factory.bin", "iptime_ax3000sm-squashfs-sysupgrade.bin", "initramfs-iptime_ax3000sm-squashfs-factory.bin", "../iptime_ax3000sm-squashfs-factory.bin", "iptime_ax3000sm-squashfs-factory.bin.exe"] {
+            assert!(prepare(CODE, name, IMAGE, &m.build_id, &m.sha256, true).is_err(), "{name}");
+        }
+        assert!(prepare("iptime-ax3000se", &m.filename, IMAGE, &m.build_id, &m.sha256, true).is_err());
+        assert!(prepare(CODE, &m.filename, IMAGE, &m.build_id, &m.sha256, false).is_err());
+        assert!(image.info().version.is_empty());
+        assert!(prepare(CODE, &m.filename, IMAGE, "../build", &m.sha256, true).is_err());
+        assert!(matches!(prepare(CODE, &m.filename, b"changed bytes", &m.build_id, &m.sha256, true), Err(Error::Hash)));
+        assert!(matches!(prepare(CODE, &m.filename, &[], &m.build_id, &m.sha256, true), Err(Error::Size)));
+        assert!(matches!(prepare(CODE, &m.filename, &vec![0;crate::tftp::MAX_IMAGE+1], &m.build_id, &m.sha256, true), Err(Error::Size)));
+        image.info.expires_at = 0;
+        assert!(matches!(image.bytes_for(CODE), Err(Error::Expired)));
     }
     #[test] fn existing_resolve_api_uses_post_and_download_uses_get() {
         let client = Client::builder().https_only(true).build().unwrap();

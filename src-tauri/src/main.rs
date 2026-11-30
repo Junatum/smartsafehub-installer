@@ -39,6 +39,20 @@ async fn network_restore() -> Result<network::Status,String> {
 async fn firmware_prepare(code: String) -> Result<installer_engine::firmware::FirmwareInfo, String> {
     tauri::async_runtime::spawn_blocking(move || firmware::prepare(&code)).await.map_err(|_| "펌웨어 준비 작업 중단".to_string())?
 }
+// Developer Factory picker: independent expected build metadata, never arbitrary paths or URLs.
+#[tauri::command]
+async fn local_factory_prepare(window: tauri::WebviewWindow, code: String, build_id: String, sha256: String, confirmed: bool) -> Result<Option<installer_engine::firmware::FirmwareInfo>,String> {
+    use tauri_plugin_dialog::DialogExt;
+    if !transfer_enabled(&code) { return Err("지원하지 않는 설치 환경입니다.".into()); }
+    tauri::async_runtime::spawn_blocking(move || {
+        boot::clear()?;
+        firmware::pick_local_factory(&code,&build_id,&sha256,confirmed,|| {
+            window.dialog().file().set_title("SmartSafeHub 시험 Factory 펌웨어 선택").set_parent(&window)
+                .add_filter("Factory firmware", &["bin"]).blocking_pick_file()
+                .map(|file|file.into_path().map_err(|_|"로컬 펌웨어 파일을 선택하세요.".to_string())).transpose()
+        })
+    }).await.map_err(|_|"펌웨어 파일 선택 작업이 중단되었습니다.".to_string())?
+}
 // Native dialog only: IPC accepts model and consent, never a caller-supplied path or bytes.
 #[tauri::command]
 async fn stock_prepare(window: tauri::WebviewWindow, code: String, confirmed: bool) -> Result<Option<installer_engine::firmware::FirmwareInfo>,String> {
@@ -123,8 +137,8 @@ impl TransferFailure {
     }
 }
 #[tauri::command]
-async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, expected_mac: String, confirmed: bool, restore_stock: Option<bool>, stock_direct_boot: Option<bool>) -> Result<boot::Report,TransferFailure> {
-    if !confirmed || !transfer_enabled(&request.model) { return Err(TransferFailure::new("지원되지 않는 기기 또는 환경이거나 설치 확인이 필요합니다.".into(),TransferPhase::Preparing)); }
+async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, expected_mac: String, confirmed: bool, restore_stock: Option<bool>, stock_direct_boot: Option<bool>, local_factory: Option<bool>) -> Result<boot::Report,TransferFailure> {
+    if !confirmed || !transfer_enabled(&request.model) || (restore_stock==Some(true) && local_factory==Some(true)) { return Err(TransferFailure::new("지원되지 않는 기기 또는 환경이거나 설치 확인이 필요합니다.".into(),TransferPhase::Preparing)); }
     tauri::async_runtime::spawn_blocking(move || {
         let mut phase=TransferPhase::Revalidating;
         let mut tftp_summary=None;
@@ -134,7 +148,7 @@ async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, exp
         boot::clear()?;
         let (image,stock)=if restore_stock==Some(true) {
             (None,Some(firmware::take_stock(&request,&expected_mac,stock_direct_boot==Some(true))?))
-        } else {(Some(firmware::take_for_transfer(&request.model)?),None)};
+        } else {(Some(firmware::take_for_transfer(&request.model,local_factory==Some(true))?),None)};
         let info=match (&image,&stock) {
             (Some(image),None)=>image.info(),
             (None,Some(stock))=>stock.info(),
@@ -153,7 +167,8 @@ async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, exp
         };
         let mut stats=installer_engine::tftp::TransferStats::default();
         let transfer_result=match (&image,&stock) {
-            (Some(image),None)=>installer_engine::recovery::transfer(&request.model,image,progress,&mut stats),
+            (Some(firmware::InstallImage::Hub(image)),None)=>installer_engine::recovery::transfer(&request.model,image,progress,&mut stats),
+            (Some(firmware::InstallImage::Local(image)),None)=>installer_engine::recovery::transfer_local_factory(&request.model,image,progress,&mut stats),
             (None,Some(stock))=>installer_engine::recovery::transfer_stock(&request.model,stock,progress,&mut stats),
             _=>unreachable!(),
         };
@@ -215,7 +230,7 @@ fn main() {
     let _instance = network::instance_lock().expect("Another installer is running or the recovery directory is inaccessible");
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, boot_recheck, diagnostics_save])
+        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, boot_recheck, diagnostics_save, local_factory_prepare])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]

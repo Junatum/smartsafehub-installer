@@ -112,6 +112,7 @@ test('initial online setup guidance is limited to real SmartSafeHub installation
  assert.ok(finish.indexOf('미리보기를 완료했습니다')<finish.indexOf('<h1>실물 설치 확인을 완료했습니다'));
  assert.doesNotMatch(real,/invoke\(|setTimeout\(|setInterval\(/);
  const mock=read('tests/layout-qa.py');
- const guide=real.slice(real.indexOf('<div class="info finish-next">'),real.indexOf('<div class="website-actions finish-actions">'));
+ const guide=real.slice(real.indexOf('<div class="info finish-next"><strong>인터넷 연결 및 초기 설정'),real.indexOf('<div class="website-actions finish-actions">')).replace(/}$/,'');
+ assert.match(real,/localFactory\?<div class="info finish-next"><strong>시험 펌웨어 검증/);
  assert.ok(mock.includes(guide),'layout fixture mirrors actual guidance');
 });

@@ -110,3 +110,5 @@ main{padding:22px}h1{font-size:24px;margin-bottom:4px}p{line-height:1.4;margin:5
 .finish:has(.finish-next)>p{margin:3px 0 5px}
 .finish:has(.finish-next) .finish-icon{width:48px;height:48px;margin-bottom:6px}
 .finish:has(.finish-next) .finish-actions{margin:6px 0 3px}
+
+.local-factory-panel>p{margin:4px 0;line-height:1.35;font-size:13px}.local-factory-panel .firmware-ready{margin:4px 0;padding:4px 10px}.local-factory-panel .firmware-ready p{line-height:1.3;margin:3px 0}.local-factory-fields{display:grid;gap:4px;margin:5px 0}.local-factory-fields label{display:grid;grid-template-columns:85px minmax(0,1fr);align-items:center;gap:5px;font-size:12px}.local-factory-fields input{min-width:0;width:100%;box-sizing:border-box;padding:3px 7px;border:1px solid currentColor;border-radius:5px;background:transparent;color:inherit}.local-factory-panel .row{flex-wrap:wrap;gap:6px}.local-factory-panel .row button{padding:7px 12px}

@@ -2,6 +2,16 @@
 
 Historical entries describe the behavior and restrictions at the time of each version. See the current [README](README.md) and [development guide](DEVELOPMENT.md) for current requirements.
 
+## 1.1.7
+
+### Improvements
+- Add a separate AX3000SM developer workflow for installing a local SmartSafeHub Factory image without a Hub download.
+- Require the expected ROM build ID and SHA-256 from the trusted build output, validate the filename and bounded bytes natively, and reuse existing TFTP and network restoration safeguards.
+- Keep Stable installation and OEM restoration separate; instruct test users to keep WAN disconnected for the recovery pilot checks.
+
+### Tests
+- Cover local Factory metadata, model, filename, digest, source isolation, cache consumption, and manual build identity confirmation.
+
 ## 1.1.6
 
 ### Improvements

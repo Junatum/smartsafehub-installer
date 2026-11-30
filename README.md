@@ -2,7 +2,7 @@
 
 SmartSafeHub Installer is a desktop utility for installing SmartSafeHub firmware on supported routers. It uses Tauri 2, Rust, Preact, TypeScript and Vite, with a Korean-language installation wizard.
 
-**Version 1.1.6 — Developer Preview.** The version number identifies the software, not completion of hardware validation or an official end-user binary release. Both recovery profiles remain unverified. The installer can change host networking and flash real router firmware. Test only with spare, isolated equipment and an available OEM recovery method.
+**Version 1.1.7 — Developer Preview.** The version number identifies the software, not completion of hardware validation or an official end-user binary release. Both recovery profiles remain unverified. The installer can change host networking and flash real router firmware. Test only with spare, isolated equipment and an available OEM recovery method.
 
 A successful AX3000SM installation and RESET timer operation on macOS were reported for 0.1.12 on November 29, 2026. Repeated installation, failure recovery and other platform combinations still require validation.
 
@@ -19,6 +19,7 @@ A successful AX3000SM installation and RESET timer operation on macOS were repor
 - Physical wired adapter discovery; temporary IPv4 configuration and restoration for ordinary DHCP and static IPv4 on Windows, and secondary IPv4 aliases on macOS/Linux.
 - Automatic recovery discovery (ARP) after CPU LED confirmation, model-specific transfer policy, TFTP WRQ and progress reporting.
 - Stable Factory firmware download before disconnecting the internet, HTTPS and SHA-256/size verification, and in-memory caching. Requires the deployed Hub API.
+- Separate AX3000SM local test Factory installation for developer-built images, using the trusted build SHA-256 and ROM build ID. See [Local Factory installation](docs/LOCAL-FACTORY.md).
 - Workflow progress for transfer, settling, network restoration and web checks, with automatic restoration attempts after failure and model/release confirmation.
 - Native builds and CI for all four platform/architecture targets.
 

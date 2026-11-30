@@ -31,7 +31,7 @@ export function canApplyNetwork(s:Wizard, devices:Device[], adapters:Adapter[], 
   return !demo && status?.supported===true && status.elevated && !status.pending && confirmed && s.step===3 && s.consent && s.connected && devices.some(d=>d.code===s.device) && adapters.some(a=>a.index===s.adapter && a.status.toLowerCase()==='up' && !!a.guid && !!a.mac);
 }
 
-export type FirmwareInfo = {deviceCode:string; version:string; filename:string; sizeBytes:number; expiresAt:number; sha256:string};
+export type FirmwareInfo = {deviceCode:string; buildId?:string; version:string; filename:string; sizeBytes:number; expiresAt:number; sha256:string};
 export function isFirmwareReady(info:FirmwareInfo|null, code:string, now:number):boolean {
   return info!==null && info.deviceCode===code && Number.isFinite(now) && Number.isSafeInteger(info.expiresAt) && info.expiresAt>now && Number.isSafeInteger(info.sizeBytes) && info.sizeBytes>0 && /^[a-f0-9]{64}$/.test(info.sha256);
 }
@@ -40,9 +40,13 @@ export function canTransfer(s:Wizard, device:Device|undefined, status:NetworkSta
   return s.step===3 && s.consent && s.connected && active && firmwareReady && confirmed && device?.code===s.device && device.transferSupported===true && status?.pending===true && status.elevated && status.supported && /^([0-9A-Fa-f]{2}-){5}[0-9A-Fa-f]{2}$/.test(peer);
 }
 
-export type BootReport = {expectedVersion:string; expectedModel:string; expectedSha256:string; peerMac:string; networkRestored:boolean; observation:string; detail:string; identity?:string};
+export type BootReport = {expectedBuildId?:string; expectedVersion:string; expectedModel:string; expectedSha256:string; peerMac:string; networkRestored:boolean; observation:string; detail:string; identity?:string};
 export function canConfirmInstallation(report:BootReport|null, net:NetworkStatus|null, model:string, version:string, confirmed:boolean):boolean {
   return !!report && net?.pending===false && report.observation!=='stock_manual' && report.identity!=='mismatch' && ((report.identity==='match' && report.networkRestored && report.observation==='shell_ready') || (model===report.expectedModel && version.trim()===report.expectedVersion && confirmed));
+}
+
+export function canConfirmLocalFactory(report:BootReport|null, net:NetworkStatus|null, model:string, buildId:string, confirmed:boolean):boolean {
+  return !!report && !!report.expectedBuildId && net?.pending===false && report.observation!=='stock_manual' && report.identity!=='mismatch' && ((report.identity==='match' && report.networkRestored && report.observation==='shell_ready') || (model===report.expectedModel && buildId===report.expectedBuildId && confirmed));
 }
 
 export function shouldAutoProbe(step:number,demo:boolean,active:boolean,net:NetworkStatus|null,ledConfirmed:boolean,busy:boolean,phase:string,started=false):boolean {
@@ -122,6 +126,11 @@ export function stockFileExtension(name:string):string|null {
   const suffix=name.slice(dot);
   // ASCII case-insensitive suffix only; no trimming or MIME fallback.
   return STOCK_EXTENSIONS.find(ext=>ext===suffix.toLowerCase()&&/^\.[A-Za-z]+$/.test(suffix))??null;
+}
+export type LocalFactoryMetadata = {buildId:string; sha256:string};
+export function canSelectLocalFactory(s:Wizard,a:ActionState,preparing:boolean,m:LocalFactoryMetadata):boolean {
+  return s.device==='iptime-ax3000sm' && canSelectStock(s,a,preparing) &&
+    /^[A-Za-z0-9._-]{1,128}$/.test(m.buildId) && m.buildId!=='.' && m.buildId!=='..' && /^[a-fA-F0-9]{64}$/.test(m.sha256);
 }
 export function canSelectStock(s:Wizard,a:ActionState,preparing:boolean):boolean {
   return s.step===1 && canPrepareFirmware(s,a,preparing);

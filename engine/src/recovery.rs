@@ -29,6 +29,12 @@ pub fn transfer(code: &str, firmware: &VerifiedFirmware, progress: impl FnMut(us
     let bytes = firmware.bytes_for(code).map_err(|e| io::Error::new(io::ErrorKind::InvalidData,e.message()))?;
     tftp::upload(SocketAddr::from((p.local,0)), SocketAddr::from((p.remote,p.port)),p.filename,bytes,tftp::Options::default(),progress,stats)
 }
+/// Local Factory test images use the same fixed transport, with independent model/expiry checks.
+pub fn transfer_local_factory(code: &str, firmware: &crate::firmware::LocalFactory, progress: impl FnMut(usize), stats: &mut tftp::TransferStats) -> io::Result<()> {
+    let p = profile(code).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput,"unsupported device"))?;
+    let bytes = firmware.bytes_for(code).map_err(|e| io::Error::new(io::ErrorKind::InvalidData,e.message()))?;
+    tftp::upload(SocketAddr::from((p.local,0)), SocketAddr::from((p.remote,p.port)),p.filename,bytes,tftp::Options::default(),progress,stats)
+}
 /// Stock images have a distinct local type and cannot enter the Hub install path.
 pub fn transfer_stock(code: &str, firmware: &crate::stock::LocalStock, progress: impl FnMut(usize), stats:&mut tftp::TransferStats) -> io::Result<()> {
     let p = profile(code).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput,"unsupported device"))?;

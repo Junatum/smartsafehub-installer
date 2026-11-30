@@ -1,7 +1,14 @@
-//! Native-only firmware cache. The frontend receives metadata, never bytes or URLs.
+//! Native-only firmware cache. Hub, developer Factory and OEM sources stay distinct.
+//! The frontend receives metadata, never bytes or URLs.
 use installer_engine::firmware::{self, FirmwareInfo, VerifiedFirmware};
 use std::{sync::Mutex, path::{Path, PathBuf}, fs::File, io::Read};
-static CACHE: Mutex<Option<VerifiedFirmware>> = Mutex::new(None);
+pub enum InstallImage { Hub(VerifiedFirmware), Local(firmware::LocalFactory) }
+impl InstallImage {
+    pub fn info(&self) -> FirmwareInfo {
+        match self { Self::Hub(image) => image.info(), Self::Local(image) => image.info() }
+    }
+}
+static CACHE: Mutex<Option<InstallImage>> = Mutex::new(None);
 
 pub fn clear() -> Result<(), String> {
     let mut cache = CACHE.try_lock().map_err(|_| "펌웨어 준비 작업이 진행 중입니다.".to_string())?;
@@ -15,15 +22,19 @@ pub fn prepare(code: &str) -> Result<FirmwareInfo, String> {
     *cache = None; // A failed attempt must not leave earlier verified data available.
     let firmware = firmware::prepare(code).map_err(|e| e.message().to_string())?;
     let info = firmware.info();
-    *cache = Some(firmware);
+    *cache = Some(InstallImage::Hub(firmware));
     Ok(info)
 }
 
 /// Consume the verified image before a transfer attempt. No automatic full-image retry.
-pub fn take_for_transfer(code: &str) -> Result<VerifiedFirmware,String> {
+pub fn take_for_transfer(code: &str, local: bool) -> Result<InstallImage,String> {
     let mut cache = CACHE.try_lock().map_err(|_| "펌웨어 준비 작업이 진행 중입니다.".to_string())?;
     let image = cache.take().ok_or("검증된 펌웨어를 먼저 준비하세요.")?;
-    image.bytes_for(code).map_err(|e| e.message().to_string())?;
+    match (&image, local) {
+        (InstallImage::Hub(image), false) => image.bytes_for(code),
+        (InstallImage::Local(image), true) => image.bytes_for(code),
+        _ => return Err("선택한 펌웨어 설치 방식과 준비된 파일이 다릅니다. 다시 준비하세요.".into()),
+    }.map_err(|e| e.message().to_string())?;
     Ok(image)
 }
 
@@ -80,6 +91,22 @@ pub fn pick_stock(code:&str,confirmed:bool,pick:impl FnOnce()->Result<Option<Pat
     *stock=Some(StockCache{image,receipt:None});
     Ok(Some(info))
 }
+/// No caller-supplied path or bytes. A failed or cancelled attempt invalidates both kinds and any OEM receipt.
+pub fn pick_local_factory(code: &str, build_id: &str, sha256: &str, confirmed: bool, pick: impl FnOnce()->Result<Option<PathBuf>,String>) -> Result<Option<FirmwareInfo>,String> {
+    let mut cache = CACHE.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
+    let mut stock = STOCK.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
+    *cache = None;
+    *stock = None;
+    if !firmware::local_factory_metadata(code, build_id, sha256, confirmed) { return Err("AX3000SM 시험 펌웨어의 빌드 정보와 설치 동의를 확인하세요.".into()); }
+    let Some(path) = pick()? else { return Ok(None); };
+    let name = path.file_name().and_then(|v| v.to_str()).ok_or("펌웨어 파일 이름을 확인하세요.")?;
+    if !firmware::local_factory_filename(code, name) { return Err("AX3000SM용 squashfs-factory.bin 원본 파일을 선택하세요. Sysupgrade 및 제조사 파일은 사용할 수 없습니다.".into()); }
+    let bytes = read_stock_file(&path)?;
+    let image = firmware::prepare_local_factory(code, name, bytes, build_id, sha256, confirmed).map_err(|e| e.message().to_string())?;
+    let info = image.info();
+    *cache = Some(InstallImage::Local(image));
+    Ok(Some(info))
+}
 // Called only under the native network operation lock; lock order matches transfer.
 pub fn prepare_stock_recovery(req:&crate::network::Request, session:&crate::network::FailsafeSession)->Result<crate::oem_recovery::Prepared,String> {
     let _cache=CACHE.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
@@ -123,7 +150,42 @@ pub fn take_stock(req:&crate::network::Request, peer:&str, direct_boot:bool)->Re
             assert!(stock_extension(Path::new(name)).is_err(),"{name:?}");
         }
     }
+    static PICKER_TEST: Mutex<()> = Mutex::new(());
+    #[test] fn local_factory_cache_is_single_use_and_cannot_enter_other_sources() {
+        let _guard=PICKER_TEST.lock().unwrap();
+        let root=std::env::temp_dir().join(format!("ssh-local-factory-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&root).unwrap();
+        let path=root.join("iptime_ax3000sm-squashfs-factory.bin");
+        std::fs::write(&path,b"abc").unwrap();
+        let code=firmware::LOCAL_FACTORY_MODEL;
+        let hash="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let prepare=||pick_local_factory(code,"build-1",hash,true,||Ok(Some(path.clone()))).unwrap().unwrap();
+        let info=prepare();
+        assert_eq!(info.filename,"iptime_ax3000sm-squashfs-factory.bin");
+        assert!(take_for_transfer(code,false).is_err());
+        assert!(take_for_transfer(code,true).is_err());
+        prepare();
+        assert!(matches!(take_for_transfer(code,true).unwrap(),InstallImage::Local(_)));
+        assert!(take_for_transfer(code,true).is_err());
+        prepare();
+        assert!(pick_local_factory(code,"build-1",hash,true,||Ok(None)).unwrap().is_none());
+        assert!(CACHE.lock().unwrap().is_none());
+        prepare();
+        assert!(pick_local_factory(code,"build-1",hash,false,||panic!("no picker without consent")).is_err());
+        assert!(CACHE.lock().unwrap().is_none());
+        prepare();
+        assert!(pick_local_factory(code,"build-1",&"0".repeat(64),true,||Ok(Some(path.clone()))).is_err());
+        assert!(CACHE.lock().unwrap().is_none());
+        pick_stock(code,true,||Ok(Some(path.clone()))).unwrap().unwrap();
+        prepare();
+        assert!(STOCK.lock().unwrap().is_none());
+        pick_stock(code,true,||Ok(Some(path.clone()))).unwrap().unwrap();
+        assert!(CACHE.lock().unwrap().is_none());
+        clear().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test] fn native_picker_cancellation_and_invalid_files_never_keep_old_image() {
+        let _guard=PICKER_TEST.lock().unwrap();
         let root=std::env::temp_dir().join(format!("ssh-stock-picker-{}-{:?}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         std::fs::create_dir(&root).unwrap();
         let image=root.join("firmware.BIN");
