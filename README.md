@@ -2,7 +2,7 @@
 
 SmartSafeHub Installer is a desktop utility for installing SmartSafeHub firmware on supported routers. It uses Tauri 2, Rust, Preact, TypeScript and Vite, with a Korean-language installation wizard.
 
-**Version 1.0.3 — Developer Preview.** The version number identifies the software, not completion of hardware validation or an official end-user binary release. Both recovery profiles remain unverified. The installer can change host networking and flash real router firmware. Test only with spare, isolated equipment and an available OEM recovery method.
+**Version 1.1.0 — Developer Preview.** The version number identifies the software, not completion of hardware validation or an official end-user binary release. Both recovery profiles remain unverified. The installer can change host networking and flash real router firmware. Test only with spare, isolated equipment and an available OEM recovery method.
 
 A successful AX3000SM installation and RESET timer operation on macOS were reported for 0.1.12 on November 29, 2026. Repeated installation, failure recovery and other platform combinations still require validation.
 
@@ -64,6 +64,12 @@ Installer CI runs frontend checks, shared Rust engine tests and Windows network 
 - After settling, the installer restores PC networking and checks the public SmartSafeHub web UI. If the web check fails, retry only the web check, not the transfer. Confirm the actual model and release, then connect the internet cable to WAN, keep the PC on LAN and complete initial configuration.
 - If a recovery journal remains after forced termination, reopen the installer under the same account to restore networking. A forced termination during macOS/Linux authorization requires the additional checks in [Platforms](docs/PLATFORMS.md). See [Windows network recovery](docs/NETWORK.md).
 - Downloading diagnostics writes a uniquely named JSON report directly to the operating system’s configured Downloads folder; the browser preview uses the browser’s normal download behavior. The installer displays the filename only, and reports an error if the folder cannot be accessed. It contains allowlisted session events and relative times only and is not uploaded. The optional [installation status API](docs/INSTALL-STATUS-API.md) requires router-side support.
+
+## Restore manufacturer firmware
+
+Select **Restore official firmware** on the device selection screen (native mode only). Download the original recovery-compatible firmware for the exact hardware model/revision yourself from the manufacturer, then select the local file after acknowledging the brick and data-loss warning. The installer does not fetch OEM firmware, verify its origin, infer its model/version, inspect its format, or certify compatibility. A SHA-256 digest identifies the selected bytes only; it is not an authenticity check. Only the nonempty-file and TFTP size limits (32 MiB minus 1024 bytes) are enforced. The file is held in memory for up to 15 minutes before transfer; no OEM image is bundled or uploaded.
+
+Use the existing direct-LAN recovery procedure and explicitly confirm the LED and final transfer warning. The installer waits after the final ACK and restores PC networking, but does not run SmartSafeHub's web/identity probe for OEM images. Confirm normal boot, model and version in the manufacturer's management interface before completing the wizard. The default manufacturer management address may differ from SmartSafeHub. The AX3000SM/SE recovery profiles are not certified for OEM restoration; validate on spare hardware first. Other models are not supported.
 
 ## Documentation
 

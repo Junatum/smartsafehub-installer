@@ -1,0 +1,39 @@
+//! User-selected OEM image. No authenticity/model/content verification is claimed.
+//! Separate type prevents local files entering the verified Hub installation path.
+use crate::{firmware::FirmwareInfo, tftp::MAX_IMAGE};
+use sha2::{Digest, Sha256};
+use std::time::{SystemTime,UNIX_EPOCH};
+const TTL: u64 = 900;
+fn now() -> Result<u64,String> { SystemTime::now().duration_since(UNIX_EPOCH).map(|v|v.as_secs()).map_err(|_|"PC 시간 오류".into()) }
+pub struct LocalStock { info: FirmwareInfo, bytes: Vec<u8> }
+impl LocalStock {
+    pub fn info(&self)->FirmwareInfo { self.info.clone() }
+    pub fn bytes_for(&self,code:&str)->Result<&[u8],String> {
+        if self.info.device_code!=code || now()? >= self.info.expires_at { return Err("선택한 모델 또는 파일 준비 유효 시간을 확인하세요.".into()); }
+        Ok(&self.bytes)
+    }
+}
+pub fn prepare(code:&str,bytes:&[u8],confirmed:bool)->Result<LocalStock,String> {
+    if !confirmed || !crate::recovery::transfer_allowed(code) {return Err("지원 모델과 공식 펌웨어 복원 위험을 확인하세요.".into());}
+    if bytes.is_empty() || bytes.len()>MAX_IMAGE { return Err("파일이 비어 있거나 TFTP 전송 용량 한도를 초과합니다.".into()); }
+    let info=FirmwareInfo{device_code:code.into(),version:String::new(),build_id:String::new(),filename:"local-firmware.bin".into(),size_bytes:bytes.len(),expires_at:now()?.saturating_add(TTL),sha256:format!("{:x}",Sha256::digest(bytes))};
+    Ok(LocalStock{info,bytes:bytes.to_vec()})
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn local_file_requires_consent_supported_profile_and_transport_size() {
+        let code="iptime-ax3000sm";
+        let data=[1,2,3];
+        let mut image=prepare(code,&data,true).unwrap();
+        assert_eq!(image.bytes_for(code).unwrap(), &data);
+        assert!(image.info().version.is_empty()); // Never infer an OEM version.
+        assert!(image.bytes_for("iptime-ax3000se").is_err());
+        assert!(prepare(code,&data,false).is_err());
+        assert!(prepare("unknown",&data,true).is_err());
+        assert!(prepare(code,&[],true).is_err());
+        assert!(prepare(code,&vec![0;MAX_IMAGE+1],true).is_err());
+        image.info.expires_at=0;
+        assert!(image.bytes_for(code).is_err());
+    }
+}

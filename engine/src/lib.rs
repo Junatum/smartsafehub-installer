@@ -7,3 +7,5 @@ pub mod firmware;
 pub mod recovery;
 
 pub mod boot;
+
+pub mod stock;

@@ -2,6 +2,15 @@
 
 Historical entries describe the behavior and restrictions at the time of each version. See the current [README](README.md) and [development guide](DEVELOPMENT.md) for current requirements.
 
+## 1.1.0
+
+### Added
+- Add a separate official firmware restore workflow for AX3000SM and AX3000SE using a user-selected local image, with explicit brick-risk consent and manual boot confirmation.
+- Keep OEM file bytes separate from verified SmartSafeHub installation images; do not download or authenticate OEM images.
+
+### Tests
+- Cover local image transport limits, consent, model binding, expiry and manual restore confirmation.
+
 ## 1.0.3
 
 ### Improvements

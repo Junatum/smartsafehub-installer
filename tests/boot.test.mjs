@@ -38,7 +38,7 @@ test('default build includes transfer without a separate feature or workflow',()
  for(const file of ['src-tauri/Cargo.toml','src-tauri/src/main.rs','engine/src/recovery.rs','src/main.tsx','src/model.ts','.github/workflows/ci.yml','package.json']){
   assert.doesNotMatch(read(file),/lab-transfer|labTransfer|lab_transfer|IPTIME-LAB/,file);
  }
- assert.match(read('src-tauri/src/main.rs'),/recovery::transfer\(&request.model,&image,\|acknowledged\|/);
+ assert.match(read('src-tauri/src/main.rs'),/recovery::transfer\(&request.model,image,progress\)/);
 });
 test('웹 확인은 고정된 두 경로만 사용하고 재확인은 펌웨어와 네트워크 설정을 변경하지 않는다',()=>{
  const engine=read('engine/src/boot.rs'), boot=read('src-tauri/src/boot.rs'), main=read('src-tauri/src/main.rs');
@@ -80,7 +80,7 @@ test('router website shortcut is available after ACK and restoration on both rea
  for(const step of [0,1,2,3])assert.equal(canOpenRouterWebsite({...initial(),step,device:report.expectedModel},report,net,action,'acked'),false);
  const ui=read('src/main.tsx');
  assert.equal((ui.match(/disabled=\{!websiteOpenReady\} onClick=\{\(\)=>void openRouterWebsite\(\)\}/g)||[]).length,2);
- assert.match(ui,/async function openRouterWebsite\(\)\{\s*if\(!canOpenRouterWebsite/);
+ assert.match(ui,/async function openRouterWebsite\(\)\{\s*if\(stock\|\|!canOpenRouterWebsite/);
  assert.match(ui,/await invoke\('boot_open'\)/);
  const finish=ui.slice(ui.indexOf('{state.step===5&&'),ui.indexOf('</main>'));
  assert.match(finish,/finish-actions/);assert.match(finish,/기본 브라우저에서 열립니다/);

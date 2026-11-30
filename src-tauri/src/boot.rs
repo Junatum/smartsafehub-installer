@@ -84,6 +84,18 @@ pub fn complete(session: &RecoverySession<'_>, request: &Request, mac: &str,
     report
 }
 
+/// OEM firmware does not expose the SmartSafeHub identity endpoint. ACK plus
+/// settling is not proof of a successful flash; only the operator can confirm.
+pub fn complete_stock(session:&RecoverySession<'_>,request:&Request,mac:&str,
+    info:&installer_engine::firmware::FirmwareInfo,progress:impl Fn(&'static str,u64))->Report {
+    settle("settling",&progress);
+    progress("restoring",0);
+    let restored=session.restore();
+    Report { expected_version:String::new(),expected_build_id:String::new(),expected_model:request.model.clone(),
+        expected_sha256:info.sha256.clone(),peer_mac:mac.into(),network_restored:restored.is_ok(),
+        observation:"stock_manual",identity:"unavailable",detail:restored.err().unwrap_or_default() }
+}
+
 fn retained_identity(previous: &'static str, observed: &'static str) -> &'static str {
     if observed == "unavailable" && previous == "mismatch" { previous } else { observed }
 }

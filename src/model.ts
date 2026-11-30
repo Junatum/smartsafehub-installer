@@ -42,7 +42,7 @@ export function canTransfer(s:Wizard, device:Device|undefined, status:NetworkSta
 
 export type BootReport = {expectedVersion:string; expectedModel:string; expectedSha256:string; peerMac:string; networkRestored:boolean; observation:string; detail:string; identity?:string};
 export function canConfirmInstallation(report:BootReport|null, net:NetworkStatus|null, model:string, version:string, confirmed:boolean):boolean {
-  return !!report && net?.pending===false && report.identity!=='mismatch' && ((report.identity==='match' && report.networkRestored && report.observation==='shell_ready') || (model===report.expectedModel && version.trim()===report.expectedVersion && confirmed));
+  return !!report && net?.pending===false && report.observation!=='stock_manual' && report.identity!=='mismatch' && ((report.identity==='match' && report.networkRestored && report.observation==='shell_ready') || (model===report.expectedModel && version.trim()===report.expectedVersion && confirmed));
 }
 
 export function shouldAutoProbe(step:number,demo:boolean,active:boolean,net:NetworkStatus|null,ledConfirmed:boolean,busy:boolean,phase:string,started=false):boolean {
@@ -55,6 +55,7 @@ export function installationProgress(bytes:{acknowledged:number;total:number},bo
   const elapsed=1-Math.max(0,Math.min(1,boot.remaining/120));
   if(state==='acked'){
     if(net?.pending!==false)return {percent:80,completed:2,current:2,label:'네트워크 복원 확인 필요'};
+    if(report?.observation==='stock_manual')return {percent:99,completed:3,current:3,label:'공식 펌웨어 직접 확인 필요'};
     if(report?.identity==='mismatch')return {percent:99,completed:3,current:3,label:'모델 또는 펌웨어 불일치'};
     if(report?.observation==='shell_ready')return {percent:100,completed:4,current:-1,label:report.identity==='match'?'자동 설치 확인 완료':'자동 처리 완료 · 실물 확인 필요'};
     return {percent:report?.observation==='restore_failed'?90:99,completed:3,current:3,label:'웹사이트 직접 확인 필요'};
@@ -103,4 +104,16 @@ export function canStartTransfer(s:Wizard,device:Device|undefined,status:Network
 }
 export function canStartNetworkApply(s:Wizard,devices:Device[],adapters:Adapter[],status:NetworkStatus|null,a:ActionState,ready:boolean):boolean {
   return a.native && !a.busy && !a.firmwareBusy && ready && canApplyNetwork(s,devices,adapters,a.demo,status,s.connected);
+}
+
+// Local OEM recovery does not validate authenticity or version. Only transport limits.
+export const STOCK_MAX_BYTES=32*1024*1024-1024;
+export function canSelectStock(s:Wizard,a:ActionState,preparing:boolean):boolean {
+  return s.step===1 && canPrepareFirmware(s,a,preparing);
+}
+export function stockFileAllowed(size:number):boolean {
+  return Number.isSafeInteger(size)&&size>0&&size<=STOCK_MAX_BYTES;
+}
+export function canConfirmStock(report:BootReport|null,net:NetworkStatus|null,code:string,confirmed:boolean):boolean {
+  return !!report && report.observation==='stock_manual' && report.expectedModel===code && net?.pending===false && confirmed;
 }

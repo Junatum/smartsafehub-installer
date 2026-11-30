@@ -37,6 +37,15 @@ async fn network_restore() -> Result<network::Status,String> {
 async fn firmware_prepare(code: String) -> Result<installer_engine::firmware::FirmwareInfo, String> {
     tauri::async_runtime::spawn_blocking(move || firmware::prepare(&code)).await.map_err(|_| "펌웨어 준비 작업 중단".to_string())?
 }
+// Local file bytes only; no native filesystem path, URL or arbitrary destination.
+#[tauri::command]
+fn stock_prepare(request: tauri::ipc::Request<'_>) -> Result<installer_engine::firmware::FirmwareInfo,String> {
+    let code=request.headers().get("x-stock-model").and_then(|v|v.to_str().ok()).unwrap_or("");
+    let confirmed=request.headers().get("x-stock-confirmed").and_then(|v|v.to_str().ok())==Some("true");
+    let tauri::ipc::InvokeBody::Raw(bytes)=request.body() else {return Err("로컬 펌웨어 파일이 필요합니다.".into());};
+    if !transfer_enabled(code) {return Err("공식 펌웨어 복원을 지원하지 않는 환경입니다.".into());}
+    firmware::prepare_stock(code,bytes,confirmed)
+}
 #[tauri::command]
 fn firmware_clear() -> Result<(), String> { boot::clear()?; firmware::clear() }
 fn transfer_enabled(code: &str) -> bool {
@@ -70,7 +79,7 @@ impl TransferFailure {
     }
 }
 #[tauri::command]
-async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, expected_mac: String, confirmed: bool) -> Result<boot::Report,TransferFailure> {
+async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, expected_mac: String, confirmed: bool, restore_stock: Option<bool>) -> Result<boot::Report,TransferFailure> {
     if !confirmed || !transfer_enabled(&request.model) { return Err(TransferFailure::new("지원되지 않는 기기 또는 환경이거나 설치 확인이 필요합니다.".into(),TransferPhase::Preparing)); }
     tauri::async_runtime::spawn_blocking(move || {
         let mut phase=TransferPhase::Revalidating;
@@ -78,19 +87,30 @@ async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, exp
         let result=network::with_recovery(&request,&expected_mac,|session| {
         phase=TransferPhase::Preparing;
         boot::clear()?;
-        let image = firmware::take_for_transfer(&request.model)?;
-        let info = image.info();
+        let (image,stock)=if restore_stock==Some(true) {
+            (None,Some(firmware::take_stock(&request.model)?))
+        } else {(Some(firmware::take_for_transfer(&request.model)?),None)};
+        let info=match (&image,&stock) {
+            (Some(image),None)=>image.info(),
+            (None,Some(stock))=>stock.info(),
+            _=>return Err("펌웨어 준비 상태 오류".into()),
+        };
         let total = info.size_bytes;
         let mut last = 0;
         // After this point even zero acknowledged bytes cannot prove no data was sent.
         phase=TransferPhase::Transferring;
         let _=app.emit("boot-progress",BootProgress{stage:"transferring",remaining:0});
-        let transfer_result = installer_engine::recovery::transfer(&request.model,&image,|acknowledged| {
+        let progress=|acknowledged:usize| {
             if acknowledged.saturating_sub(last) >= 65536 || acknowledged == total {
                 last=acknowledged;
                 let _ = app.emit("recovery-progress", TransferProgress { acknowledged, total });
             }
-        });
+        };
+        let transfer_result=match (&image,&stock) {
+            (Some(image),None)=>installer_engine::recovery::transfer(&request.model,image,progress),
+            (None,Some(stock))=>installer_engine::recovery::transfer_stock(&request.model,stock,progress),
+            _=>unreachable!(),
+        };
         if let Err(e) = transfer_result {
             // A missing final ACK does not mean the router is not writing flash.
             boot::settle("failure_settling", |stage,remaining| {
@@ -99,6 +119,12 @@ async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, exp
             return Err(format!("TFTP 전송 결과를 확인하지 못했습니다 ({:?}). 전원을 끄지 말고 장치 상태를 확인하세요. 자동 재전송하지 않습니다.",e.kind()));
         }
         drop(image);
+        drop(stock);
+        if restore_stock==Some(true) {
+            return Ok(boot::complete_stock(session,&request,&expected_mac,&info,|stage,remaining| {
+                let _=app.emit("boot-progress",BootProgress{stage,remaining});
+            }));
+        }
         Ok(boot::complete(session,&request,&expected_mac,&info,|stage,remaining| {
             let _ = app.emit("boot-progress", BootProgress { stage, remaining });
         }))
@@ -135,7 +161,7 @@ fn main() {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     let _instance = network::instance_lock().expect("Another installer is running or the recovery directory is inaccessible");
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, firmware_clear, recovery_probe, recovery_transfer, boot_open, boot_recheck, diagnostics_save])
+        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, firmware_clear, recovery_probe, recovery_transfer, boot_open, boot_recheck, diagnostics_save])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]

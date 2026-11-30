@@ -12,14 +12,14 @@ enum Code {
     RecoveryRevalidateStart,TransferIoStart,TransferNotStarted,RecoveryRevalidateFailed,TransferPrepareFailed,TransferIoFailed,TransferOutcomeUnknown,
     AuthorizationCancelled,AuthorizationFailed,AuthorizationUnknown,NetworkCommandFailed,ArpRefreshFailed,
     BootSettling,BootRestoring,BootChecking,BootFailureSettling,BootFailureRestoring,
-    WebReady,WebUnconfirmed,IdentityMatch,IdentityMismatch,IdentityUnavailable,Finish,
+    WebReady,WebUnconfirmed,IdentityMatch,IdentityMismatch,IdentityUnavailable,StockManualRequired,StockManualConfirmed,Finish,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 struct Event { code:Code, elapsed_ms:u64 }
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all="snake_case")]
-enum Mode { Install, Simulation }
+enum Mode { Install, Restore, Simulation }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Report { mode:Mode, model:Option<String>, events:Vec<Event> }

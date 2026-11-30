@@ -74,3 +74,12 @@ main{padding:14px 22px}h1{font-size:24px;margin-bottom:4px}p{line-height:1.4;mar
 /* The manual result has two actions plus identity fields. Keep the normal
    viewport compact; expanded details and errors still use the shared scroll. */
 .result-columns>.info:not(.install-progress)>p{margin:2px 0 3px}.result-columns .website-actions{margin:4px 0;gap:6px}.result-columns .website-actions button{padding-inline:10px}.result-columns .check{margin:6px 0}.result-columns .info details summary{margin:3px 0}
+
+.task-choice{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.stock-file{display:grid;gap:6px;margin:12px 0;font-weight:600}
+.stock-file input{max-width:100%;font:inherit}
+
+/* Restoration is a distinct destructive operation, not an installation. */
+.shell[data-mode="restore"] .mode-indicator,.shell[data-mode="restore"] .notice{background:#fff0db;border-color:#d5aa70;color:#805018}
+.shell[data-mode="restore"] .notice span{color:inherit}
+@media(prefers-color-scheme:dark){.shell[data-mode="restore"] .mode-indicator,.shell[data-mode="restore"] .notice{background:#493727;border-color:#8d6a3e;color:#ffddac}}

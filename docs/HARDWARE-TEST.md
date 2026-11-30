@@ -54,3 +54,7 @@ Public shell marker reference: https://github.com/Junatum/luci-app-smartsafehub/
 - [ ] If DHCP or web response is delayed, use the website-only recheck after IP restoration; do not retransmit firmware.
 - [ ] Do not substitute automatic shell detection for model/release verification.
 - [ ] Follow the final screen: reconnect internet to WAN, keep PC on LAN and verify initial configuration and actual connectivity.
+
+## Manufacturer firmware restoration (1.1.0)
+
+Use spare isolated AX3000SM/SE hardware and keep an independent manufacturer recovery method available. Obtain the exact model/revision's recovery-compatible firmware from the manufacturer. Verify that consent is required before selecting a local file, no Hub request is made, and a second consent is required before TFTP. Verify that the correct selected file is sent unchanged through the existing recovery profile, the final ACK triggers settling and PC network restoration, and the wizard requires manual manufacturer UI/model/version confirmation. Confirm normal reboot using the manufacturer instructions. Repeat on each supported OS. Do not intentionally flash an incorrect file on real hardware; exercise incorrect-size, cancellation, expiry and state guards in automated tests.
