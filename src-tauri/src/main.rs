@@ -57,9 +57,20 @@ fn firmware_clear() -> Result<(), String> { boot::clear()?; firmware::clear() }
 fn transfer_enabled(code: &str) -> bool {
     cfg!(any(target_os = "windows", target_os = "macos", target_os = "linux")) && installer_engine::recovery::transfer_allowed(code)
 }
+#[derive(Debug, Serialize)]
+struct ProbeFailure { message:String, code:&'static str }
+impl ProbeFailure {
+    fn new(message:String)->Self {
+        #[cfg(any(target_os="macos",target_os="linux"))]
+        let code=unix_network::diagnostic_code(&message).unwrap_or("probe_failed");
+        #[cfg(not(any(target_os="macos",target_os="linux")))]
+        let code="probe_failed";
+        Self{message,code}
+    }
+}
 #[tauri::command]
-async fn recovery_probe(request: network::Request) -> Result<network::Status,String> {
-    tauri::async_runtime::spawn_blocking(move || network::probe(&request)).await.map_err(|_| "복구 연결 확인 중단".to_string())?
+async fn recovery_probe(request: network::Request) -> Result<network::Status,ProbeFailure> {
+    tauri::async_runtime::spawn_blocking(move || network::probe(&request).map_err(ProbeFailure::new)).await.map_err(|_| ProbeFailure::new("복구 연결 확인 작업이 중단되었습니다.".into()))?
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

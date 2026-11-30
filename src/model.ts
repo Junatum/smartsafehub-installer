@@ -49,6 +49,12 @@ export function shouldAutoProbe(step:number,demo:boolean,active:boolean,net:Netw
   return !started&&step===3&&!demo&&active&&net?.pending===true&&ledConfirmed&&!busy&&phase==='idle';
 }
 
+// A failed discovery is not a failed flash. Retrying requires the same active
+// temporary-IP session and explicit LED confirmation; native probe revalidates it.
+export function canRetryRecoveryProbe(step:number,demo:boolean,active:boolean,net:NetworkStatus|null,ledConfirmed:boolean,busy:boolean,phase:string,firmwareReady:boolean):boolean {
+  return step===3&&!demo&&active&&net?.pending===true&&net.elevated&&net.supported&&ledConfirmed&&!busy&&phase==='failed'&&firmwareReady;
+}
+
 // Overall workflow milestones, not a measurement of bytes written to flash.
 export function installationProgress(bytes:{acknowledged:number;total:number},boot:{stage:string;remaining:number},state:string,report:BootReport|null,net:NetworkStatus|null,transferNotStarted=false) {
   const fraction=bytes.total>0?Math.max(0,Math.min(1,bytes.acknowledged/bytes.total)):0;

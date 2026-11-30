@@ -33,11 +33,14 @@ test('전송 오류나 복원 실패를 설치 완료로 표시하지 않는다'
  assert.match(progress(stage('failure_restoring'),'failed',null,pending).label,/복원 확인 필요/);
  assert.equal(progress(stage('checking'),'acked',report,null).percent,80);
 });
-test('자동 검색 실패 및 전송 실패에서 복원 경로를 호출하며 복원 실패 기록을 유지한다',()=>{
+test('연결 검색 실패는 임시 IP를 유지하고 전송 실패는 기존 안전 복원 경로를 유지한다',()=>{
  const ui=read('src/main.tsx'), native=read('src-tauri/src/main.rs'), net=read('src-tauri/src/network.rs');
  const probe=ui.slice(ui.indexOf('async function findRecovery'),ui.indexOf('async function transfer'));
- assert.match(probe,/catch\(e\)[\s\S]*invoke<NetworkStatus>\('network_restore'\)/);
- assert.match(probe,/자동 복원 실패/);assert.match(probe,/await refreshNetwork\(\)/);
+ assert.doesNotMatch(probe,/invoke[^\n]*'network_restore'/);
+ assert.match(probe,/invoke<NetworkStatus>\('network_status'\)/);
+ assert.match(probe,/record\('probe_no_response'\)/);assert.match(probe,/setProbeState\('failed'\)/);
+ assert.match(ui,/onClick=\{retryRecovery\}>복구 연결 다시 확인/);
+ assert.match(ui,/작업 중단 · PC 설정 복원/);
  assert.ok(native.indexOf('boot::settle("failure_settling"')<native.indexOf('stage:"failure_restoring"'));
  assert.match(net,/on_failure_restore, \|\| session.restore\(\)\)/);
  assert.match(ui,/bootProgress.stage==='checking'\)\{setNet\(n=>n\?\{\.\.\.n,pending:false\}/);

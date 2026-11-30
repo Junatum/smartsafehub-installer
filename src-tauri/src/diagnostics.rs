@@ -8,7 +8,7 @@ enum Code {
     FirmwareStart,FirmwareReady,FirmwareFailed,AdapterFound,AdapterMissing,AdapterFailed,
     NetworkApply,NetworkApplied,NetworkFailed,RestoreStart,Restored,RestoreFailed,
     ResetIdle,ResetWaitOff,ResetWaitOn,ResetCountdown,ResetDone,ResetTimeout,ResetLedConfirmed,
-    ProbeStart,ProbeFound,ProbeFailed,TransferStart,TransferAcked,TransferFailed,
+    ProbeStart,ProbeFound,ProbeNoResponse,ProbeFailed,TransferStart,TransferAcked,TransferFailed,
     RecoveryRevalidateStart,TransferIoStart,TransferNotStarted,RecoveryRevalidateFailed,TransferPrepareFailed,TransferIoFailed,TransferOutcomeUnknown,
     AuthorizationCancelled,AuthorizationFailed,AuthorizationUnknown,NetworkCommandFailed,ArpRefreshFailed,
     BootSettling,BootRestoring,BootChecking,BootFailureSettling,BootFailureRestoring,

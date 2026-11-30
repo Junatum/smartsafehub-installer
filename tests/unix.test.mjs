@@ -21,7 +21,7 @@ test('Unix mutations are fixed scoped aliases, not DHCP, DNS or permanent change
  assert.match(u,/linux_physical/);assert.match(u,/phy80211/);assert.match(u,/!base\.join\("master"\)/);
 });
 test('journal saved before mutation, orphaned authorization blocks recovery and wrong aliases are retained',()=>{
- const a=u.slice(u.indexOf('"apply"|"failsafe_apply"=>{'),u.indexOf('"probe"|"failsafe_probe"'));
+ const a=u.slice(u.indexOf('"apply"|"failsafe_apply"=>{'),u.indexOf('"probe"|"probe_wait"|"failsafe_probe"'));
  assert.ok(a.indexOf('save(&Journal')<a.indexOf('alias(&n.name,true,local)'));
  assert.match(a,/if restore\(\)\.is_err\(\)/);
  const r=u.slice(u.indexOf('fn restore()'),u.indexOf('fn route_ok'));
@@ -34,7 +34,7 @@ test('recovery uses scoped dynamic ARP and explicit source route; boot remains r
  const p=u.slice(u.indexOf('fn peer('),u.indexOf('pub fn backend'));
  assert.match(p,/route_ok\(n,source,target\)/);assert.match(p,/clear_mac_neighbor\(&n.name,&target.to_string\(\),mac_snapshot/);assert.match(p,/"neigh","del",&t,"dev",&n.name/);
  const clear=u.slice(u.indexOf('fn clear_mac_neighbor('),u.indexOf('fn neighbor('));
- assert.match(clear,/vec!\["-d",target\]/);assert.match(clear,/if entry.scoped \{args.extend_from_slice\(&\["ifscope",name\]\)/);assert.match(clear,/if e\.as_str\(\)!=COMMAND_FAILED/);assert.match(clear,/mac_entry\(&snapshot\(\)\?,name,target\)\?\.is_some\(\)/);
+ assert.match(clear,/vec!\["-d",target\]/);assert.match(clear,/if entry.scoped \{args.extend_from_slice\(&\["ifscope",name\]\)/);assert.match(clear,/if e\.as_str\(\)!=COMMAND_FAILED/);assert.match(clear,/mac_entry\(&snapshot\(\)\?,name,target\)\?\.is_some_and\(\|entry\|entry.mac.is_some\(\)\)/);
  assert.match(p,/fresh&&neighbor\(n,target\)\?\.is_some/);assert.match(u,/"-j","route","get",&target,"from",&source/);
  const b=u.slice(u.indexOf('"boot"=>{'),u.indexOf('_=>return Err',u.indexOf('"boot"=>{')));
  assert.match(b,/peer\(n,source,BOOT,false\)/);assert.doesNotMatch(b,/alias\(|privileged\(/);

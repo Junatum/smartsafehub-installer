@@ -12,10 +12,12 @@ Historical entries describe the behavior and restrictions at the time of each ve
 - Keep OEM file bytes separate from verified SmartSafeHub installation images; do not download or authenticate OEM images.
 
 ### Fixes
+- Keep temporary IP settings after failed recovery discovery and offer an explicit connection retry instead of immediately prompting for PC network restoration. On macOS, avoid deleting incomplete ARP entries or repeating privileged cache refreshes within the same search.
 - Require OpenWrt Failsafe space preparation before OEM TFTP; reclaim only the unmounted `rootfs_data` volume, verify available space, and require a matching one-use native receipt.
 - Temporarily disable AX3000SE OEM restoration pending hardware validation; keep SmartSafeHub installation unchanged.
 
 ### Tests
+- Cover discovery retry guards, bounded ARP polling and separate authorization/no-response diagnostics.
 - Exercise UBI preparation against isolated filesystem fixtures and reject unsafe layouts, active overlays and failed postchecks.
 - Cover local image transport limits, consent, model binding, expiry and manual restore confirmation.
 

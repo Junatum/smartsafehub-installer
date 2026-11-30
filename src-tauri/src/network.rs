@@ -52,10 +52,19 @@ pub fn probe(req: &Request) -> Result<Status,String> {
     let _guard = OPERATION.lock().map_err(|_| "네트워크 작업 잠금 오류".to_string())?;
     if CLOSING.load(Ordering::SeqCst) { return Err("프로그램 종료 중입니다.".into()); }
     check_session(req)?;
+    probe_attempts(|attempt| {
+        // macOS: invalidate an existing dynamic neighbor once, then poll for
+        // the response without repeatedly deleting the new incomplete entry.
+        // Each backend call still validates the journal, adapter and route.
+        let op = if cfg!(target_os="macos") && attempt > 0 { "probe_wait" } else { "probe" };
+        backend(op,Some(req))
+    }, || std::thread::sleep(std::time::Duration::from_millis(750)))
+}
+fn probe_attempts(mut probe:impl FnMut(usize)->Result<Status,String>,mut pause:impl FnMut())->Result<Status,String>{
     for attempt in 0..5 {
-        let result = backend("probe",Some(req))?;
-        if result.peer_mac.is_some() || attempt == 4 { return Ok(result); }
-        std::thread::sleep(std::time::Duration::from_millis(750));
+        let result=probe(attempt)?;
+        if !result.pending || !result.supported || !result.elevated || result.peer_mac.is_some() || attempt==4 {return Ok(result);}
+        pause();
     }
     unreachable!()
 }
@@ -254,6 +263,18 @@ fn decode(bytes: &[u8]) -> Result<Status,String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn discovery_retries_only_valid_pending_sessions_and_stops_on_error(){
+        let status=|peer_mac:Option<String>| Status{pending:true,supported:true,elevated:true,peer_mac,boot_source:None};
+        let mut calls=Vec::new();let mut pauses=0;
+        let result=probe_attempts(|attempt| {calls.push(attempt);Ok(status((attempt==2).then(||"02-11-22-33-44-55".into())))},||pauses+=1).unwrap();
+        assert!(result.peer_mac.is_some());assert_eq!(calls,vec![0,1,2]);assert_eq!(pauses,2);
+        let mut calls=0;
+        let result=probe_attempts(|_|{calls+=1;Ok(status(None))},||{}).unwrap();
+        assert!(result.peer_mac.is_none());assert_eq!(calls,5);
+        let mut calls=0;
+        assert_eq!(probe_attempts(|_|{calls+=1;Err("authorization cancelled".into())},||panic!("must not retry")).unwrap_err(),"authorization cancelled");assert_eq!(calls,1);
+        let result=probe_attempts(|_|{let mut s=status(None);s.pending=false;Ok(s)},||panic!("must not retry without a journal")).unwrap();assert!(!result.pending);
+    }
     #[test] fn reject_invalid_requests() {
         let mut r = Request { model:"iptime-ax3000sm".into(), index:4, guid:"11111111-2222-3333-4444-555555555555".into(), mac:"00-11-22-33-44-55".into() };
         assert!(r.valid()); r.index=0; assert!(!r.valid()); r.index=4;

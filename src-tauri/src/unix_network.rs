@@ -284,7 +284,7 @@ fn mac_entry(text:&str,name:&str,target:&str)->Result<Option<MacNeighbor>,String
         let p:Vec<_>=line.split_whitespace().collect();
         if p.get(1).and_then(|v|v.strip_prefix('(')).and_then(|v|v.strip_suffix(')'))!=Some(target){continue;}
         // Never delete another interface's entry, a static/proxy entry, or an
-        // ambiguous pair of scoped/unscoped records. Incomplete entries are also cleared.
+        // ambiguous pair of scoped/unscoped records. Incomplete entries have no usable MAC.
         if p.len()<6 || p[2]!="at" || p[4]!="on" || p[5]!=name || entry.is_some()
             || p[6..].iter().any(|v|matches!(*v,"permanent"|"static"|"published"|"proxy"|"reject"|"blackhole")) {return Err(err(ARP_FAILED));}
         let mac=normalize_mac(p[3]);
@@ -302,13 +302,18 @@ fn mac_snapshot()->Result<String,String>{read(ARP,&["-n","-a"]).map_err(|_|err(A
 #[cfg(any(target_os="macos",test))]
 fn clear_mac_neighbor(name:&str,target:&str,mut snapshot:impl FnMut()->Result<String,String>,delete:impl FnOnce(&[&str])->Result<(),String>)->Result<(),String>{
     let Some(entry)=mac_entry(&snapshot()?,name,target)? else {return Ok(());};
+    // An incomplete entry has no usable MAC to invalidate. Repeatedly deleting
+    // it prompts for credentials and interrupts the OS's ongoing resolution.
+    if entry.mac.is_none(){return Ok(());}
     let mut args=vec!["-d",target];
     if entry.scoped {args.extend_from_slice(&["ifscope",name]);}
     let result=delete(&args);
     // Only an executed command failure can be a disappearance race. Never
     // treat cancelled/unknown authorization or a failed lookup as an empty cache.
     if let Err(ref e)=result {if e.as_str()!=COMMAND_FAILED{return result;}}
-    if mac_entry(&snapshot()?,name,target)?.is_some(){return Err(err(ARP_FAILED));}
+    // Resolution can already have started again; an incomplete entry cannot
+    // carry the old MAC. A resolved entry still fails closed.
+    if mac_entry(&snapshot()?,name,target)?.is_some_and(|entry|entry.mac.is_some()){return Err(err(ARP_FAILED));}
     Ok(())
 }
 fn neighbor(n:&Nic,target:Ipv4Addr)->Result<Option<String>,String>{
@@ -326,7 +331,10 @@ fn ping(source:Ipv4Addr,target:Ipv4Addr)->Result<bool,String>{
     Ok(o.status.success())
 }
 fn peer(n:&Nic,source:Ipv4Addr,target:Ipv4Addr,fresh:bool)->Result<Option<String>,String>{
-    if !route_ok(n,source,target)?{return Ok(None);}
+    // A fresh probe must actually invalidate the old neighbor before any
+    // read-only retry can use a later response. Fail closed on route changes.
+    let strict_route=fresh||target==REMOTE;
+    if !route_ok(n,source,target)?{return if strict_route {Err(err("복구 대상의 유선 경로를 확인하지 못했습니다."))} else {Ok(None)};}
     // A cached entry is insufficient for recovery. Clear only the exact entry.
     #[cfg(target_os="macos")]
     if fresh {clear_mac_neighbor(&n.name,&target.to_string(),mac_snapshot,|args|privileged(ARP,args))?;}
@@ -336,9 +344,9 @@ fn peer(n:&Nic,source:Ipv4Addr,target:Ipv4Addr,fresh:bool)->Result<Option<String
         privileged(tool(IP_PATHS)?,&["neigh","del",&t,"dev",&n.name])?;
         if neighbor(n,target)?.is_some(){return Ok(None);}
     }
-    if !route_ok(n,source,target)?{return Ok(None);}
+    if !route_ok(n,source,target)?{return if strict_route {Err(err("복구 대상의 유선 경로가 변경되었습니다."))} else {Ok(None)};}
     let _=ping(source,target)?; // ARP-only bootloaders need not answer ICMP.
-    if !route_ok(n,source,target)?{return Ok(None);}
+    if !route_ok(n,source,target)?{return if strict_route {Err(err("복구 대상의 유선 경로가 변경되었습니다."))} else {Ok(None)};}
     Ok(neighbor(n,target)?.filter(|m|!m.eq_ignore_ascii_case(&n.mac)))
 }
 pub fn backend(op:&str,req:Option<&Request>)->Result<Status,String>{
@@ -359,12 +367,13 @@ pub fn backend(op:&str,req:Option<&Request>)->Result<Status,String>{
             let changed=alias(&n.name,true,local).and_then(|_|{let all=nics()?;let n=selected(&all,r)?;if !local_alias_for(n,local)?||all.iter().filter(|x|x.name!=n.name).any(|x|x.addresses.iter().any(|a|overlaps(a,local)))||!route_ok(n,local,remote)?{return Err(err("임시 IP 또는 경로 검증 실패"));}Ok(())});
             if let Err(e)=changed{if restore().is_err(){return Err(format!("{e} 복구 기록을 유지했습니다. 기존 설정 복원을 실행하세요."));}return Err(e);}s.pending=true;
         },
-        "probe"|"failsafe_probe"|"failsafe_verify"=>{
-            let failsafe=op!="probe";
+        "probe"|"probe_wait"|"failsafe_probe"|"failsafe_verify"=>{
+            let failsafe=matches!(op,"failsafe_probe"|"failsafe_verify");
             let (local,remote)=if failsafe {(FAILSAFE_LOCAL,BOOT)} else {(LOCAL,REMOTE)};
             let j=journal()?.ok_or("임시 IP를 먼저 적용하세요.")?;
-            if j.failsafe!=failsafe||j.request!=*r||j.name!=n.name||!local_alias_for(n,local)?||n.addresses.iter().filter(|a|a.ip!=local).any(|a|!original_safe_for(a,cfg!(target_os="macos"),local))||all.iter().filter(|x|x.name!=n.name).any(|x|x.addresses.iter().any(|a|overlaps(a,local))){return Err(err("복구 대상 주소 또는 어댑터가 변경되었습니다."));}
-            s.peer_mac=peer(n,local,remote,op!="failsafe_verify")?;
+            if j.failsafe!=failsafe||j.request!=*r||j.name!=n.name||n.addresses.iter().filter(|a|a.ip!=local).any(|a|!original_safe_for(a,cfg!(target_os="macos"),local))||all.iter().filter(|x|x.name!=n.name).any(|x|x.addresses.iter().any(|a|overlaps(a,local))){return Err(err("복구 대상 주소 또는 어댑터가 변경되었습니다. Wi-Fi/VPN 등 충돌 연결을 확인하세요."));}
+            if !local_alias_for(n,local)?{return Err(err("전원 재연결 후 임시 IP를 찾지 못했습니다. 기존 PC 설정 복원 후 임시 IP를 다시 적용하세요."));}
+            s.peer_mac=peer(n,local,remote,matches!(op,"probe"|"failsafe_probe"))?;
             if failsafe&&s.peer_mac.is_some(){s.boot_source=Some(local.to_string());}
         },
         "boot"=>{
@@ -425,6 +434,19 @@ mod tests {
             }
         }
         assert!(clear_mac_neighbor("en5",target,||Ok(String::new()),|_|panic!("no authorization needed")).is_ok());
+    }
+    #[test] fn mac_incomplete_neighbor_needs_no_authorization_and_can_reappear_after_delete(){
+        let target="192.168.0.1";
+        let incomplete="? (192.168.0.1) at (incomplete) on en5 ifscope [ethernet]";
+        let resolved="? (192.168.0.1) at 2:11:22:33:44:55 on en5 ifscope [ethernet]";
+        assert!(clear_mac_neighbor("en5",target,||Ok(incomplete.into()),|_|panic!("incomplete has no cached MAC")).is_ok());
+        for result in [Ok(()),Err(err(COMMAND_FAILED))] {
+            let mut snapshots=[resolved,incomplete].into_iter();
+            assert!(clear_mac_neighbor("en5",target,||Ok(snapshots.next().unwrap().into()),|_|result).is_ok());
+        }
+        let mut snapshots=[resolved,incomplete].into_iter();
+        assert_eq!(clear_mac_neighbor("en5",target,||Ok(snapshots.next().unwrap().into()),|_|Err(err(AUTH_CANCELLED))),Err(err(AUTH_CANCELLED)));
+        assert!(mac_neighbor(incomplete,"en5",target).is_none());
     }
     #[test] fn mac_rejects_unsafe_entries_and_lookup_failure(){
         let target="192.168.0.1";
