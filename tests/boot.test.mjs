@@ -97,3 +97,21 @@ test('manual browser navigation preserves strict automatic verification and fixe
  assert.match(guard,/OPERATION.try_lock\(\)/);assert.match(guard,/CLOSING.load/);assert.match(guard,/backend\("boot",Some\(req\)\)/);assert.match(guard,/!s.pending && s.supported && s.elevated && s.peer_mac.is_some\(\)/);
  assert.match(guard,/s.boot_source/);assert.doesNotMatch(guard,/network::apply|recovery::transfer|installer_engine::boot::probe/);
 });
+
+
+test('initial online setup guidance is limited to real SmartSafeHub installation completion',()=>{
+ const ui=read('src/main.tsx');
+ const start=ui.indexOf('{state.step===5&&!stock&&');
+ assert.ok(start>=0);
+ const finish=ui.slice(start,ui.indexOf('</main>',start));
+ const real=finish.slice(finish.indexOf('<h1>실물 설치 확인을 완료했습니다'));
+ for(const text of ['WAN 연결 후 인터넷 연결과 시스템 시간 동기화','몇 분간 기다리세요','업데이트 확인을 다시 실행','SafeShield 보호 상태','PC에서 인터넷이 되더라도','차단 목록 설치가 일시적으로 실패','펌웨어를 다시 설치할 필요는 없습니다','오류가 계속되면 공유기 웹사이트의 진단 기능']){
+  assert.ok(real.includes(text),text);
+  assert.equal(ui.split(text).length,2,text);
+ }
+ assert.ok(finish.indexOf('미리보기를 완료했습니다')<finish.indexOf('<h1>실물 설치 확인을 완료했습니다'));
+ assert.doesNotMatch(real,/invoke\(|setTimeout\(|setInterval\(/);
+ const mock=read('tests/layout-qa.py');
+ const guide=real.slice(real.indexOf('<div class="info finish-next">'),real.indexOf('<div class="website-actions finish-actions">'));
+ assert.ok(mock.includes(guide),'layout fixture mirrors actual guidance');
+});

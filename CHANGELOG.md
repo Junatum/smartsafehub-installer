@@ -2,6 +2,15 @@
 
 Historical entries describe the behavior and restrictions at the time of each version. See the current [README](README.md) and [development guide](DEVELOPMENT.md) for current requirements.
 
+## 1.1.6
+
+### Improvements
+- Explain on the installation completion screen that initial time synchronization and online service setup can take a few minutes after connecting WAN.
+- Guide users to retry update checks, verify SafeShield protection and use router diagnostics if errors persist, without reinstalling firmware for transient initialization errors.
+
+### Tests
+- Cover the installation-only guidance and retain the representative completion-screen layout check.
+
 ## 1.1.5
 
 ### Improvements
