@@ -7,7 +7,7 @@ use tauri::Manager;
 enum Code {
     FirmwareStart,FirmwareReady,FirmwareFailed,AdapterFound,AdapterMissing,AdapterFailed,
     NetworkApply,NetworkApplied,NetworkFailed,RestoreStart,Restored,RestoreFailed,
-    ResetIdle,ResetWaitOff,ResetWaitOn,ResetCountdown,ResetDone,ResetTimeout,ResetLedConfirmed,
+    ResetIdle,ResetWaitOff,ResetWaitOn,ResetBuffer,ResetCountdown,ResetDone,ResetTimeout,ResetLedConfirmed,
     ProbeStart,ProbeFound,ProbeNoResponse,ProbeFailed,TransferStart,TransferAcked,TransferFailed,
     RecoveryRevalidateStart,TransferIoStart,TransferNotStarted,RecoveryRevalidateFailed,TransferPrepareFailed,TransferIoFailed,TransferOutcomeUnknown,
     AuthorizationCancelled,AuthorizationFailed,AuthorizationUnknown,NetworkCommandFailed,ArpRefreshFailed,ProbeArpLookupFailed,ProbePingFailed,ProbeLocalNetworkDenied,
@@ -104,6 +104,11 @@ fn save_to_download_dir(dir:&Path, report:Report, timestamp:u128)->Result<String
             assert!(report.valid());
             assert_eq!(serde_json::to_value(report).unwrap()["events"][0]["code"].as_str(),Some(code));
         }
+    }
+    #[test] fn reset_buffer_is_serializable(){
+        let report:Report=serde_json::from_str(r#"{"mode":"install","model":null,"events":[{"code":"reset_buffer","elapsedMs":1}]}"#).unwrap();
+        assert!(report.valid());
+        assert_eq!(serde_json::to_value(report).unwrap()["events"][0]["code"],"reset_buffer");
     }
     #[test] fn reject_unknown_diagnostic_fields_and_codes(){
         assert!(serde_json::from_str::<Report>(r#"{"mode":"install","model":null,"events":[{"code":"firmware_start","elapsedMs":1}]}"#).unwrap().valid());

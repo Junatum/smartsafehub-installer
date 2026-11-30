@@ -2,6 +2,15 @@
 
 Historical entries describe the behavior and restrictions at the time of each version. See the current [README](README.md) and [development guide](DEVELOPMENT.md) for current requirements.
 
+## 1.1.2
+
+### Improvements
+- Add a two-second safety buffer before the full ten-second RESET countdown in automatic, manual and simulation flows. Keep the physical LED confirmation and final transfer consent.
+- Show a hold-RESET prompt during the buffer and record the buffer phase in diagnostic reports.
+
+### Tests
+- Verify buffer boundaries, delayed timers, restart behavior and diagnostic compatibility.
+
 ## 1.1.1
 
 ### Improvements
