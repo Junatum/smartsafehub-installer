@@ -14,7 +14,8 @@ test('firmware preparation display rejects stale or wrong model metadata',()=>{
 test('HTTPS transport restrictions and verified cache is memory-only',()=>{
  const e=read('engine/src/firmware.rs'), n=read('src-tauri/src/firmware.rs');
  assert.match(e,/\.redirect\(Policy::none\(\)\)/);assert.match(e,/\.https_only\(true\)/);assert.match(e,/\.no_proxy\(\)/);
- assert.match(n,/\*cache = None;[\s\S]*firmware::prepare\(code\)/);assert.doesNotMatch(n,/std::fs|write_all|File::/);
+ assert.match(n,/\*cache = None;[\s\S]*firmware::prepare\(code\)/);assert.doesNotMatch(n.slice(n.indexOf('pub fn prepare(code'),n.indexOf('// Separate user-selected image type')),/std::fs|write_all|File::/);
+ assert.doesNotMatch(n.slice(0,n.indexOf('#[cfg(test)]')), /write_all|File::create|std::fs::write/);
  assert.doesNotMatch(e,/ed25519_dalek|load_trust|NoTrust|InvalidTrust/);
  assert.doesNotMatch(read('engine/Cargo.toml'),/^ed25519-dalek\s*=|^base64\s*=/m);
 });

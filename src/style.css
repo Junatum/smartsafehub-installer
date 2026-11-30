@@ -77,7 +77,13 @@ main{padding:22px}h1{font-size:24px;margin-bottom:4px}p{line-height:1.4;margin:5
 
 .task-choice{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
 .stock-file{display:grid;gap:6px;margin:12px 0;font-weight:600}
-.stock-file input{max-width:100%;font:inherit}
+.stock-picker{display:flex;align-items:center;gap:12px;min-width:0;padding:12px;border:1px solid currentColor;border-radius:10px}
+.stock-picker>svg{width:28px;height:28px;flex:none;color:#087e76}
+.stock-picker-name{display:grid;gap:4px;flex:1;min-width:0;overflow-wrap:anywhere}
+.stock-picker-name small{font-weight:400;opacity:.85}
+.stock-picker>button{flex:none;white-space:nowrap}
+@media(prefers-color-scheme:dark){.stock-picker>svg{color:#7de1cc}}
+@media(max-width:700px){.stock-picker{gap:8px;padding:9px}.stock-picker>svg{width:22px;height:22px}.stock-picker>button{padding-inline:10px}}
 
 /* Restoration is a distinct destructive operation, not an installation. */
 .shell[data-mode="restore"] .mode-indicator,.shell[data-mode="restore"] .notice{background:#fff0db;border-color:#d5aa70;color:#805018}
@@ -87,6 +93,6 @@ main{padding:22px}h1{font-size:24px;margin-bottom:4px}p{line-height:1.4;margin:5
 /* Dense recovery and result screens retain room for required actions at the
    default window height without sacrificing balanced outer margins. */
 @media (max-height:800px) and (min-height:651px){
- .shell:has(.recovery-guide,.result-columns,.finish){padding:16px}
- .wizard-content:has(.recovery-guide,.result-columns,.finish)>main{padding:14px}
+ .shell:has(.recovery-guide,.result-columns,.finish,.stock-file){padding:16px}
+ .wizard-content:has(.recovery-guide,.result-columns,.finish,.stock-file)>main{padding:14px}
 }

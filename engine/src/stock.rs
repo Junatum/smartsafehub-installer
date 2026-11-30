@@ -13,26 +13,38 @@ impl LocalStock {
         Ok(&self.bytes)
     }
 }
-pub fn prepare(code:&str,bytes:&[u8],confirmed:bool)->Result<LocalStock,String> {
+pub const STOCK_EXTENSIONS: [&str;7] = [".bin",".img",".trx",".chk",".fw",".ubi",".itb"];
+pub fn prepare(code:&str,bytes:&[u8],confirmed:bool,extension:&str)->Result<LocalStock,String> {
     if !confirmed || !crate::recovery::transfer_allowed(code) {return Err("지원 모델과 공식 펌웨어 복원 위험을 확인하세요.".into());}
+    let extension=STOCK_EXTENSIONS.iter().copied().find(|ext|ext.eq_ignore_ascii_case(extension)).ok_or("지원하지 않는 펌웨어 파일 확장자입니다.")?;
     if bytes.is_empty() || bytes.len()>MAX_IMAGE { return Err("파일이 비어 있거나 TFTP 전송 용량 한도를 초과합니다.".into()); }
-    let info=FirmwareInfo{device_code:code.into(),version:String::new(),build_id:String::new(),filename:"local-firmware.bin".into(),size_bytes:bytes.len(),expires_at:now()?.saturating_add(TTL),sha256:format!("{:x}",Sha256::digest(bytes))};
+    let info=FirmwareInfo{device_code:code.into(),version:String::new(),build_id:String::new(),filename:format!("local-firmware{extension}"),size_bytes:bytes.len(),expires_at:now()?.saturating_add(TTL),sha256:format!("{:x}",Sha256::digest(bytes))};
     Ok(LocalStock{info,bytes:bytes.to_vec()})
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn local_file_requires_supported_extension_metadata() {
+        let code="iptime-ax3000sm";
+        for ext in STOCK_EXTENSIONS {
+            let image=prepare(code,&[1],true,&ext.to_ascii_uppercase()).unwrap();
+            assert_eq!(image.info().filename,format!("local-firmware{ext}"));
+        }
+        for ext in ["", "bin", ".zip", ".tar", ".gz", ".exe", ".pdf", ".bin.exe", " .bin", ".bin ", "x.bin", "/.bin", "application/octet-stream"] {
+            assert!(prepare(code,&[1],true,ext).is_err(),"{ext}");
+        }
+    }
     #[test] fn local_file_requires_consent_supported_profile_and_transport_size() {
         let code="iptime-ax3000sm";
         let data=[1,2,3];
-        let mut image=prepare(code,&data,true).unwrap();
+        let mut image=prepare(code,&data,true,".bin").unwrap();
         assert_eq!(image.bytes_for(code).unwrap(), &data);
         assert!(image.info().version.is_empty()); // Never infer an OEM version.
         assert!(image.bytes_for("iptime-ax3000se").is_err());
-        assert!(prepare(code,&data,false).is_err());
-        assert!(prepare("unknown",&data,true).is_err());
-        assert!(prepare(code,&[],true).is_err());
-        assert!(prepare(code,&vec![0;MAX_IMAGE+1],true).is_err());
+        assert!(prepare(code,&data,false,".bin").is_err());
+        assert!(prepare("unknown",&data,true,".bin").is_err());
+        assert!(prepare(code,&[],true,".bin").is_err());
+        assert!(prepare(code,&vec![0;MAX_IMAGE+1],true,".bin").is_err());
         image.info.expires_at=0;
         assert!(image.bytes_for(code).is_err());
     }

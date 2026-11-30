@@ -112,8 +112,17 @@ export function canStartNetworkApply(s:Wizard,devices:Device[],adapters:Adapter[
   return a.native && !a.busy && !a.firmwareBusy && ready && canApplyNetwork(s,devices,adapters,a.demo,status,s.connected);
 }
 
-// Local OEM recovery does not validate authenticity or version. Only transport limits.
+// Filename suffix and transport checks are not OEM authenticity or format validation.
 export const STOCK_MAX_BYTES=32*1024*1024-1024;
+export const STOCK_EXTENSIONS=['.bin','.img','.trx','.chk','.fw','.ubi','.itb'] as const;
+export const STOCK_FILE_ACCEPT=STOCK_EXTENSIONS.join(',');
+export function stockFileExtension(name:string):string|null {
+  const dot=name.lastIndexOf('.');
+  if(dot<=0||/[\\/\x00-\x1f\x7f]/.test(name))return null;
+  const suffix=name.slice(dot);
+  // ASCII case-insensitive suffix only; no trimming or MIME fallback.
+  return STOCK_EXTENSIONS.find(ext=>ext===suffix.toLowerCase()&&/^\.[A-Za-z]+$/.test(suffix))??null;
+}
 export function canSelectStock(s:Wizard,a:ActionState,preparing:boolean):boolean {
   return s.step===1 && canPrepareFirmware(s,a,preparing);
 }

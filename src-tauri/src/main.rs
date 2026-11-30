@@ -38,14 +38,26 @@ async fn network_restore() -> Result<network::Status,String> {
 async fn firmware_prepare(code: String) -> Result<installer_engine::firmware::FirmwareInfo, String> {
     tauri::async_runtime::spawn_blocking(move || firmware::prepare(&code)).await.map_err(|_| "펌웨어 준비 작업 중단".to_string())?
 }
-// Local file bytes only; no native filesystem path, URL or arbitrary destination.
+// Native dialog only: IPC accepts model and consent, never a caller-supplied path or bytes.
 #[tauri::command]
-fn stock_prepare(request: tauri::ipc::Request<'_>) -> Result<installer_engine::firmware::FirmwareInfo,String> {
-    let code=request.headers().get("x-stock-model").and_then(|v|v.to_str().ok()).unwrap_or("");
-    let confirmed=request.headers().get("x-stock-confirmed").and_then(|v|v.to_str().ok())==Some("true");
-    let tauri::ipc::InvokeBody::Raw(bytes)=request.body() else {return Err("로컬 펌웨어 파일이 필요합니다.".into());};
-    if !transfer_enabled(code) {return Err("공식 펌웨어 복원을 지원하지 않는 환경입니다.".into());}
-    firmware::prepare_stock(code,bytes,confirmed)
+async fn stock_prepare(window: tauri::WebviewWindow, code: String, confirmed: bool) -> Result<Option<installer_engine::firmware::FirmwareInfo>,String> {
+    use tauri_plugin_dialog::DialogExt;
+    if !confirmed || code!=oem_recovery::MODEL || !transfer_enabled(&code) {
+        return Err("지원 모델과 공식 펌웨어 복원 위험을 확인하세요.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        boot::clear()?;
+        firmware::pick_stock(&code,confirmed,|| {
+            let extensions:Vec<&str>=installer_engine::stock::STOCK_EXTENSIONS.iter().map(|ext|ext.trim_start_matches('.')).collect();
+            window.dialog().file()
+                .set_title("공식 펌웨어 파일 선택")
+                .set_parent(&window)
+                .add_filter("Firmware",&extensions)
+                .blocking_pick_file()
+                .map(|file|file.into_path().map_err(|_|"로컬 펌웨어 파일을 선택하세요.".to_string()))
+                .transpose()
+        })
+    }).await.map_err(|_|"펌웨어 파일 선택 작업이 중단되었습니다.".to_string())?
 }
 #[tauri::command]
 async fn stock_prepare_recovery(request: network::Request, confirmed: bool) -> Result<oem_recovery::Prepared,String> {
@@ -187,6 +199,7 @@ fn main() {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     let _instance = network::instance_lock().expect("Another installer is running or the recovery directory is inaccessible");
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, boot_recheck, diagnostics_save])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

@@ -3,7 +3,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 import os
 css=(Path(__file__).resolve().parents[1]/'src/style.css').read_text()
-header='<header><div class="brand"><div class="logo"></div><div><strong>SmartSafeHub</strong><small>INSTALLER · 1.1.2</small></div></div><div class="mode-controls"><div class="mode-indicator"><span><small>현재 모드</small><strong>실제 설치</strong></span></div><button class="subtle mode-switch">시뮬레이션으로 전환</button></div></header>'
+header='<header><div class="brand"><div class="logo"></div><div><strong>SmartSafeHub</strong><small>INSTALLER · 1.1.4</small></div></div><div class="mode-controls"><div class="mode-indicator"><span><small>현재 모드</small><strong>실제 설치</strong></span></div><button class="subtle mode-switch">시뮬레이션으로 전환</button></div></header>'
 notice='<div class="notice"><strong>실제 설치</strong><span>설치 중 공유기 설정이 초기화되거나 인터넷 연결이 일시적으로 끊길 수 있습니다.</span></div>'
 nav='<nav>'+''.join(f'<div class="step"><span>{i+1}</span><small>{label}</small></div>' for i,label in enumerate(['공유기 선택','설치 준비','연결 확인','복구 모드','펌웨어 전송','마침']))+'</nav>'
 footer='<footer><button class="subtle">이전</button><div class="footer-tools"><small>macOS</small><button class="diagnostic-button">진단 정보 다운로드</button></div><button class="primary">네트워크 테스트</button></footer>'
@@ -27,7 +27,8 @@ wait=rhead+'<section class="info recovery-guide"><strong>전원 연결 및 RESET
 identity=result[:result.index('<p class="muted">LAN 직결')].replace('자동 확인 불가 · 직접 확인 필요','SmartSafeHub 공개 화면 응답 확인')+'<div class="website-actions">'+btn('공유기 웹사이트 열기 ↗')+'</div>'+'<p class="success-text">✓ 공유기 모델 및 펌웨어 버전 자동 확인 완료</p>'+btn('설치 확인 완료')+'</div></div>'
 simPrep=base+'<div class="compact-columns prep-columns">'+info('<strong>실제 설치 전 필요한 준비</strong><ul><li>기존 공유기 설정을 백업하세요.</li><li>유선 LAN 케이블 또는 USB Ethernet 어댑터를 준비하세요.</li><li>인터넷 연결이 끊기기 전에 펌웨어를 준비하세요.</li></ul>'+check('초기 설치 시 기존 공유기 설정이 초기화될 수 있음을 확인했습니다. 필요한 설정은 백업했습니다.'))+info('<strong>펌웨어 준비 미리보기</strong><p>실제 다운로드 없이 설치 준비를 체험합니다.</p><progress value="50" max="100"></progress><p>50% · 가상 다운로드 및 검증 중</p>')+'</div>'
 buffer=rhead+'<section class="info recovery-guide"><strong>전원 연결 및 RESET 안내</strong><p class="muted">LAN 케이블과 USB 어댑터는 연결한 채 유지하세요.</p><div class="guide-status" role="status"><h2>RESET 버튼을 계속 누르세요</h2><p>안전 여유 시간 2초 후 10초 카운트다운을 시작합니다. 아직 버튼을 놓지 마세요.</p></div><button class="subtle guide-reset">안내 다시 시작</button></section>'
-cases=[('buffer',buffer,status),('wait-on',wait,status),('auto-identity',identity,''),('sim-prep',simPrep,''),('select',select,''),('prep-ready',prep,''),('adapters-8',adapters,''),('setup',setup,''),('countdown',count,status),('found',found,status),('transfer','<h1>펌웨어 전송 중</h1>'+progress,status),('result',result,''),('finish',finish,'')]
+stock_picker='<h1>공식 펌웨어 복원 준비</h1><p>ipTIME AX3000SM</p>'+info('<p class="error"><strong>경고: 잘못된 펌웨어를 전송하면 공유기가 고장날 수 있습니다.</strong></p><p>제조사에서 해당 모델의 복구용 원본 펌웨어를 다운로드하세요.</p>'+check('공식 펌웨어 호환성을 확인했으며 데이터 삭제에 동의합니다.')+'<section class="stock-file"><strong>공식 펌웨어 파일 선택</strong><div class="stock-picker"><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/></svg><div class="stock-picker-name"><strong>ax3ksm_ml_16_012.bin</strong><small>21.05 MiB · 선택 완료</small></div><button class="subtle">다시 선택</button></div></section><p class="muted">지원 확장자: .bin, .img, .trx, .chk, .fw, .ubi, .itb · 압축 파일은 먼저 해제하세요.</p><div class="firmware-ready"><strong>파일 준비 완료 · 호환성 미검증</strong><p>15분 이내 전송 시작</p></div>')
+cases=[('stock-picker',stock_picker,''),('buffer',buffer,status),('wait-on',wait,status),('auto-identity',identity,''),('sim-prep',simPrep,''),('select',select,''),('prep-ready',prep,''),('adapters-8',adapters,''),('setup',setup,''),('countdown',count,status),('found',found,status),('transfer','<h1>펌웨어 전송 중</h1>'+progress,status),('result',result,''),('finish',finish,'')]
 with sync_playwright() as p:
  b=p.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH') or None,args=['--no-sandbox'])
  for theme in ['light','dark']:
@@ -41,6 +42,10 @@ with sync_playwright() as p:
    if name=='transfer':
     geometry=page.evaluate("""()=>{const stages=[...document.querySelectorAll('.install-stage')];const first=stages[0].getBoundingClientRect();const second=stages[1].getBoundingClientRect();const status=stages[0].querySelector('.install-stage-status').getBoundingClientRect();const marker=stages[1].querySelector('.install-stage-marker').getBoundingClientRect();return [getComputedStyle(document.querySelector('.shell')).paddingTop,getComputedStyle(document.querySelector('main')).paddingTop,second.left-first.right,marker.left-status.right]}""")
     assert geometry[0:2]==['28px','22px'] and min(geometry[2:])>=23,(theme,name,geometry)
+   if name=='stock-picker':
+    page.evaluate("document.querySelector('.shell').dataset.mode='restore'")
+    assert data[0]<=data[1]+1 and data[2]<=720,(theme,name,data)
+    continue
    page.evaluate("""()=>{document.querySelector('.shell').dataset.mode='simulation';document.querySelector('.notice strong').textContent='시뮬레이션 모드';document.querySelector('.notice span').textContent='실제 공유기와 PC 설정을 변경하지 않습니다. 설치 과정을 미리 체험하는 모드입니다.';}""")
    sim=page.evaluate('''()=>{const s=document.querySelector('.wizard-content');return [s.scrollHeight,s.clientHeight,document.querySelector('footer').getBoundingClientRect().bottom]}''')
    assert sim[0]<=sim[1]+1 and sim[2]<=720,(theme,name,sim)

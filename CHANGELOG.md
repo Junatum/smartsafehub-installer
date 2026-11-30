@@ -2,6 +2,24 @@
 
 Historical entries describe the behavior and restrictions at the time of each version. See the current [README](README.md) and [development guide](DEVELOPMENT.md) for current requirements.
 
+## 1.1.4
+
+### Fixes
+- Use a native desktop firmware picker with one seven-extension filter instead of the WebView file input. Use a Korean selection button and show only the selected basename.
+- Check the actual selected suffix, regular-file status and bounded size in Rust before caching any OEM bytes. Cancellation and failed selection invalidate the previous image and recovery receipt.
+
+### Tests
+- Cover native picker wiring, suffix checks, bounded reads, cancellation, permission scope and version consistency.
+
+## 1.1.3
+
+### Improvements
+- Limit OEM firmware selection to seven common firmware filename suffixes (`.bin`, `.img`, `.trx`, `.chk`, `.fw`, `.ubi`, `.itb`) and show the supported suffixes beside the picker.
+- Reject other suffixes before reading the selected file, and require allowlisted extension metadata in native preparation. Keep the original compatibility warning and transport size limits.
+
+### Tests
+- Cover case-insensitive filename suffixes, invalid selections, UI/native allowlist consistency and the native preparation guard.
+
 ## 1.1.2
 
 ### Improvements

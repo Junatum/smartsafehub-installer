@@ -1,6 +1,6 @@
 # Dependency and asset audit
 
-This is a preliminary, reproducible metadata audit, not a legal clearance or a binary distribution notice. The inventory was originally compiled from the 0.1.27 lockfiles; no registry packages were downloaded for that preliminary audit. Version 1.0.0 changes only first-party version metadata in those lockfiles. Re-run the audit before publication.
+This is a preliminary, reproducible metadata audit, not a legal clearance or a binary distribution notice. The inventory was originally compiled from the 0.1.27 lockfiles; no registry packages were downloaded for that preliminary audit. Version 1.0.0 changes only first-party version metadata in those lockfiles. The 1.1.4 native picker adds a Rust dependency; the historical inventory below does not cover the new dependency graph. Re-run the audit after resolving the lockfile and before publication.
 
 | Scope | Result |
 | --- | --- |
