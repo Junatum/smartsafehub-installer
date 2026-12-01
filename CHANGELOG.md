@@ -2,6 +2,15 @@
 
 Historical entries describe the behavior and restrictions at the time of each version. See the current [README](README.md) and [development guide](DEVELOPMENT.md) for current requirements.
 
+## 1.1.13
+
+### Improvements
+- Replace manufacturer product photographs with unbranded router illustrations for AX3000SM and AX3000SE.
+- Update image guidance and asset provenance notices; retain the publication review for historical photographs and reference-based artwork.
+
+### Tests
+- Check local transparent PNG illustrations, model mapping, removal of the former photographs and updated provenance notices.
+
 ## 1.1.12
 
 ### Improvements

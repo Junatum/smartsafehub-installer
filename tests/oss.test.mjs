@@ -30,31 +30,42 @@ test('developer preview documents distinguish licensing, official release and th
  assert.match(read('SECURITY.md'),/private vulnerability reporting/);
  assert.match(read('CONTRIBUTING.md'),/GPL-3\.0-or-later/);
  const notices=read('THIRD-PARTY-NOTICES.md');
- for(const path of ['src/assets/iptime-ax3000sm.png','src/assets/iptime-ax3000se.png'])assert.ok(notices.includes(path));
+ for(const path of ['src/assets/iptime-ax3000sm-illustration.png','src/assets/iptime-ax3000se-illustration.png'])assert.ok(notices.includes(path));
  assert.match(notices,/not a completed dependency or asset license audit/);
  assert.match(read('docs/PUBLIC-REPOSITORY.md'),/before changing visibility/);
 });
 
-test('retained product photographs have local assets, model mapping and manufacturer attribution',()=>{
+test('local router illustrations are distinct transparent PNGs with correct model mapping',()=>{
  const app=read('src/main.tsx');
+ const assets=[];
  for(const [model,alias] of [['ax3000sm','sm'],['ax3000se','se']]){
-  const path=`src/assets/iptime-${model}.png`;
+  const path=`src/assets/iptime-${model}-illustration.png`;
   const asset=new URL('../'+path,import.meta.url);
   assert.ok(existsSync(asset),path);
-  assert.equal(readFileSync(asset).subarray(0,8).toString('hex'),'89504e470d0a1a0a');
-  assert.ok(app.includes(`import ${alias} from './assets/iptime-${model}.png'`));
+  const png=readFileSync(asset);
+  assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+  assert.equal(png.toString('ascii',12,16),'IHDR');
+  assert.equal(png.readUInt32BE(16),512);
+  assert.equal(png.readUInt32BE(20),512);
+  assert.equal(png[25],6,'RGBA PNG');
+  assets.push(png);
+  assert.ok(!existsSync(new URL(`../src/assets/iptime-${model}.png`,import.meta.url)));
+  assert.ok(app.includes(`import ${alias} from './assets/iptime-${model}-illustration.png'`));
   assert.ok(app.includes(`'iptime-${model}':${alias}`));
  }
+ assert.notDeepEqual(assets[0],assets[1]);
  assert.match(app,/<img src=\{images\[d\.code\]\} alt=\{d\.model\}\/>/);
- assert.match(app,/공유기 하단의 모델명을 확인해 주세요/);
+ assert.match(app,/제품 일러스트는 참고용입니다. 공유기 하단의 모델명을 확인해 주세요/);
  assert.match(app,/<strong>\{d\.model\}<\/strong>/);
- assert.match(app,/제품 사진: ipTIME.*iptime\.co\.kr/);
+ assert.doesNotMatch(app,/제품 사진: ipTIME/);
 });
 
-test('manufacturer attribution is not treated as a GPL grant or publication clearance',()=>{
+test('artwork provenance is recorded without claiming historical or derivative rights clearance',()=>{
  const notices=read('THIRD-PARTY-NOTICES.md');
- assert.match(notices,/https:\/\/www\.iptime\.co\.kr\/seller\/16090/);
- assert.match(notices,/excluded from the project’s GPL-3\.0-or-later license grant/);
- assert.match(notices,/redistribution permission pending/);
+ assert.match(notices,/OpenAI image generation/);
+ assert.match(notices,/former product photographs as visual references/);
+ assert.match(notices,/removed from the current tree/);
+ assert.match(notices,/AI generation and restyling do not establish independent copyright clearance/);
+ assert.match(notices,/Review all historical copies/);
  assert.match(read('docs/PUBLIC-REPOSITORY.md'),/confirm exact provenance and redistribution rights before public visibility/);
 });

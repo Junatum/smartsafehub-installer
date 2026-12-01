@@ -2,7 +2,7 @@
 
 SmartSafeHub Installer is a desktop utility for installing SmartSafeHub firmware on supported routers. It uses Tauri 2, Rust, Preact, TypeScript and Vite, with a Korean-language installation wizard.
 
-**Version 1.1.12 — Developer Preview.** The version number identifies the software, not completion of hardware validation or an official end-user binary release. Both recovery profiles remain unverified. The installer can change host networking and flash real router firmware. Test only with spare, isolated equipment and an available OEM recovery method.
+**Version 1.1.13 — Developer Preview.** The version number identifies the software, not completion of hardware validation or an official end-user binary release. Both recovery profiles remain unverified. The installer can change host networking and flash real router firmware. Test only with spare, isolated equipment and an available OEM recovery method.
 
 A successful AX3000SM installation and RESET timer operation on macOS were reported for 0.1.12 on November 29, 2026. Repeated installation, failure recovery and other platform combinations still require validation.
 
@@ -14,7 +14,7 @@ A successful AX3000SM installation and RESET timer operation on macOS were repor
 | macOS | Apple Silicon and Intel, native executable |
 | Linux | Ubuntu 24.04 x64 first, native executable |
 
-- ipTIME AX3000SM and AX3000SE selection with local product photos for reference. Confirm the model printed on the router's underside; image redistribution rights remain a publication prerequisite.
+- ipTIME AX3000SM and AX3000SE selection with local router illustrations for reference. Confirm the model printed on the router's underside.
 - Six-step installation wizard and explicit simulation mode.
 - Physical wired adapter discovery; temporary IPv4 configuration and restoration for ordinary DHCP and static IPv4 on Windows, and secondary IPv4 aliases on macOS/Linux.
 - Automatic recovery discovery (ARP) after CPU LED confirmation, model-specific transfer policy, TFTP WRQ and progress reporting.
@@ -101,7 +101,7 @@ Copyright (c) 2026 SmartSafeHub Installer contributors.
 
 First-party source code and documentation are licensed under the GNU General Public License, version 3 or any later version (`GPL-3.0-or-later`). See [LICENSE](LICENSE). The software is provided without warranty; the license governs use, modification and redistribution.
 
-Third-party components retain their own terms. The retained ipTIME product photographs are third-party assets, not licensed under this project's GPL grant. Exact image provenance and permission for public source and binary redistribution must be confirmed before publication. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Trademark use is separate from copyright permissions; see [TRADEMARKS.md](TRADEMARKS.md). The independent Hub service and downloaded firmware are not relicensed by this repository.
+Third-party components retain their own terms. The current router illustrations replace the former manufacturer photographs. Review the reference-based artwork and resolve the rights to any historical copies of the photographs before publication. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Trademark use is separate from copyright permissions; see [TRADEMARKS.md](TRADEMARKS.md). The independent Hub service and downloaded firmware are not relicensed by this repository.
 
 ### AX3000SM automatic Failsafe pilot (non-destructive)
 
