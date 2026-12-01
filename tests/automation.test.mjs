@@ -72,7 +72,7 @@ test('diagnostic export uses the native Downloads directory and shows only the f
 
 test('AX3000SM storage evidence cannot be bypassed by manual confirmation',()=>{
  const net={pending:false};const report={expectedModel:'iptime-ax3000sm',expectedVersion:'1',identity:'match',networkRestored:true,observation:'shell_ready'};
- for(const storage of [undefined,'unknown','initializing','volatile','invalid']){
+ for(const storage of [undefined,'unknown','initializing','volatile','invalid','factory_pending']){
   const bad={...report,storage};assert.equal(canConfirmInstallation(bad,net,report.expectedModel,'1',true),false);
   assert.ok(installationProgress({acknowledged:1,total:1},{stage:'checking',remaining:0},'acked',bad,net).percent<100);
  }

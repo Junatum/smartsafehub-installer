@@ -57,9 +57,9 @@ struct Identity { schema: u8, device_code: String, build_id: String }
 struct IdentityV3 { schema: u8, device_code: String, build_id: String, storage: Storage }
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Storage { Persistent, Initializing, Volatile, Invalid, Unknown }
+enum Storage { Persistent, Initializing, Volatile, Invalid, Unknown, FactoryPending }
 impl Storage {
-    fn code(&self) -> &'static str { match self { Self::Persistent=>"persistent", Self::Initializing=>"initializing", Self::Volatile=>"volatile", Self::Invalid=>"invalid", Self::Unknown=>"unknown" } }
+    fn code(&self) -> &'static str { match self { Self::Persistent=>"persistent", Self::Initializing=>"initializing", Self::Volatile=>"volatile", Self::Invalid=>"invalid", Self::Unknown=>"unknown", Self::FactoryPending=>"factory_pending" } }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IdentityObservation { pub identity: &'static str, pub storage: &'static str }
@@ -69,7 +69,7 @@ impl IdentityObservation {
 fn identity_observation(body: &[u8], model: &str, build_id: &str) -> IdentityObservation {
     if body.len() > MAX_IDENTITY { return IdentityObservation::UNAVAILABLE; }
     let (info, storage) = if let Ok(v3) = serde_json::from_slice::<IdentityV3>(body) {
-        if v3.schema != 3 { return IdentityObservation::UNAVAILABLE; }
+        if !matches!(v3.schema,3|4) || (v3.schema==3 && matches!(&v3.storage,Storage::FactoryPending)) { return IdentityObservation::UNAVAILABLE; }
         (Identity {schema:2, device_code:v3.device_code, build_id:v3.build_id}, v3.storage.code())
     } else if let Ok(v2) = serde_json::from_slice::<Identity>(body) {
         (v2, "unknown")
@@ -82,7 +82,11 @@ pub fn probe_identity(source: Ipv4Addr, model: &str, build_id: &str) -> Identity
     if source == TARGET || source.octets()[..3] != TARGET.octets()[..3] || matches!(source.octets()[3], 0 | 255) { return IdentityObservation::UNAVAILABLE; }
     let Ok(client) = Client::builder().no_proxy().redirect(Policy::none())
         .local_address(std::net::IpAddr::V4(source)).connect_timeout(Duration::from_secs(2)).timeout(Duration::from_secs(3)).build() else { return IdentityObservation::UNAVAILABLE; };
-    let Ok(response) = client.get(IDENTITY_URL).header("X-SmartSafeHub-Install-Schema", "3").header("Accept-Encoding", "identity").header("Cache-Control", "no-cache").send() else { return IdentityObservation::UNAVAILABLE; };
+    let request=|schema| client.get(IDENTITY_URL).header("X-SmartSafeHub-Install-Schema",schema).header("Accept-Encoding","identity").header("Cache-Control","no-cache").send();
+    let Ok(mut response)=request("4") else {return IdentityObservation::UNAVAILABLE;};
+    if response.status()==reqwest::StatusCode::BAD_REQUEST {
+        let Ok(legacy)=request("3") else {return IdentityObservation::UNAVAILABLE;};response=legacy;
+    }
     if response.status()!=reqwest::StatusCode::OK || !response.headers().get("content-type").and_then(|v|v.to_str().ok()).is_some_and(|v|v.split(';').next().is_some_and(|s|s.trim().eq_ignore_ascii_case("application/json"))) || response.headers().get("content-encoding").is_some_and(|v|v.as_bytes()!=b"identity") || response.content_length().is_some_and(|n|n>MAX_IDENTITY as u64) { return IdentityObservation::UNAVAILABLE; }
     let mut body=Vec::new();
     if response.take(MAX_IDENTITY as u64+1).read_to_end(&mut body).is_err(){return IdentityObservation::UNAVAILABLE;}
@@ -181,6 +185,13 @@ mod tests {
             assert_eq!(identity_response(body,"iptime-ax3000sm","build-1"),"unavailable");
         }
         assert_eq!(identity_response(&vec![b'x';MAX_IDENTITY+1],"iptime-ax3000sm","build-1"),"unavailable");
+    }
+    #[test] fn factory_pending_requires_schema_four_and_matching_build() {
+        let body=br#"{"schema":4,"device_code":"iptime-ax3000sm","build_id":"build-1","storage":"factory_pending"}"#;
+        assert_eq!(identity_observation(body,"iptime-ax3000sm","build-1").storage,"factory_pending");
+        assert_eq!(identity_observation(body,"iptime-ax3000sm","wrong").storage,"unknown");
+        let old=br#"{"schema":3,"device_code":"iptime-ax3000sm","build_id":"build-1","storage":"factory_pending"}"#;
+        assert_eq!(identity_observation(old,"iptime-ax3000sm","build-1").storage,"unknown");
     }
     #[test] fn storage_requires_strict_v3_and_exact_identity() {
         let body = br#"{"schema":3,"device_code":"iptime-ax3000sm","build_id":"build-1","storage":"persistent"}"#;

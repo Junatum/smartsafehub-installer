@@ -73,7 +73,7 @@ pub fn complete(session: &RecoverySession<'_>, request: &Request, mac: &str,
                     report.storage=retained_storage(report.storage,identity.storage);
                     report.observation="shell_ready";
                     report.detail.clear();
-                    if request.model=="iptime-ax3000sm" && report.identity!="mismatch" && !matches!(report.storage,"persistent"|"volatile"|"invalid") {
+                    if request.model=="iptime-ax3000sm" && report.identity!="mismatch" && !matches!(report.storage,"persistent"|"volatile"|"invalid"|"factory_pending") {
                         std::thread::sleep(Duration::from_secs(3)); continue;
                     }
                     report.detail.clear();
@@ -138,6 +138,13 @@ pub fn recheck() -> Result<Report,String> {
 
 /// No arbitrary URL, credentials or TLS exceptions. Explorer delegates to the
 /// existing desktop shell; the operator must explicitly request this action.
+pub fn stage_two_report()->Result<Report,String>{
+    let report=recheck()?;
+    if report.expected_model!="iptime-ax3000sm" || !report.network_restored || report.observation!="shell_ready" || report.identity!="match" || report.storage!="factory_pending" {
+        return Err("동일 AX3000SM의 정상적인 Factory 임시 저장공간 상태를 확인하지 못했습니다. 자동 설치하지 않습니다.".into());
+    }
+    Ok(report)
+}
 pub fn open() -> Result<(),String> {
     let context = CONTEXT.lock().map_err(|_| "설치 확인 상태 오류")?.clone().ok_or("확인된 공유기 웹사이트가 없습니다.")?;
     // The verified path keeps its original peer and shell checks. For an

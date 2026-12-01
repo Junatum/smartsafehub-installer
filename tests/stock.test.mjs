@@ -82,7 +82,7 @@ test('OEM picker uses one native filter from the engine allowlist with no render
 test('native selection invalidates stale images on cancel and validates the actual file before a bounded read',()=>{
  const fw=read('src-tauri/src/firmware.rs');
  const pick=fw.slice(fw.indexOf('pub fn pick_stock'),fw.indexOf('// Called only under'));
- assert.match(pick,/CACHE.try_lock\(\)[\s\S]*STOCK.try_lock\(\)[\s\S]*\*cache=None;\s*\*stock=None;\s*let Some\(path\)=pick\(\)\? else \{return Ok\(None\);\};/);
+ assert.match(pick,/CACHE.try_lock\(\)[\s\S]*STOCK.try_lock\(\)[\s\S]*\*cache=None;\s*\*stock=None;\s*clear_companion\(\)\?;\s*let Some\(path\)=pick\(\)\? else \{return Ok\(None\);\};/);
  assert.match(pick,/stock_extension\(&path\)\?;\s*let bytes=read_stock_file\(&path\)\?;\s*let image=installer_engine::stock::prepare\(code,&bytes,confirmed,extension\)\?/);
  assert.match(pick,/info.filename=name.to_owned\(\)/);
  const readBody=fw.slice(fw.indexOf('fn read_stock_file'),fw.indexOf('pub fn pick_stock'));

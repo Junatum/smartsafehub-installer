@@ -44,14 +44,18 @@ async fn firmware_prepare(code: String) -> Result<installer_engine::firmware::Fi
 }
 // Developer Factory picker: independent expected build metadata, never arbitrary paths or URLs.
 #[tauri::command]
-async fn local_factory_prepare(window: tauri::WebviewWindow, code: String, build_id: String, sha256: String, confirmed: bool) -> Result<Option<installer_engine::firmware::FirmwareInfo>,String> {
+async fn local_factory_prepare(window: tauri::WebviewWindow, code: String, build_id: String, sha256: String, sysupgrade_sha256: String, confirmed: bool) -> Result<Option<installer_engine::firmware::FirmwareInfo>,String> {
     use tauri_plugin_dialog::DialogExt;
     if !transfer_enabled(&code) { return Err("지원하지 않는 설치 환경입니다.".into()); }
     tauri::async_runtime::spawn_blocking(move || {
         boot::clear()?;
-        firmware::pick_local_factory(&code,&build_id,&sha256,confirmed,|| {
+        firmware::pick_local_pair(&code,&build_id,&sha256,&sysupgrade_sha256,confirmed,|| {
             window.dialog().file().set_title("SmartSafeHub 시험 Factory 펌웨어 선택").set_parent(&window)
                 .add_filter("Factory firmware", &["bin"]).blocking_pick_file()
+                .map(|file|file.into_path().map_err(|_|"로컬 펌웨어 파일을 선택하세요.".to_string())).transpose()
+        },|| {
+            window.dialog().file().set_title("동일 빌드의 Sysupgrade 펌웨어 선택").set_parent(&window)
+                .add_filter("Sysupgrade firmware", &["bin"]).blocking_pick_file()
                 .map(|file|file.into_path().map_err(|_|"로컬 펌웨어 파일을 선택하세요.".to_string())).transpose()
         })
     }).await.map_err(|_|"펌웨어 파일 선택 작업이 중단되었습니다.".to_string())?
@@ -244,6 +248,16 @@ async fn boot_recheck() -> Result<boot::Report,String> {
     tauri::async_runtime::spawn_blocking(boot::recheck).await.map_err(|_| "웹사이트 확인 작업 중단".to_string())?
 }
 #[tauri::command]
+async fn sysupgrade_export(window:tauri::WebviewWindow)->Result<Option<installer_engine::firmware::FirmwareInfo>,String>{
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move||{
+        let report=boot::stage_two_report()?;
+        firmware::export_companion(&report,|name|window.dialog().file().set_parent(&window)
+            .set_title("검증된 Sysupgrade 파일 저장").set_file_name(name).add_filter("Sysupgrade", &["bin"])
+            .blocking_save_file().map(|file|file.into_path().map_err(|_|"로컬 파일을 선택하세요.".to_string())).transpose())
+    }).await.map_err(|_|"Sysupgrade 파일 저장 작업 중단".to_string())?
+}
+#[tauri::command]
 async fn boot_open() -> Result<(),String> {
     tauri::async_runtime::spawn_blocking(boot::open).await.map_err(|_| "브라우저 실행 작업 중단".to_string())?
 }
@@ -261,7 +275,7 @@ fn main() {
     let _instance = network::instance_lock().expect("Another installer is running or the recovery directory is inaccessible");
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, stock_boot_open, boot_recheck, diagnostics_save, local_factory_prepare, recovery_pilot_test, stock_prepare_auto])
+        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, stock_boot_open, boot_recheck, sysupgrade_export, diagnostics_save, local_factory_prepare, recovery_pilot_test, stock_prepare_auto])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]

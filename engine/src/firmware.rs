@@ -109,10 +109,18 @@ fn download_url(m: &Manifest) -> Result<Url, Error> {
     }
 }
 fn verify_manifest(raw: &[u8], code: &str, timestamp: u64) -> Result<Manifest, Error> {
+    verify_kind(raw, code, timestamp, "factory")
+}
+fn sysupgrade_filename(code: &str, filename: &str) -> bool {
+    let suffix = "iptime_ax3000sm-squashfs-sysupgrade.bin";
+    code == LOCAL_FACTORY_MODEL && safe_segment(filename, 200) && !filename.contains("initramfs") &&
+        (filename == suffix || filename.strip_suffix(suffix).is_some_and(|p| p.ends_with('-')))
+}
+fn verify_kind(raw: &[u8], code: &str, timestamp: u64, kind: &str) -> Result<Manifest, Error> {
     let device = crate::devices::find(code).ok_or(Error::Unsupported)?;
     if raw.len() > MAX_MANIFEST { return Err(Error::TooLarge); }
     let m: Manifest = serde_json::from_slice(raw).map_err(|_| Error::Format)?;
-    if m.schema != 1 || m.device_code != code || m.profile != device.profile || m.channel != "stable" || m.image_kind != "factory" || !safe_segment(&m.build_id, 128) || !valid_version(&m.version) || !safe_segment(&m.filename, 200) || !device.accepts_filename(&m.filename) || m.filename.contains("sysupgrade") || m.filename.contains("initramfs") || m.sha256.len() != 64 || !m.sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) { return Err(Error::Policy); }
+    if m.schema != 1 || m.device_code != code || m.profile != device.profile || m.channel != "stable" || m.image_kind != kind || !safe_segment(&m.build_id, 128) || !valid_version(&m.version) || !safe_segment(&m.filename, 200) || !(if kind == "factory" { device.accepts_filename(&m.filename) && !m.filename.contains("sysupgrade") } else { sysupgrade_filename(code, &m.filename) }) || m.filename.contains("initramfs") || m.sha256.len() != 64 || !m.sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) { return Err(Error::Policy); }
     if m.size_bytes == 0 || m.size_bytes > crate::tftp::MAX_IMAGE { return Err(Error::Size); }
     check_time(&m, timestamp)?;
     download_url(&m)?;
@@ -124,13 +132,16 @@ fn read_bounded(reader: impl Read, limit: usize) -> Result<Vec<u8>, Error> {
     if bytes.len() > limit { return Err(Error::TooLarge); }
     Ok(bytes)
 }
-enum Fetch { Resolve(String), Download(Url) }
+enum Fetch { Resolve(String), ResolvePair(String), Download(Url) }
 fn build_request(client: &Client, fetch: Fetch) -> reqwest::blocking::RequestBuilder {
     let request = match fetch {
         Fetch::Resolve(code) => client.post(format!("{ORIGIN}/api/v1/firmware/resolve"))
             .header("Content-Type", "application/json")
             .header("Accept", "application/json")
             .body(serde_json::json!({"schema":1,"device_code":code,"channel":"stable","purpose":"install"}).to_string()),
+        Fetch::ResolvePair(code) => client.post(format!("{ORIGIN}/api/v1/firmware/resolve"))
+            .header("Content-Type", "application/json").header("Accept", "application/json")
+            .body(serde_json::json!({"schema":1,"device_code":code,"channel":"stable","purpose":"install_pair"}).to_string()),
         Fetch::Download(url) => client.get(url),
     };
     request.header("Accept-Encoding", "identity")
@@ -158,6 +169,52 @@ pub fn prepare(code: &str) -> Result<VerifiedFirmware, Error> {
         .connect_timeout(Duration::from_secs(10)).timeout(Duration::from_secs(180))
         .user_agent(concat!("SmartSafeHub-Installer/", env!("CARGO_PKG_VERSION"))).build().map_err(|_| Error::Transport)?;
     prepare_with(code, |url, limit| get(&client, url, limit), now)
+}
+
+/// Companion bytes never enter the Factory/TFTP type. They can only be exported
+/// for the authenticated browser-based second stage, after the native boot gate.
+pub struct Companion { info: FirmwareInfo, factory_sha256: String, bytes: Vec<u8> }
+impl Companion {
+    pub fn info(&self) -> FirmwareInfo { self.info.clone() }
+    pub fn bytes_for(&self, factory_sha: &str, build: &str) -> Result<&[u8], Error> {
+        if self.factory_sha256 != factory_sha || self.info.build_id != build { return Err(Error::Policy); }
+        Ok(&self.bytes)
+    }
+}
+pub fn local_companion(factory: &FirmwareInfo, filename: &str, bytes: Vec<u8>, sha: &str) -> Result<Companion, Error> {
+    if !sysupgrade_filename(&factory.device_code, filename) || sha.len()!=64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) { return Err(Error::Policy); }
+    if bytes.is_empty() || bytes.len()>crate::tftp::MAX_IMAGE { return Err(Error::Size); }
+    let digest=format!("{:x}",Sha256::digest(&bytes));
+    if !digest.eq_ignore_ascii_case(sha) || digest==factory.sha256 { return Err(Error::Hash); }
+    let info=FirmwareInfo { device_code:factory.device_code.clone(),build_id:factory.build_id.clone(),version:factory.version.clone(),filename:filename.into(),size_bytes:bytes.len(),expires_at:factory.expires_at,sha256:digest };
+    Ok(Companion {info,factory_sha256:factory.sha256.clone(),bytes})
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PairManifest { schema: u32, factory: Manifest, sysupgrade: Manifest }
+fn prepare_pair_with(mut fetch: impl FnMut(Fetch,usize)->Result<Vec<u8>,Error>, mut clock:impl FnMut()->Result<u64,Error>) -> Result<(VerifiedFirmware,Companion),Error> {
+    let raw=fetch(Fetch::ResolvePair(LOCAL_FACTORY_MODEL.into()),MAX_MANIFEST)?;
+    if raw.len()>MAX_MANIFEST {return Err(Error::TooLarge);}
+    let pair:PairManifest=serde_json::from_slice(&raw).map_err(|_|Error::Format)?;
+    if pair.schema!=1 {return Err(Error::Policy);}
+    let t=clock()?;
+    let f=verify_kind(&serde_json::to_vec(&pair.factory).map_err(|_|Error::Format)?,LOCAL_FACTORY_MODEL,t,"factory")?;
+    let s=verify_kind(&serde_json::to_vec(&pair.sysupgrade).map_err(|_|Error::Format)?,LOCAL_FACTORY_MODEL,t,"sysupgrade")?;
+    if f.build_id!=s.build_id || f.version!=s.version || f.sha256==s.sha256 {return Err(Error::Policy);}
+    let fb=fetch(Fetch::Download(download_url(&f)?),f.size_bytes)?;
+    let sb=fetch(Fetch::Download(download_url(&s)?),s.size_bytes)?;
+    if fb.len()!=f.size_bytes || sb.len()!=s.size_bytes {return Err(Error::Size);}
+    if format!("{:x}",Sha256::digest(&fb))!=f.sha256 || format!("{:x}",Sha256::digest(&sb))!=s.sha256 {return Err(Error::Hash);}
+    let t=clock()?;check_time(&f,t)?;check_time(&s,t)?;
+    let factory=VerifiedFirmware{manifest:f,bytes:fb};
+    let companion=VerifiedFirmware{manifest:s,bytes:sb};
+    Ok((factory,Companion{info:companion.info(),factory_sha256:pair.factory.sha256,bytes:companion.bytes}))
+}
+pub fn prepare_pair() -> Result<(VerifiedFirmware,Companion),Error> {
+    let client=Client::builder().https_only(true).redirect(Policy::none()).no_proxy()
+        .connect_timeout(Duration::from_secs(10)).timeout(Duration::from_secs(180))
+        .user_agent(concat!("SmartSafeHub-Installer/",env!("CARGO_PKG_VERSION"))).build().map_err(|_|Error::Transport)?;
+    prepare_pair_with(|request,limit|get(&client,request,limit),now)
 }
 
 #[cfg(test)]
@@ -215,12 +272,31 @@ mod tests {
         let result = prepare_with(CODE, |request, limit| {
             calls += 1;
             match request {
+                Fetch::ResolvePair(_) => panic!("single-image resolver expected"),
                 Fetch::Resolve(code) => { assert_eq!(calls, 1); assert_eq!(code, CODE); assert_eq!(limit, MAX_MANIFEST); Ok(raw.clone()) },
                 Fetch::Download(url) => { assert_eq!(calls, 2); assert_eq!(url, download_url(&manifest()).unwrap()); assert_eq!(limit, IMAGE.len()); Ok(IMAGE.to_vec()) },
             }
         }, || Ok(NOW)).unwrap();
         assert_eq!(calls, 2);
         assert_eq!(result.bytes, IMAGE);
+    }
+    #[test] fn pair_requires_exact_build_and_both_verified_images() {
+        let f=manifest(); let bytes=b"companion bytes";
+        let mut s=manifest();s.image_kind="sysupgrade".into();
+        s.filename=s.filename.replace("factory.bin","sysupgrade.bin");
+        s.download_url=s.download_url.replace("factory.bin","sysupgrade.bin");
+        s.size_bytes=bytes.len();s.sha256=format!("{:x}",Sha256::digest(bytes));
+        let raw=serde_json::to_vec(&serde_json::json!({"schema":1,"factory":f,"sysupgrade":s})).unwrap();
+        let mut calls=0;
+        let (factory,companion)=prepare_pair_with(|_,_|{calls+=1;Ok(match calls{1=>raw.clone(),2=>IMAGE.to_vec(),_=>bytes.to_vec()})},||Ok(NOW)).unwrap();
+        let info=factory.info();assert_eq!(companion.bytes_for(&info.sha256,&info.build_id).unwrap(),bytes);
+        assert!(companion.bytes_for("wrong",&info.build_id).is_err());
+        assert!(companion.bytes_for(&info.sha256,"wrong").is_err());
+        let mut invalid:serde_json::Value=serde_json::from_slice(&raw).unwrap();
+        invalid["sysupgrade"]["build_id"]="wrong".into();
+        let bad=serde_json::to_vec(&invalid).unwrap();let mut n=0;
+        assert!(prepare_pair_with(|_,_|{n+=1;Ok(bad.clone())},||Ok(NOW)).is_err());assert_eq!(n,1);
+        let mut n=0;assert!(prepare_pair_with(|_,_|{n+=1;Ok(match n{1=>raw.clone(),2=>IMAGE.to_vec(),_=>vec![0;bytes.len()]})},||Ok(NOW)).is_err());
     }
     #[test] fn valid_factory_and_verified_bytes() {
         let v=run(&manifest(),IMAGE).unwrap(); assert_eq!(v.bytes,IMAGE); assert_eq!(v.info().device_code,CODE); assert_eq!(v.info().size_bytes,IMAGE.len()); assert_eq!(v.bytes_for("iptime-ax3000se"),Err(Error::Policy));

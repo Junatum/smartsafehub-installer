@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.4
+
+### Added
+- Prepare matched Factory and Sysupgrade images before AX3000SM installation; guide the authenticated second stage only for a verified missing data volume.
+- Keep the Factory TFTP engine and OEM restoration unchanged; require persistent storage before completion.
+
 ## 1.0.3
 
 ### Fixed

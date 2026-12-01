@@ -9,10 +9,31 @@ impl InstallImage {
     }
 }
 static CACHE: Mutex<Option<InstallImage>> = Mutex::new(None);
+static COMPANION: Mutex<Option<firmware::Companion>> = Mutex::new(None);
+fn clear_companion()->Result<(),String>{
+    *COMPANION.try_lock().map_err(|_|"2단계 파일 작업 진행 중")?=None;Ok(())
+}
+// This export does not flash the router. The caller must independently revalidate
+// the native acknowledged Factory boot context, including the missing-volume state.
+pub fn export_companion(report:&crate::boot::Report,pick:impl FnOnce(&str)->Result<Option<PathBuf>,String>)->Result<Option<FirmwareInfo>,String>{
+    use std::io::Write;
+    let slot=COMPANION.try_lock().map_err(|_|"2단계 파일 작업 진행 중")?;
+    let companion=slot.as_ref().ok_or("검증된 Sysupgrade 파일이 없습니다.")?;
+    let info=companion.info();
+    let bytes=companion.bytes_for(&report.expected_sha256,&report.expected_build_id).map_err(|e|e.message().to_string())?;
+    let Some(path)=pick(&info.filename)? else{return Ok(None);};
+    let current=crate::boot::stage_two_report()?;
+    if current.expected_sha256!=report.expected_sha256 || current.expected_build_id!=report.expected_build_id || current.peer_mac!=report.peer_mac {return Err("설치 대상이 변경되었습니다.".into());}
+    if path.extension().and_then(|s|s.to_str())!=Some("bin"){return Err("새 .bin 파일로 저장하세요.".into());}
+    let mut file=std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|_|"새 파일을 만들 수 없습니다. 이미 존재하지 않는 파일 이름을 선택하세요.")?;
+    if file.write_all(bytes).and_then(|_|file.sync_all()).is_err(){drop(file);let _=std::fs::remove_file(&path);return Err("Sysupgrade 파일 저장 실패".into());}
+    Ok(Some(info))
+}
 
 pub fn clear() -> Result<(), String> {
     let mut cache = CACHE.try_lock().map_err(|_| "펌웨어 준비 작업이 진행 중입니다.".to_string())?;
     *cache = None;
+    clear_companion()?;
     *STOCK.try_lock().map_err(|_| "펌웨어 준비 작업이 진행 중입니다.")? = None;
     Ok(())
 }
@@ -20,7 +41,12 @@ pub fn prepare(code: &str) -> Result<FirmwareInfo, String> {
     let mut cache = CACHE.try_lock().map_err(|_| "펌웨어 준비 작업이 진행 중입니다.".to_string())?;
     *STOCK.try_lock().map_err(|_| "펌웨어 준비 작업이 진행 중입니다.")? = None;
     *cache = None; // A failed attempt must not leave earlier verified data available.
-    let firmware = firmware::prepare(code).map_err(|e| e.message().to_string())?;
+    clear_companion()?;
+    let firmware = if code==firmware::LOCAL_FACTORY_MODEL {
+        let (factory,companion)=firmware::prepare_pair().map_err(|e|e.message().to_string())?;
+        *COMPANION.try_lock().map_err(|_|"2단계 파일 작업 진행 중")?=Some(companion);
+        factory
+    }else{firmware::prepare(code).map_err(|e|e.message().to_string())?};
     let info = firmware.info();
     *cache = Some(InstallImage::Hub(firmware));
     Ok(info)
@@ -82,6 +108,7 @@ pub fn pick_stock(code:&str,confirmed:bool,pick:impl FnOnce()->Result<Option<Pat
     let mut stock=STOCK.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
     *cache=None;
     *stock=None;
+    clear_companion()?;
     let Some(path)=pick()? else {return Ok(None);};
     let (name,extension)=stock_extension(&path)?;
     let bytes=read_stock_file(&path)?;
@@ -91,21 +118,23 @@ pub fn pick_stock(code:&str,confirmed:bool,pick:impl FnOnce()->Result<Option<Pat
     *stock=Some(StockCache{image,receipt:None,attempted:false});
     Ok(Some(info))
 }
-/// No caller-supplied path or bytes. A failed or cancelled attempt invalidates both kinds and any OEM receipt.
-pub fn pick_local_factory(code: &str, build_id: &str, sha256: &str, confirmed: bool, pick: impl FnOnce()->Result<Option<PathBuf>,String>) -> Result<Option<FirmwareInfo>,String> {
-    let mut cache = CACHE.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
-    let mut stock = STOCK.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
-    *cache = None;
-    *stock = None;
-    if !firmware::local_factory_metadata(code, build_id, sha256, confirmed) { return Err("AX3000SM 시험 펌웨어의 빌드 정보와 설치 동의를 확인하세요.".into()); }
-    let Some(path) = pick()? else { return Ok(None); };
-    let name = path.file_name().and_then(|v| v.to_str()).ok_or("펌웨어 파일 이름을 확인하세요.")?;
-    if !firmware::local_factory_filename(code, name) { return Err("AX3000SM용 squashfs-factory.bin 원본 파일을 선택하세요. Sysupgrade 및 제조사 파일은 사용할 수 없습니다.".into()); }
-    let bytes = read_stock_file(&path)?;
-    let image = firmware::prepare_local_factory(code, name, bytes, build_id, sha256, confirmed).map_err(|e| e.message().to_string())?;
-    let info = image.info();
-    *cache = Some(InstallImage::Local(image));
-    Ok(Some(info))
+//// Both local files are selected and verified before any transfer is authorized.
+pub fn pick_local_pair(code:&str,build:&str,factory_sha:&str,sys_sha:&str,confirmed:bool,
+    pick:impl FnOnce()->Result<Option<PathBuf>,String>,pick_sys:impl FnOnce()->Result<Option<PathBuf>,String>)->Result<Option<FirmwareInfo>,String>{
+    let mut cache=CACHE.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
+    let mut stock=STOCK.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
+    *cache=None;*stock=None;clear_companion()?;
+    if !firmware::local_factory_metadata(code,build,factory_sha,confirmed) || sys_sha.len()!=64 || !sys_sha.bytes().all(|b|b.is_ascii_hexdigit()){return Err("동일 빌드의 Factory 및 Sysupgrade SHA-256을 입력하세요.".into());}
+    let Some(path)=pick()? else{return Ok(None);};
+    let name=path.file_name().and_then(|v|v.to_str()).ok_or("Factory 파일 이름 오류")?;
+    let factory=firmware::prepare_local_factory(code,name,read_stock_file(&path)?,build,factory_sha,confirmed).map_err(|e|e.message().to_string())?;
+    let Some(path)=pick_sys()? else{return Ok(None);};
+    let name=path.file_name().and_then(|v|v.to_str()).ok_or("Sysupgrade 파일 이름 오류")?;
+    let info=factory.info();
+    let companion=firmware::local_companion(&info,name,read_stock_file(&path)?,sys_sha).map_err(|e|e.message().to_string())?;
+    factory.bytes_for(code).map_err(|e|e.message().to_string())?;
+    *COMPANION.try_lock().map_err(|_|"2단계 파일 작업 진행 중")?=Some(companion);
+    *cache=Some(InstallImage::Local(factory));Ok(Some(info))
 }
 // Called only under the native network operation lock; lock order matches transfer.
 pub fn prepare_stock_recovery(req:&crate::network::Request, session:&crate::network::FailsafeSession)->Result<crate::oem_recovery::Prepared,String> {
@@ -177,38 +206,26 @@ pub fn take_stock(req:&crate::network::Request, peer:&str, direct_boot:bool)->Re
         }
     }
     static PICKER_TEST: Mutex<()> = Mutex::new(());
-    #[test] fn local_factory_cache_is_single_use_and_cannot_enter_other_sources() {
+    #[test] fn local_pair_cache_is_single_use_and_cancel_clears_both_images() {
         let _guard=PICKER_TEST.lock().unwrap();
-        let root=std::env::temp_dir().join(format!("ssh-local-factory-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let root=std::env::temp_dir().join(format!("ssh-local-pair-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         std::fs::create_dir(&root).unwrap();
         let path=root.join("iptime_ax3000sm-squashfs-factory.bin");
-        std::fs::write(&path,b"abc").unwrap();
+        let sys=root.join("iptime_ax3000sm-squashfs-sysupgrade.bin");
+        std::fs::write(&path,b"abc").unwrap();std::fs::write(&sys,b"def").unwrap();
         let code=firmware::LOCAL_FACTORY_MODEL;
         let hash="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-        let prepare=||pick_local_factory(code,"build-1",hash,true,||Ok(Some(path.clone()))).unwrap().unwrap();
-        let info=prepare();
-        assert_eq!(info.filename,"iptime_ax3000sm-squashfs-factory.bin");
-        assert!(take_for_transfer(code,false).is_err());
-        assert!(take_for_transfer(code,true).is_err());
-        prepare();
-        assert!(matches!(take_for_transfer(code,true).unwrap(),InstallImage::Local(_)));
-        assert!(take_for_transfer(code,true).is_err());
-        prepare();
-        assert!(pick_local_factory(code,"build-1",hash,true,||Ok(None)).unwrap().is_none());
-        assert!(CACHE.lock().unwrap().is_none());
-        prepare();
-        assert!(pick_local_factory(code,"build-1",hash,false,||panic!("no picker without consent")).is_err());
-        assert!(CACHE.lock().unwrap().is_none());
-        prepare();
-        assert!(pick_local_factory(code,"build-1",&"0".repeat(64),true,||Ok(Some(path.clone()))).is_err());
-        assert!(CACHE.lock().unwrap().is_none());
-        pick_stock(code,true,||Ok(Some(path.clone()))).unwrap().unwrap();
-        prepare();
-        assert!(STOCK.lock().unwrap().is_none());
-        pick_stock(code,true,||Ok(Some(path.clone()))).unwrap().unwrap();
-        assert!(CACHE.lock().unwrap().is_none());
-        clear().unwrap();
-        std::fs::remove_dir_all(root).unwrap();
+        let sys_hash="cb8379ac2098aa165029e3938a51da0bcecfc008fd6795f401178647f96c5b34";
+        let prepare=||pick_local_pair(code,"build-1",hash,sys_hash,true,||Ok(Some(path.clone())),||Ok(Some(sys.clone()))).unwrap().unwrap();
+        let info=prepare();assert_eq!(info.filename,"iptime_ax3000sm-squashfs-factory.bin");
+        assert!(take_for_transfer(code,false).is_err());assert!(take_for_transfer(code,true).is_err());
+        prepare();assert!(matches!(take_for_transfer(code,true).unwrap(),InstallImage::Local(_)));assert!(take_for_transfer(code,true).is_err());
+        prepare();assert!(pick_local_pair(code,"build-1",hash,sys_hash,true,||Ok(Some(path.clone())),||Ok(None)).unwrap().is_none());
+        assert!(CACHE.lock().unwrap().is_none());assert!(COMPANION.lock().unwrap().is_none());
+        assert!(pick_local_pair(code,"build-1",hash,&"0".repeat(64),true,||Ok(Some(path.clone())),||Ok(Some(sys.clone()))).is_err());
+        assert!(CACHE.lock().unwrap().is_none());assert!(COMPANION.lock().unwrap().is_none());
+        prepare();pick_stock(code,true,||Ok(Some(path.clone()))).unwrap().unwrap();assert!(COMPANION.lock().unwrap().is_none());assert!(CACHE.lock().unwrap().is_none());
+        clear().unwrap();std::fs::remove_dir_all(root).unwrap();
     }
     #[test] fn native_picker_cancellation_and_invalid_files_never_keep_old_image() {
         let _guard=PICKER_TEST.lock().unwrap();

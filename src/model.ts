@@ -70,7 +70,7 @@ export function installationProgress(bytes:{acknowledged:number;total:number},bo
     if(net?.pending!==false)return {percent:80,completed:2,current:2,label:'네트워크 복원 확인 필요'};
     if(report?.observation==='stock_manual')return {percent:99,completed:3,current:3,label:'공식 펌웨어 직접 확인 필요'};
     if(report?.identity==='mismatch')return {percent:99,completed:3,current:3,label:'모델 또는 펌웨어 불일치'};
-    if(report && !storageReady(report))return {percent:99,completed:3,current:3,label:'영구 저장공간 확인 필요'};
+    if(report && !storageReady(report))return {percent:99,completed:3,current:3,label:report.storage==='factory_pending'?'2단계 Sysupgrade 필요':'영구 저장공간 확인 필요'};
     if(report?.observation==='shell_ready')return {percent:100,completed:4,current:-1,label:report.identity==='match'?'자동 설치 확인 완료':'자동 처리 완료 · 실물 확인 필요'};
     return {percent:report?.observation==='restore_failed'?90:99,completed:3,current:3,label:'웹사이트 직접 확인 필요'};
   }
@@ -131,10 +131,13 @@ export function stockFileExtension(name:string):string|null {
   // ASCII case-insensitive suffix only; no trimming or MIME fallback.
   return STOCK_EXTENSIONS.find(ext=>ext===suffix.toLowerCase()&&/^\.[A-Za-z]+$/.test(suffix))??null;
 }
-export type LocalFactoryMetadata = {buildId:string; sha256:string};
+export function canPrepareSysupgrade(report:BootReport|null, net:NetworkStatus|null):boolean {
+  return !!report && report.expectedModel==='iptime-ax3000sm' && report.networkRestored && net?.pending===false && report.observation==='shell_ready' && report.identity==='match' && report.storage==='factory_pending';
+}
+export type LocalFactoryMetadata = {buildId:string; sha256:string; sysupgradeSha256:string};
 export function canSelectLocalFactory(s:Wizard,a:ActionState,preparing:boolean,m:LocalFactoryMetadata):boolean {
   return s.device==='iptime-ax3000sm' && canSelectStock(s,a,preparing) &&
-    /^[A-Za-z0-9._-]{1,128}$/.test(m.buildId) && m.buildId!=='.' && m.buildId!=='..' && /^[a-fA-F0-9]{64}$/.test(m.sha256);
+    /^[A-Za-z0-9._-]{1,128}$/.test(m.buildId) && m.buildId!=='.' && m.buildId!=='..' && /^[a-fA-F0-9]{64}$/.test(m.sha256) && /^[a-fA-F0-9]{64}$/.test(m.sysupgradeSha256) && m.sha256.toLowerCase()!==m.sysupgradeSha256.toLowerCase();
 }
 export function canSelectStock(s:Wizard,a:ActionState,preparing:boolean):boolean {
   return s.step===1 && canPrepareFirmware(s,a,preparing);
