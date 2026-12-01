@@ -84,20 +84,41 @@ fn recovery_key_response(body: &[u8]) -> Option<String> {
         !pin.bytes().all(|b| b.is_ascii_alphanumeric() || b==b'+' || b==b'/') { return None; }
     Some(key.public_key)
 }
-pub fn recovery_key(source: Ipv4Addr) -> Option<String> {
-    if source != Ipv4Addr::new(192,168,1,100) { return None; }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecoveryKeyError { Source, Transport, Missing, Forbidden, Redirect, Http, Invalid }
+impl RecoveryKeyError {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Source => "RECOVERY_KEY_SOURCE", Self::Transport => "RECOVERY_KEY_TRANSPORT",
+            Self::Missing => "RECOVERY_KEY_MISSING", Self::Forbidden => "RECOVERY_KEY_FORBIDDEN",
+            Self::Redirect => "RECOVERY_KEY_REDIRECT", Self::Http => "RECOVERY_KEY_HTTP",
+            Self::Invalid => "RECOVERY_KEY_INVALID",
+        }
+    }
+}
+fn recovery_key_status(status: reqwest::StatusCode) -> Result<(), RecoveryKeyError> {
+    match status.as_u16() {
+        200 => Ok(()), 404 | 410 => Err(RecoveryKeyError::Missing),
+        401 | 403 => Err(RecoveryKeyError::Forbidden),
+        300..=399 => Err(RecoveryKeyError::Redirect),
+        _ => Err(RecoveryKeyError::Http),
+    }
+}
+pub fn recovery_key(source: Ipv4Addr) -> Result<String, RecoveryKeyError> {
+    if source != Ipv4Addr::new(192,168,1,100) { return Err(RecoveryKeyError::Source); }
     let client = Client::builder().no_proxy().redirect(Policy::none())
         .local_address(std::net::IpAddr::V4(source)).connect_timeout(Duration::from_secs(2))
-        .timeout(Duration::from_secs(4)).build().ok()?;
+        .timeout(Duration::from_secs(4)).build().map_err(|_| RecoveryKeyError::Transport)?;
     let response = client.get(RECOVERY_KEY_URL).header("X-SmartSafeHub-Recovery", "1")
-        .header("Accept-Encoding", "identity").header("Cache-Control", "no-cache").send().ok()?;
-    if response.status()!=reqwest::StatusCode::OK ||
+        .header("Accept-Encoding", "identity").header("Cache-Control", "no-cache").send().map_err(|_| RecoveryKeyError::Transport)?;
+    recovery_key_status(response.status())?;
+    if
         !response.headers().get("content-type").and_then(|v|v.to_str().ok()).is_some_and(|v|v.split(';').next().is_some_and(|s|s.trim().eq_ignore_ascii_case("application/json"))) ||
         response.headers().get("content-encoding").is_some_and(|v|v.as_bytes()!=b"identity") ||
-        response.content_length().is_some_and(|n|n>MAX_RECOVERY_KEY) { return None; }
+        response.content_length().is_some_and(|n|n>MAX_RECOVERY_KEY) { return Err(RecoveryKeyError::Invalid); }
     let mut body=Vec::new();
-    response.take(MAX_RECOVERY_KEY+1).read_to_end(&mut body).ok()?;
-    recovery_key_response(&body)
+    response.take(MAX_RECOVERY_KEY+1).read_to_end(&mut body).map_err(|_| RecoveryKeyError::Transport)?;
+    recovery_key_response(&body).ok_or(RecoveryKeyError::Invalid)
 }
 
 #[cfg(test)]
@@ -112,7 +133,15 @@ mod tests {
             valid.replace("}",",\"password\":\"secret\"}"),valid.replace("}",",\"schema\":1}"),"x".repeat(513)] {
             assert!(recovery_key_response(invalid.as_bytes()).is_none());
         }
-        assert!(recovery_key(Ipv4Addr::new(192,168,1,101)).is_none());
+        assert_eq!(recovery_key(Ipv4Addr::new(192,168,1,101)),Err(RecoveryKeyError::Source));
+    }
+    #[test] fn recovery_key_http_status_is_classified_without_following_redirects() {
+        for (status, expected) in [(200,Ok(())), (404,Err(RecoveryKeyError::Missing)),
+            (410,Err(RecoveryKeyError::Missing)), (403,Err(RecoveryKeyError::Forbidden)),
+            (401,Err(RecoveryKeyError::Forbidden)), (302,Err(RecoveryKeyError::Redirect)),
+            (500,Err(RecoveryKeyError::Http))] {
+            assert_eq!(recovery_key_status(reqwest::StatusCode::from_u16(status).unwrap()),expected);
+        }
     }
     #[test] fn identity_requires_exact_model_build_and_schema() {
         let valid=br#"{"schema":2,"device_code":"iptime-ax3000sm","build_id":"build-1"}"#;

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.2
+
+### Fixed
+- Explain automatic recovery public-key API failures separately and include bounded diagnostic categories.
+- Clear stale bootloader discovery state before a new restore and offer explicit manual WPS guidance after pre-authentication failures.
+
 ## 1.0.1
 
 ### Fixed

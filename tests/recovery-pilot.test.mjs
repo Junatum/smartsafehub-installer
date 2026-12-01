@@ -52,3 +52,38 @@ test('automatic LAN1 key discovery is native, credential-free and before passwor
  assert.doesNotMatch(commands,/host_key/);assert.doesNotMatch(ui,/hostKey|Base64|공개키|UART/);assert.doesNotMatch(app,/hostKey/);
  assert.match(ui,/LAN1에 PC를 케이블로 직접 연결/);assert.match(ui,/스위치나 허브를 사용하지 마세요/);
 });
+
+test('automatic key failure categories are bounded and do not authorize a recovery receipt',async()=>{
+ const {recoveryKeyFailure,canResetRecoveryKeyFailure,diagnosticCodes}=await import('../src/diagnostics.ts');
+ const native=read('src-tauri/src/recovery_pilot.rs'),engine=read('engine/src/boot.rs'),diag=read('src-tauri/src/diagnostics.rs');
+ for(const name of ['SOURCE','TRANSPORT','MISSING','FORBIDDEN','REDIRECT','HTTP','INVALID']){
+  const code=`pilot_key_${name.toLowerCase()}`;
+  assert.equal(recoveryKeyFailure(`[RECOVERY_KEY_${name}] fixed message`),code);
+  assert.ok(diagnosticCodes.includes(code));assert.ok(engine.includes(`RECOVERY_KEY_${name}`));
+  assert.ok(diag.includes(`PilotKey${name[0]}${name.slice(1).toLowerCase()}`));
+ }
+ for(const error of [null,{},'RECOVERY_KEY_MISSING','[RECOVERY_KEY_UNKNOWN]','prepare failed [RECOVERY_KEY_MISSING]'])assert.equal(recoveryKeyFailure(error),null);
+ assert.equal(canResetRecoveryKeyFailure('[RECOVERY_KEY_MISSING] fixed message 기존 PC 네트워크 설정을 자동 복원했습니다.'),true);
+ assert.equal(canResetRecoveryKeyFailure('[RECOVERY_KEY_MISSING] 자동 복원 실패: journal'),false);
+ assert.equal(canResetRecoveryKeyFailure('prepare failed 기존 PC 네트워크 설정을 자동 복원했습니다.'),false);
+ assert.match(native,/recovery_key\(session.source\).map_err/);
+ assert.match(engine,/404 \| 410 => Err\(RecoveryKeyError::Missing\)/);
+ assert.match(engine,/401 \| 403 => Err\(RecoveryKeyError::Forbidden\)/);
+ assert.match(engine,/300\.\.=399 => Err\(RecoveryKeyError::Redirect\)/);
+});
+
+test('new OEM recovery cannot display or reuse stale bootloader discovery and pre-auth failure requires explicit choice',()=>{
+ const app=read('src/main.tsx');
+ const reset=app.slice(app.indexOf('function resetRecoveryDiscovery'),app.indexOf('async function clearFirmware'));
+ for(const token of ['setGuideReady(false)','setActive(false)','probeStarted.current=false',"setPeer('')",'setFlashConfirmed(false)','setStockDirectBoot(false)',"setProbeState('idle')"])assert.ok(reset.includes(token),token);
+ const clear=app.slice(app.indexOf('async function clearFirmware'),app.indexOf('async function selectDevice'));
+ assert.match(clear,/resetRecoveryDiscovery\(\)/);
+ const restore=app.slice(app.indexOf('async function runAutoRestore'),app.indexOf('async function verifyStockFailsafe'));
+ assert.match(restore,/resetRecoveryDiscovery\(\)/);
+ assert.match(app,/\(!stock\|\|stockPrepared\)&&\(guideReady\|\|probeState==='failed'\)/);
+ assert.match(app,/!r\|\|\(stock&&!stockPrepared\)\|\|!native\|\|!shouldAutoProbe/);
+ const retry=app.slice(app.indexOf('function resetKeyFailure'),app.indexOf('function back'));
+ assert.match(retry,/busy\|\|networkBlocked\|\|!stock\|\|stockPrepared\|\|!canResetRecoveryKeyFailure/);
+ assert.doesNotMatch(retry,/invoke\(|setStockPrepared|setFailsafeVerified\(true\)/);
+ assert.match(app,/onClick=\{\(\)=>resetKeyFailure\(true\)\}/);
+});

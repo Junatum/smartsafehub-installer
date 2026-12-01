@@ -224,8 +224,20 @@ fn run_mode(session: &FailsafeSession, password: &Password, progress: impl Fn(&'
     restore:Option<u32>, destructive:impl Fn()->bool, on_ready:impl FnOnce(&WorkDir,&str,&FailsafeSession)->Result<Option<crate::oem_recovery::Prepared>,String>) -> Result<Option<crate::oem_recovery::Prepared>,String> {
     progress("security_check");
     session.verify()?;
-    let pin=installer_engine::boot::recovery_key(session.source)
-        .filter(|pin|valid_key(pin)).ok_or_else(||error("자동 보안 연결을 확인하지 못했습니다. LAN1 직결, 다른 네트워크 분리 및 지원 펌웨어를 확인하세요. 비밀번호를 공유기에 보내지 않았습니다."))?;
+    let pin=installer_engine::boot::recovery_key(session.source).map_err(|e| {
+        use installer_engine::boot::RecoveryKeyError::*;
+        let message=match e {
+            Missing=>"공유기에 자동 보안 연결 API가 없습니다. 지원 펌웨어(LuCI r8 이상 및 복구 ROM 표식)를 확인하세요.",
+            Forbidden=>"공유기가 자동 보안 연결 API 접근을 거부했습니다. LAN1 직결 및 지원 ROM 여부를 확인하세요.",
+            Redirect=>"자동 보안 연결 API가 다른 페이지로 이동하도록 응답했습니다. 지원 펌웨어와 HTTP 설정을 확인하세요.",
+            Invalid=>"자동 보안 연결 API 응답 형식 또는 모델이 일치하지 않습니다.",
+            Transport=>"자동 보안 연결 API에 접속하지 못했거나 응답 시간이 초과되었습니다. 공유기 웹 서버와 유선 연결을 확인하세요.",
+            Source=>"자동 보안 연결에 필요한 임시 IP가 올바르지 않습니다.",
+            Http=>"자동 보안 연결 API가 정상 HTTP 응답을 반환하지 않았습니다.",
+        };
+        format!("[{}] {message} 비밀번호를 공유기에 보내지 않았습니다.",e.code())
+    })?;
+    if !valid_key(&pin) {return Err(error("[RECOVERY_KEY_INVALID] 자동 보안 연결 키 형식이 올바르지 않습니다. 비밀번호를 공유기에 보내지 않았습니다."));}
     session.verify()?;
     let dir=WorkDir::new()?;
     fs::write(dir.0.join("known_hosts"),format!("192.168.1.1 ssh-ed25519 {pin}\n")).map_err(|_| error("보안 연결 정보 준비 실패"))?;
