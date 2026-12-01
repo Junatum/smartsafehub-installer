@@ -17,11 +17,11 @@ test('local Factory selection is explicit and limited to the AX3000SM native tes
 test('local Factory manual completion requires the exact ROM build ID and never overrides a mismatch',()=>{
  const report={observation:'shell_ready',identity:'unavailable',expectedModel:code,expectedVersion:'',expectedBuildId:metadata.buildId,networkRestored:true};
  const net={pending:false};
- assert.equal(canConfirmLocalFactory(report,net,code,metadata.buildId,true),true);
+ assert.equal(canConfirmLocalFactory(report,net,code,metadata.buildId,true),false);
  for(const id of ['', 'old-build'])assert.equal(canConfirmLocalFactory(report,net,code,id,true),false);
  assert.equal(canConfirmLocalFactory({...report,identity:'mismatch'},net,code,metadata.buildId,true),false);
- assert.equal(canConfirmLocalFactory({...report,identity:'match'},net,'','',false),true);
- assert.equal(canConfirmLocalFactory({...report,identity:'match'},{pending:true},'','',false),false);
+ assert.equal(canConfirmLocalFactory({...report,identity:'match',storage:'persistent'},net,'','',false),true);
+ assert.equal(canConfirmLocalFactory({...report,identity:'match',storage:'persistent'},{pending:true},'','',false),false);
 });
 test('local Factory picker does not invoke the Hub or OEM flow, and native source checks precede transfer',()=>{
  const ui=read('src/main.tsx'),main=read('src-tauri/src/main.rs'),fw=read('src-tauri/src/firmware.rs');

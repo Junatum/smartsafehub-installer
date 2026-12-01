@@ -24,13 +24,13 @@ test('연결된 유선 장치가 하나일 때만 자동 선택하고 사용자 
  assert.doesNotMatch(app,/checked=\{netConfirmed\}/);assert.match(app,/checked=\{flashConfirmed\}/);
 });
 test('자동 설치 결과는 정확히 일치하고 복원된 경우만 인정하며 불일치는 수동 입력으로 우회하지 않는다',()=>{
- const net={pending:false,elevated:true,supported:true};const report={expectedVersion:'1.0.0',expectedModel:'iptime-ax3000sm',expectedSha256:'a'.repeat(64),peerMac:'02-22-33-44-55-66',networkRestored:true,observation:'shell_ready',detail:'',identity:'match'};
+ const net={pending:false,elevated:true,supported:true};const report={expectedVersion:'1.0.0',expectedModel:'iptime-ax3000sm',expectedSha256:'a'.repeat(64),peerMac:'02-22-33-44-55-66',networkRestored:true,observation:'shell_ready',detail:'',identity:'match',storage:'persistent'};
  assert.equal(canConfirmInstallation(report,net,'','',false),true);
  assert.equal(canConfirmInstallation({...report,observation:'no_http'},net,'','',false),false);
  assert.equal(canConfirmInstallation({...report,networkRestored:false},net,'','',false),false);
  assert.equal(canConfirmInstallation(report,{...net,pending:true},'','',false),false);
  assert.equal(canConfirmInstallation({...report,identity:'mismatch'},net,report.expectedModel,report.expectedVersion,true),false);
- assert.equal(canConfirmInstallation({...report,identity:'unavailable'},net,report.expectedModel,report.expectedVersion,true),true);
+ assert.equal(canConfirmInstallation({...report,identity:'unavailable'},net,report.expectedModel,report.expectedVersion,true),false);
  assert.ok(installationProgress({acknowledged:100,total:100},{stage:'checking',remaining:0},'acked',{...report,identity:'mismatch'},net).percent<100);
  const network=read('src-tauri/src/network.rs');
  assert.match(network,/boot_source\(req,mac\)\?!=Some\(source\)/);
@@ -68,4 +68,13 @@ test('diagnostic export uses the native Downloads directory and shows only the f
  assert.match(app,/a\.download=`smartsafehub-diagnostics-\$\{Date\.now\(\)\}\.json`/);
  assert.match(app,/진단 정보 다운로드<\/button>/);
  assert.match(app,/다운로드 폴더의 접근 권한을 확인/);
+});
+
+test('AX3000SM storage evidence cannot be bypassed by manual confirmation',()=>{
+ const net={pending:false};const report={expectedModel:'iptime-ax3000sm',expectedVersion:'1',identity:'match',networkRestored:true,observation:'shell_ready'};
+ for(const storage of [undefined,'unknown','initializing','volatile','invalid']){
+  const bad={...report,storage};assert.equal(canConfirmInstallation(bad,net,report.expectedModel,'1',true),false);
+  assert.ok(installationProgress({acknowledged:1,total:1},{stage:'checking',remaining:0},'acked',bad,net).percent<100);
+ }
+ assert.equal(canConfirmInstallation({...report,storage:'persistent'},net,'','',false),true);
 });

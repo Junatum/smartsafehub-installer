@@ -15,6 +15,7 @@ pub struct Report {
     pub network_restored: bool,
     pub observation: &'static str,
     pub identity: &'static str,
+    pub storage: &'static str,
     pub detail: String,
 }
 #[derive(Clone)]
@@ -41,7 +42,7 @@ fn remember(request: &Request, mac: &str, report: &Report) {
 pub fn complete(session: &RecoverySession<'_>, request: &Request, mac: &str,
     info: &installer_engine::firmware::FirmwareInfo,
     progress: impl Fn(&'static str, u64)) -> Report {
-    let mut report = Report { expected_version:info.version.clone(), expected_build_id:info.build_id.clone(), expected_model:request.model.clone(), expected_sha256:info.sha256.clone(), peer_mac:mac.into(), network_restored:false, observation:"restore_failed", identity:"unavailable", detail:String::new() };
+    let mut report = Report { expected_version:info.version.clone(), expected_build_id:info.build_id.clone(), expected_model:request.model.clone(), expected_sha256:info.sha256.clone(), peer_mac:mac.into(), network_restored:false, observation:"restore_failed", identity:"unavailable",storage:"unknown", detail:String::new() };
     // The last ACK is not a flash-complete signal. No close, restore or new transfer
     // may occur during this conservative settling interval (network lock is held).
     settle("settling", &progress);
@@ -68,8 +69,13 @@ pub fn complete(session: &RecoverySession<'_>, request: &Request, mac: &str,
                 if consecutive>=2 {
                     let identity=boot::probe_identity(source,&request.model,&info.build_id);
                     if !matches!(session.boot_source(mac),Ok(Some(s)) if s==source) {consecutive=0;continue;}
-                    report.identity=identity;
+                    report.identity=retained_identity(report.identity,identity.identity);
+                    report.storage=retained_storage(report.storage,identity.storage);
                     report.observation="shell_ready";
+                    report.detail.clear();
+                    if request.model=="iptime-ax3000sm" && report.identity!="mismatch" && !matches!(report.storage,"persistent"|"volatile"|"invalid") {
+                        std::thread::sleep(Duration::from_secs(3)); continue;
+                    }
                     report.detail.clear();
                     remember(request,mac,&report);
                     return report;
@@ -96,11 +102,15 @@ pub fn complete_stock(session:&RecoverySession<'_>,request:&Request,mac:&str,
     if let Ok(mut request_slot)=STOCK_REQUEST.lock(){*request_slot=Some(request.clone());}
     Report { expected_version:String::new(),expected_build_id:String::new(),expected_model:request.model.clone(),
         expected_sha256:info.sha256.clone(),peer_mac:mac.into(),network_restored:restored.is_ok(),
-        observation:"stock_manual",identity:"unavailable",detail:restored.err().unwrap_or_default() }
+        observation:"stock_manual",identity:"unavailable",storage:"unknown",detail:restored.err().unwrap_or_default() }
 }
 
 fn retained_identity(previous: &'static str, observed: &'static str) -> &'static str {
     if observed == "unavailable" && previous == "mismatch" { previous } else { observed }
+}
+
+fn retained_storage(previous: &'static str, observed: &'static str) -> &'static str {
+    if observed=="unknown" && matches!(previous,"volatile"|"invalid") {previous} else {observed}
 }
 
 /// Retry only the read-only website check for the last acknowledged image.
@@ -118,7 +128,8 @@ pub fn recheck() -> Result<Report,String> {
     report.network_restored=true;
     let identity=network::check_boot_identity(&context.request,&context.mac,&report.expected_build_id)?;
     // A known mismatch cannot silently become manual success if the endpoint disappears.
-    report.identity=retained_identity(report.identity,identity);
+    report.identity=retained_identity(report.identity,identity.identity);
+    report.storage=retained_storage(report.storage,identity.storage);
     report.observation="shell_ready";
     report.detail.clear();
     remember(&context.request,&context.mac,&report);
@@ -177,6 +188,12 @@ pub fn open_stock()->Result<(),String>{
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn unknown_storage_cannot_erase_a_known_failure_or_preserve_success() {
+        assert_eq!(retained_storage("volatile", "unknown"), "volatile");
+        assert_eq!(retained_storage("invalid", "unknown"), "invalid");
+        assert_eq!(retained_storage("persistent", "unknown"), "unknown");
+        assert_eq!(retained_storage("invalid", "persistent"), "persistent");
+    }
     #[test] fn known_mismatch_cannot_be_erased_by_missing_identity() {
         for previous in ["match", "mismatch", "unavailable"] {
             for observed in ["match", "mismatch", "unavailable"] {

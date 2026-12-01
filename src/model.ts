@@ -40,13 +40,16 @@ export function canTransfer(s:Wizard, device:Device|undefined, status:NetworkSta
   return s.step===3 && s.consent && s.connected && active && firmwareReady && confirmed && device?.code===s.device && device.transferSupported===true && status?.pending===true && status.elevated && status.supported && /^([0-9A-Fa-f]{2}-){5}[0-9A-Fa-f]{2}$/.test(peer);
 }
 
-export type BootReport = {expectedBuildId?:string; expectedVersion:string; expectedModel:string; expectedSha256:string; peerMac:string; networkRestored:boolean; observation:string; detail:string; identity?:string};
+export type BootReport = {expectedBuildId?:string; expectedVersion:string; expectedModel:string; expectedSha256:string; peerMac:string; networkRestored:boolean; observation:string; detail:string; identity?:string; storage?:string};
+export function storageReady(report:BootReport):boolean {
+  return report.expectedModel!=='iptime-ax3000sm' || (report.storage==='persistent' && report.identity==='match' && report.networkRestored && report.observation==='shell_ready');
+}
 export function canConfirmInstallation(report:BootReport|null, net:NetworkStatus|null, model:string, version:string, confirmed:boolean):boolean {
-  return !!report && net?.pending===false && report.observation!=='stock_manual' && report.identity!=='mismatch' && ((report.identity==='match' && report.networkRestored && report.observation==='shell_ready') || (model===report.expectedModel && version.trim()===report.expectedVersion && confirmed));
+  return !!report && net?.pending===false && report.observation!=='stock_manual' && storageReady(report) && report.identity!=='mismatch' && ((report.identity==='match' && report.networkRestored && report.observation==='shell_ready') || (model===report.expectedModel && version.trim()===report.expectedVersion && confirmed));
 }
 
 export function canConfirmLocalFactory(report:BootReport|null, net:NetworkStatus|null, model:string, buildId:string, confirmed:boolean):boolean {
-  return !!report && !!report.expectedBuildId && net?.pending===false && report.observation!=='stock_manual' && report.identity!=='mismatch' && ((report.identity==='match' && report.networkRestored && report.observation==='shell_ready') || (model===report.expectedModel && buildId===report.expectedBuildId && confirmed));
+  return !!report && !!report.expectedBuildId && net?.pending===false && report.observation!=='stock_manual' && storageReady(report) && report.identity!=='mismatch' && ((report.identity==='match' && report.networkRestored && report.observation==='shell_ready') || (model===report.expectedModel && buildId===report.expectedBuildId && confirmed));
 }
 
 export function shouldAutoProbe(step:number,demo:boolean,active:boolean,net:NetworkStatus|null,ledConfirmed:boolean,busy:boolean,phase:string,started=false):boolean {
@@ -67,6 +70,7 @@ export function installationProgress(bytes:{acknowledged:number;total:number},bo
     if(net?.pending!==false)return {percent:80,completed:2,current:2,label:'네트워크 복원 확인 필요'};
     if(report?.observation==='stock_manual')return {percent:99,completed:3,current:3,label:'공식 펌웨어 직접 확인 필요'};
     if(report?.identity==='mismatch')return {percent:99,completed:3,current:3,label:'모델 또는 펌웨어 불일치'};
+    if(report && !storageReady(report))return {percent:99,completed:3,current:3,label:'영구 저장공간 확인 필요'};
     if(report?.observation==='shell_ready')return {percent:100,completed:4,current:-1,label:report.identity==='match'?'자동 설치 확인 완료':'자동 처리 완료 · 실물 확인 필요'};
     return {percent:report?.observation==='restore_failed'?90:99,completed:3,current:3,label:'웹사이트 직접 확인 필요'};
   }

@@ -288,7 +288,7 @@ pub fn check_stock_browser_target(req:&Request)->Result<bool,String>{
     Ok(!s.pending&&s.supported&&s.elevated&&s.peer_mac.is_some()&&s.boot_source.as_deref().and_then(|ip|ip.parse::<std::net::Ipv4Addr>().ok()).is_some())
 }
 /// Read-only identity probe guarded by the same adapter, route and MAC checks.
-pub fn check_boot_identity(req: &Request, mac: &str, build_id: &str) -> Result<&'static str,String> {
+pub fn check_boot_identity(req: &Request, mac: &str, build_id: &str) -> Result<installer_engine::boot::IdentityObservation,String> {
     let _guard=OPERATION.try_lock().map_err(|_| "다른 네트워크 작업이 진행 중입니다.".to_string())?;
     if CLOSING.load(Ordering::SeqCst) { return Err("프로그램 종료 중입니다.".into()); }
     let Some(source)=boot_source(req,mac)? else { return Err("공유기 연결 확인 실패".into()); };

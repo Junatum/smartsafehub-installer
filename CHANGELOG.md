@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.3
+
+### Fixed
+- Require native observation of persistent storage and exact firmware identity before completing AX3000SM installation, including local Factory images.
+- Keep read-only rechecks available without retrying firmware transfer.
+
 ## 1.0.2
 
 ### Fixed

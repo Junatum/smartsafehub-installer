@@ -5,7 +5,7 @@ import {shouldAutoProbe, installationProgress} from '../src/model.ts';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 const pending={pending:true,elevated:true,supported:true}, restored={...pending,pending:false};
 const bytes={acknowledged:100,total:100};
-const report={expectedVersion:'1.0.0',expectedModel:'iptime-ax3000sm',expectedSha256:'a'.repeat(64),peerMac:'02-22-33-44-55-66',networkRestored:true,observation:'shell_ready',detail:''};
+const report={expectedVersion:'1.0.0',expectedModel:'iptime-ax3000sm',expectedSha256:'a'.repeat(64),peerMac:'02-22-33-44-55-66',networkRestored:true,observation:'shell_ready',detail:'',identity:'match',storage:'persistent'};
 const stage=(name,remaining=0)=>({stage:name,remaining});
 const progress=(b,s='sending',r=null,n=pending,d=bytes)=>installationProgress(d,b,s,r,n);
 

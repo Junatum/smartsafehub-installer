@@ -40,7 +40,7 @@ async fn network_restore() -> Result<network::Status,String> {
 }
 #[tauri::command]
 async fn firmware_prepare(code: String) -> Result<installer_engine::firmware::FirmwareInfo, String> {
-    tauri::async_runtime::spawn_blocking(move || firmware::prepare(&code)).await.map_err(|_| "펌웨어 준비 작업 중단".to_string())?
+    tauri::async_runtime::spawn_blocking(move || { boot::clear()?; firmware::prepare(&code) }).await.map_err(|_| "펌웨어 준비 작업 중단".to_string())?
 }
 // Developer Factory picker: independent expected build metadata, never arbitrary paths or URLs.
 #[tauri::command]

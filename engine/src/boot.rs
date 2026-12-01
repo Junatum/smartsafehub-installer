@@ -52,21 +52,41 @@ const MAX_IDENTITY: usize = 2048;
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Identity { schema: u8, device_code: String, build_id: String }
-fn identity_response(body: &[u8], model: &str, build_id: &str) -> &'static str {
-    if body.len() > MAX_IDENTITY { return "unavailable"; }
-    let Ok(info) = serde_json::from_slice::<Identity>(body) else { return "unavailable"; };
-    if info.schema != 2 || info.device_code.is_empty() || info.device_code.len()>64 || info.build_id.is_empty() || info.build_id.len()>128 || matches!(info.build_id.as_str(), "." | "..") || !info.build_id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) { return "unavailable"; }
-    if info.device_code == model && info.build_id == build_id { "match" } else { "mismatch" }
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IdentityV3 { schema: u8, device_code: String, build_id: String, storage: Storage }
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Storage { Persistent, Initializing, Volatile, Invalid, Unknown }
+impl Storage {
+    fn code(&self) -> &'static str { match self { Self::Persistent=>"persistent", Self::Initializing=>"initializing", Self::Volatile=>"volatile", Self::Invalid=>"invalid", Self::Unknown=>"unknown" } }
 }
-pub fn probe_identity(source: Ipv4Addr, model: &str, build_id: &str) -> &'static str {
-    if source == TARGET || source.octets()[..3] != TARGET.octets()[..3] || matches!(source.octets()[3], 0 | 255) { return "unavailable"; }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IdentityObservation { pub identity: &'static str, pub storage: &'static str }
+impl IdentityObservation {
+    const UNAVAILABLE: Self = Self { identity:"unavailable", storage:"unknown" };
+}
+fn identity_observation(body: &[u8], model: &str, build_id: &str) -> IdentityObservation {
+    if body.len() > MAX_IDENTITY { return IdentityObservation::UNAVAILABLE; }
+    let (info, storage) = if let Ok(v3) = serde_json::from_slice::<IdentityV3>(body) {
+        if v3.schema != 3 { return IdentityObservation::UNAVAILABLE; }
+        (Identity {schema:2, device_code:v3.device_code, build_id:v3.build_id}, v3.storage.code())
+    } else if let Ok(v2) = serde_json::from_slice::<Identity>(body) {
+        (v2, "unknown")
+    } else { return IdentityObservation::UNAVAILABLE; };
+    if info.schema != 2 || info.device_code.is_empty() || info.device_code.len()>64 || info.build_id.is_empty() || info.build_id.len()>128 || matches!(info.build_id.as_str(), "." | "..") || !info.build_id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) { return IdentityObservation::UNAVAILABLE; }
+    let identity = if info.device_code == model && info.build_id == build_id { "match" } else { "mismatch" };
+    IdentityObservation { identity, storage: if identity=="match" {storage} else {"unknown"} }
+}
+pub fn probe_identity(source: Ipv4Addr, model: &str, build_id: &str) -> IdentityObservation {
+    if source == TARGET || source.octets()[..3] != TARGET.octets()[..3] || matches!(source.octets()[3], 0 | 255) { return IdentityObservation::UNAVAILABLE; }
     let Ok(client) = Client::builder().no_proxy().redirect(Policy::none())
-        .local_address(std::net::IpAddr::V4(source)).connect_timeout(Duration::from_secs(2)).timeout(Duration::from_secs(3)).build() else { return "unavailable"; };
-    let Ok(response) = client.get(IDENTITY_URL).header("Accept-Encoding", "identity").header("Cache-Control", "no-cache").send() else { return "unavailable"; };
-    if response.status()!=reqwest::StatusCode::OK || !response.headers().get("content-type").and_then(|v|v.to_str().ok()).is_some_and(|v|v.split(';').next().is_some_and(|s|s.trim().eq_ignore_ascii_case("application/json"))) || response.headers().get("content-encoding").is_some_and(|v|v.as_bytes()!=b"identity") || response.content_length().is_some_and(|n|n>MAX_IDENTITY as u64) { return "unavailable"; }
+        .local_address(std::net::IpAddr::V4(source)).connect_timeout(Duration::from_secs(2)).timeout(Duration::from_secs(3)).build() else { return IdentityObservation::UNAVAILABLE; };
+    let Ok(response) = client.get(IDENTITY_URL).header("X-SmartSafeHub-Install-Schema", "3").header("Accept-Encoding", "identity").header("Cache-Control", "no-cache").send() else { return IdentityObservation::UNAVAILABLE; };
+    if response.status()!=reqwest::StatusCode::OK || !response.headers().get("content-type").and_then(|v|v.to_str().ok()).is_some_and(|v|v.split(';').next().is_some_and(|s|s.trim().eq_ignore_ascii_case("application/json"))) || response.headers().get("content-encoding").is_some_and(|v|v.as_bytes()!=b"identity") || response.content_length().is_some_and(|n|n>MAX_IDENTITY as u64) { return IdentityObservation::UNAVAILABLE; }
     let mut body=Vec::new();
-    if response.take(MAX_IDENTITY as u64+1).read_to_end(&mut body).is_err(){return "unavailable";}
-    identity_response(&body,model,build_id)
+    if response.take(MAX_IDENTITY as u64+1).read_to_end(&mut body).is_err(){return IdentityObservation::UNAVAILABLE;}
+    identity_observation(&body,model,build_id)
 }
 // The HTTP response is an isolated-LAN bootstrap observation, not attestation.
 // Credentials are never sent here. The caller pins the key before SSH password auth.
@@ -124,6 +144,9 @@ pub fn recovery_key(source: Ipv4Addr) -> Result<String, RecoveryKeyError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn identity_response(body: &[u8], model: &str, build_id: &str) -> &'static str {
+        identity_observation(body, model, build_id).identity
+    }
     #[test] fn recovery_key_rejects_wrong_model_schema_extra_fields_and_invalid_key() {
         let pin = format!("AAAAC3NzaC1lZDI1NTE5AAAAI{}", "A".repeat(43));
         let valid = format!(r#"{{"schema":1,"model":"iptime-ax3000sm","publicKey":"{pin}"}}"#);
@@ -158,6 +181,15 @@ mod tests {
             assert_eq!(identity_response(body,"iptime-ax3000sm","build-1"),"unavailable");
         }
         assert_eq!(identity_response(&vec![b'x';MAX_IDENTITY+1],"iptime-ax3000sm","build-1"),"unavailable");
+    }
+    #[test] fn storage_requires_strict_v3_and_exact_identity() {
+        let body = br#"{"schema":3,"device_code":"iptime-ax3000sm","build_id":"build-1","storage":"persistent"}"#;
+        assert_eq!(identity_observation(body,"iptime-ax3000sm","build-1"), IdentityObservation {identity:"match",storage:"persistent"});
+        assert_eq!(identity_observation(body,"iptime-ax3000sm","wrong").storage,"unknown");
+        for invalid in ["null", "\"bad\""] {
+            let bad=std::str::from_utf8(body).unwrap().replace("\"persistent\"",invalid);
+            assert_eq!(identity_observation(bad.as_bytes(),"iptime-ax3000sm","build-1"),IdentityObservation::UNAVAILABLE);
+        }
     }
     #[test] fn fixed_path_fallback_preserves_best_observation() {
         use Evidence::*;
