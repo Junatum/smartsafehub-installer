@@ -246,22 +246,23 @@ function Probe {
     return $null
 }
 # Read-only check after network restoration. No DHCP renewal, new aliases or route changes.
-function Boot-Candidate {
+function Boot-Candidate([bool]$stock = $false) {
     Require-Admin
     if (Test-Path -LiteralPath $journal) { throw 'PENDING_RESTORE' }
     $a = Resolve-Adapter $env:SSHUB_GUID $env:SSHUB_MAC
     $i = [uint32]$a.ifIndex
     if ($i -ne [uint32]$env:SSHUB_INDEX -or [string]$a.Status -ne 'Up') { throw 'ADAPTER_CHANGED' }
-    $script:peerIp = '192.168.1.1'
+    $subnet = if ($stock) { '192.168.0' } else { '192.168.1' }
+    $script:peerIp = "$subnet.1"
     # Check-Overlap uses the current /24. Never probe through another interface.
-    $script:ip = '192.168.1.2'
+    $script:ip = "$subnet.2"
     Check-Overlap $i
     $found = @(Find-NetRoute -RemoteIPAddress $peerIp -ErrorAction Stop)
     $source = @($found | Where-Object { $_.IPAddress -and $_.InterfaceIndex -eq $i })
     $route = @($found | Where-Object { $_.DestinationPrefix -and $_.InterfaceIndex -eq $i })
-    if ($source.Count -ne 1 -or $route.Count -ne 1 -or $route[0].DestinationPrefix -ne '192.168.1.0/24' -or $route[0].NextHop -ne '0.0.0.0' -or $route[0].Protocol -ne 'Local') { return $null }
+    if ($source.Count -ne 1 -or $route.Count -ne 1 -or $route[0].DestinationPrefix -ne "$subnet.0/24" -or $route[0].NextHop -ne '0.0.0.0' -or $route[0].Protocol -ne 'Local') { return $null }
     $src = [string]$source[0].IPAddress
-    if ($src -notmatch '^192\.168\.1\.[0-9]{1,3}$' -or $src -in @('192.168.1.0','192.168.1.1','192.168.1.255')) { return $null }
+    if ($src -notmatch ('^' + [regex]::Escape($subnet) + '\.[0-9]{1,3}$') -or $src -in @("$subnet.0","$subnet.1","$subnet.255")) { return $null }
     $s = Snapshot $i
     if (@($s.addresses | Where-Object { $_.ip -eq $src -and $_.prefix -eq 24 -and $_.state -eq 'Preferred' }).Count -ne 1) { return $null }
     $script:ip = $src
@@ -281,6 +282,7 @@ try {
         'restore' { Restore }
         'probe' { $peerMac = Probe }
         'boot' { $peerMac = Boot-Candidate }
+        'stock_boot' { if ($env:SSHUB_MODEL -ne 'iptime-ax3000sm') { throw 'BAD_MODEL' }; $peerMac = Boot-Candidate $true }
         'failsafe_apply' {
             if ($env:SSHUB_MODEL -ne 'iptime-ax3000sm') { throw 'BAD_MODEL' }
             $ip = '192.168.1.100'; $peerIp = '192.168.1.1'; Apply

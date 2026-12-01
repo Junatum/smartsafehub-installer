@@ -12,7 +12,7 @@ enum Code {
     RecoveryRevalidateStart,TransferIoStart,TransferNotStarted,RecoveryRevalidateFailed,TransferPrepareFailed,TransferIoFailed,TransferOutcomeUnknown,
     AuthorizationCancelled,AuthorizationFailed,AuthorizationUnknown,NetworkCommandFailed,ArpRefreshFailed,ProbeArpLookupFailed,ProbePingFailed,ProbeLocalNetworkDenied,
     BootSettling,BootRestoring,BootChecking,BootFailureSettling,BootFailureRestoring,
-    WebReady,WebUnconfirmed,IdentityMatch,IdentityMismatch,IdentityUnavailable,FailsafeVerifyStart,FailsafeVerified,FailsafeVerifyFailed,StockRecoveryPrepareStart,StockRecoveryPrepared,StockRecoveryPrepareFailed,StockManualRequired,StockManualConfirmed,Finish,
+    WebReady,WebUnconfirmed,IdentityMatch,IdentityMismatch,IdentityUnavailable,FailsafeVerifyStart,FailsafeVerified,FailsafeVerifyFailed,StockRecoveryPrepareStart,StockRecoveryPrepared,StockRecoveryPrepareFailed,StockManualRequired,StockManualConfirmed,PilotNetworkDhcp,PilotNetworkManual,PilotNetworkUnknown,PilotSupport,PilotArming,PilotReconnecting,PilotInspecting,PilotApproval,PilotPreparing,PilotReady,PilotReturning,PilotLinkDown,PilotRouteGap,PilotAliasLost,PilotConflict,Finish,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]

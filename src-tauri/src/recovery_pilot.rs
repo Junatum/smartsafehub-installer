@@ -118,13 +118,19 @@ impl Reply {
         let err=String::from_utf8_lossy(&self.err);
         ["Network is unreachable","Connection refused","Operation timed out","Connection timed out","No route to host","Connection reset by peer","Connection closed by"].iter().any(|s|err.contains(*s)) && !err.contains("Host key verification failed") && !err.contains("Permission denied")
     }
+    fn cancel_reply_may_have_arrived(&self)->bool {
+        self.out.as_slice()==b"RECOVERY_PILOT_CANCELLED\n" || self.transient()
+    }
     fn safe_error(&self) -> String {
         let err=String::from_utf8_lossy(&self.err);
-        if err.contains("Host key verification failed") || err.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {return error("SSH 호스트 키 불일치. 연결을 중단했습니다.");}
-        if err.contains("Permission denied") {return error("SSH 인증 실패. 비밀번호/임시 키 및 정상 부팅 상태를 확인하세요.");}
-        for code in ["ROM_UNSUPPORTED","LOCAL_SSH_REQUIRED","PASSWORD_NOT_CONFIGURED","UBI_LAYOUT","OVERLAY_UNSUPPORTED","UPPER_UNSUPPORTED","HOST_KEY","HOST_KEY_NOT_IN_UPPER","PENDING","BUSY","COMMAND_DENIED"] {
+        if err.contains("Host key verification failed") || err.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {return error("공유기의 보안 연결 정보가 일치하지 않습니다. 연결을 중단했습니다.");}
+        if err.contains("Permission denied") {return error("공유기 인증 실패. 관리자 비밀번호와 정상 부팅 상태를 확인하세요.");}
+        for code in ["ROM_UNSUPPORTED","LOCAL_SSH_REQUIRED","LAN1_REQUIRED","PASSWORD_NOT_CONFIGURED","UBI_LAYOUT","OVERLAY_UNSUPPORTED","UPPER_UNSUPPORTED","HOST_KEY","HOST_KEY_NOT_IN_UPPER","PENDING","BUSY","COMMAND_DENIED"] {
             let line=format!("RECOVERY_ERROR {code}");
-            if self.out.as_slice()==format!("{line}\n").as_bytes() || err.lines().any(|s|s==line.as_str()) {return format!("자동 복구 지원 검사 실패 ({code})");}
+            if self.out.as_slice()==format!("{line}\n").as_bytes() || err.lines().any(|s|s==line.as_str()) {
+                if code=="LAN1_REQUIRED" {return error("공유기 LAN1 직결 연결을 다시 확인할 수 없습니다. 케이블과 다른 네트워크 분리 상태를 확인하세요.");}
+                return format!("자동 복구 지원 검사 실패 ({code})");
+            }
         }
         error("자동 복구 SSH 응답을 검증하지 못했습니다.")
     }
@@ -180,14 +186,15 @@ fn ready(dir: &WorkDir, session: &FailsafeSession, id: &str) -> Result<(),String
     }
     Err(error("자동 복구 환경 재접속 시간 초과"))
 }
-pub fn run(session: &FailsafeSession, pin: &str, password: &Password, progress: impl Fn(&'static str)) -> Result<(),String> {
-    run_mode(session,pin,password,progress,None,|_,_,_|Ok(None)).map(|_|())
+pub fn run(session: &FailsafeSession, password: &Password, progress: impl Fn(&'static str)) -> Result<(),String> {
+    run_mode(session,password,progress,None,||false,|_,_,_|Ok(None)).map(|_|())
 }
 
-pub fn run_restore(session: &FailsafeSession, pin: &str, password: &Password, minimum:u32,
+pub fn run_restore(session: &FailsafeSession, password: &Password, minimum:u32,
     progress: impl Fn(&'static str), approve: impl FnOnce(&crate::oem_recovery::Prepared)->Result<bool,String>,
     mark_attempted: impl FnOnce()->Result<(),String>) -> Result<Option<crate::oem_recovery::Prepared>,String> {
-    run_mode(session,pin,password,&progress,Some(minimum),|dir,id,session| {
+    let destructive=std::cell::Cell::new(false);
+    run_mode(session,password,&progress,Some(minimum),||destructive.get(),|dir,id,session| {
         progress("inspecting");
         let reply=ssh(dir,&format!("inspect {id} {minimum}"),None)?;
         let prefix=format!("RECOVERY_RESTORE_READY session={id} ");
@@ -201,6 +208,7 @@ pub fn run_restore(session: &FailsafeSession, pin: &str, password: &Password, mi
         if !status.exact(&format!("RECOVERY_PILOT_READY schema=1 model=iptime,ax3000sm session={id} root=ro-squashfs overlay=unmounted\n")) {return Err(status.safe_error());}
         session.verify().map_err(|e|format!("삭제 명령 직전 네트워크 확인: {e}"))?;
         mark_attempted()?;
+        destructive.set(true);
         progress("preparing");
         // Exactly one destructive request; never retry or send cancel afterwards.
         let reply=ssh(dir,&format!("prepare {id} {minimum}"),None)?;
@@ -212,16 +220,20 @@ pub fn run_restore(session: &FailsafeSession, pin: &str, password: &Password, mi
     })
 }
 
-fn run_mode(session: &FailsafeSession, pin: &str, password: &Password, progress: impl Fn(&'static str),
-    restore:Option<u32>, on_ready:impl FnOnce(&WorkDir,&str,&FailsafeSession)->Result<Option<crate::oem_recovery::Prepared>,String>) -> Result<Option<crate::oem_recovery::Prepared>,String> {
-    if !valid_key(pin) {return Err(error("UART에서 확인한 Ed25519 공개키(Base64)를 입력하세요."));}
+fn run_mode(session: &FailsafeSession, password: &Password, progress: impl Fn(&'static str),
+    restore:Option<u32>, destructive:impl Fn()->bool, on_ready:impl FnOnce(&WorkDir,&str,&FailsafeSession)->Result<Option<crate::oem_recovery::Prepared>,String>) -> Result<Option<crate::oem_recovery::Prepared>,String> {
+    progress("security_check");
+    session.verify()?;
+    let pin=installer_engine::boot::recovery_key(session.source)
+        .filter(|pin|valid_key(pin)).ok_or_else(||error("자동 보안 연결을 확인하지 못했습니다. LAN1 직결, 다른 네트워크 분리 및 지원 펌웨어를 확인하세요. 비밀번호를 공유기에 보내지 않았습니다."))?;
+    session.verify()?;
     let dir=WorkDir::new()?;
-    fs::write(dir.0.join("known_hosts"),format!("192.168.1.1 ssh-ed25519 {pin}\n")).map_err(|_| error("SSH 호스트 키 저장 실패"))?;
+    fs::write(dir.0.join("known_hosts"),format!("192.168.1.1 ssh-ed25519 {pin}\n")).map_err(|_| error("보안 연결 정보 준비 실패"))?;
     let id=random_hex()?;
     let mut keygen=Command::new(system_tool("ssh-keygen")?);
     keygen.current_dir(&dir.0).args(["-q","-t","ed25519","-N","","-f","client"]);
     if !execute(keygen,None,COMMAND_TIMEOUT)?.status.success() {return Err(error("임시 SSH 키 생성 실패"));}
-    let public=fs::read_to_string(dir.0.join("client.pub")).map_err(|_| error("임시 공개키 읽기 실패"))?;
+    let public=fs::read_to_string(dir.0.join("client.pub")).map_err(|_| error("임시 보안 연결 정보 읽기 실패"))?;
     let mut fields=public.split_whitespace();
     if fields.next()!=Some("ssh-ed25519") {return Err(error("임시 키 형식 오류"));}
     let client=fields.next().filter(|k|valid_key(k)).ok_or("임시 키 형식 오류")?;
@@ -229,6 +241,7 @@ fn run_mode(session: &FailsafeSession, pin: &str, password: &Password, progress:
         if !(1..=880).contains(&minimum) {return Err(error("복원 공간 한도 오류"));}
         ("restore-support","arm-restore",format!("RECOVERY_RESTORE_SUPPORTED schema=1 model=iptime,ax3000sm host=ssh-ed25519 {pin}\n"))
     } else {("support","arm",format!("{SUPPORT}{pin}\n"))};
+    progress(match session.address_mode(){"dhcp"=>"network_dhcp","manual"=>"network_manual",_=>"network_unknown"});
     progress("support");
     session.verify()?;
     let reply=ssh(&dir,&format!("{CONTROL} {support_command}"),Some(password))?;
@@ -246,8 +259,11 @@ fn run_mode(session: &FailsafeSession, pin: &str, password: &Password, progress:
         ready(&dir,session,&id)?;
         if let Some(prepared)=on_ready(&dir,&id,session)? {return Ok(Some(prepared));}
         progress("ready");
+        session.verify().map_err(|e|format!("취소 직전 네트워크 확인: {e}"))?;
         let reply=ssh(&dir,&format!("cancel {id}"),None)?;
-        if !reply.exact("RECOVERY_PILOT_CANCELLED\n") {return Err(reply.safe_error());}
+        // The RAM server may close the link before SSH reports its exit status.
+        // Do not retry cancel; only authenticate the normal boot afterwards.
+        if !reply.cancel_reply_may_have_arrived() {return Err(reply.safe_error());}
         progress("returning");
         std::thread::sleep(Duration::from_secs(20));
         let deadline=Instant::now()+WAIT;
@@ -261,7 +277,7 @@ fn run_mode(session: &FailsafeSession, pin: &str, password: &Password, progress:
         }
         Ok(None)
     })();
-    if restore.is_some() {outcome} else {outcome.map_err(|e|format!("{e} 자동 요청을 반복하지 마세요. 전원을 유지하고 최대 5분의 복구 세션 만료 및 정상 부팅을 직접 확인한 후 수동 경로를 사용하세요. 데이터는 삭제하지 않았습니다."))}
+    outcome.map_err(|e|if destructive(){e}else{format!("{e} 자동 복구 요청 이후의 오류입니다. 전원을 유지하고 최대 5분의 세션 만료 및 정상 부팅을 직접 확인하세요. 자동 요청을 반복하지 마세요.")})
 }
 
 #[cfg(test)] mod tests {
@@ -273,6 +289,9 @@ fn run_mode(session: &FailsafeSession, pin: &str, password: &Password, progress:
         let reply=|status, out: &str, err: &str|Reply{status:ExitStatus::from_raw(status),out:out.as_bytes().to_vec(),err:err.as_bytes().to_vec()};
         assert!(reply(0,expected,"").exact(expected));
         assert!(!reply(256,expected,"").exact(expected));
+        assert!(reply(256,expected,"").cancel_reply_may_have_arrived());
+        assert!(!reply(256,"","Permission denied (publickey).").cancel_reply_may_have_arrived());
+        assert!(!reply(0,&format!("{expected}extra\n"),"").cancel_reply_may_have_arrived());
         assert!(!reply(0,&format!("{expected}extra\n"),"").exact(expected));
         assert!(reply(256,"","ssh: connect to host 192.168.1.1 port 22: Network is unreachable").transient());
         assert!(!reply(256,"","Permission denied (publickey).").transient());

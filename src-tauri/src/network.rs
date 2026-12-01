@@ -81,10 +81,12 @@ fn probe_attempts(attempts:usize,mut probe:impl FnMut(usize)->Result<Status,Stri
 #[cfg(any(target_os="macos",test))]
 pub(crate) const FAILSAFE_ROUTE_MISSING: &str = "복구 대상의 직접 연결 경로가 아직 없습니다.";
 #[cfg(any(target_os="macos",test))]
+pub(crate) const FAILSAFE_LINK_DOWN: &str = "선택한 유선 연결이 일시적으로 끊어졌습니다.";
+#[cfg(any(target_os="macos",test))]
 pub(crate) const FAILSAFE_ROUTE_GATEWAY: &str = "선택한 유선 어댑터에 직접 연결 경로가 없고 게이트웨이 경로만 있습니다.";
 fn transient_failsafe_route(e:&str)->bool {
     #[cfg(any(target_os="macos",test))]
-    {matches!(e,FAILSAFE_ROUTE_MISSING|FAILSAFE_ROUTE_GATEWAY)}
+    {matches!(e,FAILSAFE_ROUTE_MISSING|FAILSAFE_ROUTE_GATEWAY|FAILSAFE_LINK_DOWN)}
     #[cfg(not(any(target_os="macos",test)))]
     {let _=e;false}
 }
@@ -92,6 +94,12 @@ fn transient_failsafe_route(e:&str)->bool {
 /// 192.168.0.100 bootloader transaction. Never mix their probes or journals.
 pub struct FailsafeSession<'a> { request: &'a Request, pub source: std::net::Ipv4Addr, pub peer_mac: String }
 impl FailsafeSession<'_> {
+    pub fn address_mode(&self)->&'static str{
+        #[cfg(target_os="macos")]
+        {crate::unix_network::address_mode(self.request)}
+        #[cfg(not(target_os="macos"))]
+        {"unknown"}
+    }
     pub fn verify(&self) -> Result<(),String> {
         // macOS can temporarily lose the direct route as its DHCP state changes.
         // Poll only the read-only verifier, never the SSH command or deletion.
@@ -102,7 +110,12 @@ impl FailsafeSession<'_> {
     }
     // Retry only within the same journal and operation lock; a different peer is fatal.
     pub fn pilot_peer(&self) -> Result<bool,String> {
-        let Ok(status)=backend("failsafe_verify",Some(self.request)) else {return Ok(false);};
+        let status=match backend("failsafe_verify",Some(self.request)) {
+            Ok(status)=>status,
+            Err(e) if transient_failsafe_route(&e)=>return Ok(false),
+            Err(e) if !cfg!(target_os="macos")=>{let _=e;return Ok(false);},
+            Err(e)=>return Err(e),
+        };
         if !status.pending || !status.supported || !status.elevated {return Err("복구 네트워크 작업 상태가 변경되었습니다.".into());}
         let Some(mac)=status.peer_mac else {return Ok(false);};
         if !mac.eq_ignore_ascii_case(&self.peer_mac) || status.boot_source.as_deref()!=Some("192.168.1.100") {return Err("선택한 공유기의 연결 대상이 변경되었습니다.".into());}
@@ -249,6 +262,13 @@ pub fn check_manual_browser_target(req: &Request) -> Result<bool,String> {
         s.boot_source.as_deref().and_then(|ip| ip.parse::<std::net::Ipv4Addr>().ok()).is_some())
 }
 
+/// OEM browser navigation is manual inspection, not an identity assertion.
+pub fn check_stock_browser_target(req:&Request)->Result<bool,String>{
+    let _guard=OPERATION.try_lock().map_err(|_|"다른 네트워크 작업이 진행 중입니다.")?;
+    if CLOSING.load(Ordering::SeqCst)||req.model!=crate::oem_recovery::MODEL{return Ok(false);}
+    let s=backend("stock_boot",Some(req))?;
+    Ok(!s.pending&&s.supported&&s.elevated&&s.peer_mac.is_some()&&s.boot_source.as_deref().and_then(|ip|ip.parse::<std::net::Ipv4Addr>().ok()).is_some())
+}
 /// Read-only identity probe guarded by the same adapter, route and MAC checks.
 pub fn check_boot_identity(req: &Request, mac: &str, build_id: &str) -> Result<&'static str,String> {
     let _guard=OPERATION.try_lock().map_err(|_| "다른 네트워크 작업이 진행 중입니다.".to_string())?;
@@ -369,7 +389,7 @@ mod tests {
             calls+=1;match calls {1=>Err(FAILSAFE_ROUTE_MISSING.into()),2=>Err(FAILSAFE_ROUTE_GATEWAY.into()),_=>Ok(found())}
         },||pauses+=1).is_ok());
         assert_eq!((calls,pauses),(3,2));
-        for error in [FAILSAFE_ROUTE_MISSING,FAILSAFE_ROUTE_GATEWAY] {
+        for error in [FAILSAFE_ROUTE_MISSING,FAILSAFE_ROUTE_GATEWAY,FAILSAFE_LINK_DOWN] {
             let mut calls=0;let mut pauses=0;
             assert_eq!(verify_failsafe_attempts(source,mac,10,||{calls+=1;Err(error.into())},||pauses+=1).unwrap_err(),error);
             assert_eq!((calls,pauses),(10,9));

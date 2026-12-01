@@ -31,7 +31,7 @@ test('postboot HTTP observation uses fixed bounded local URL; no redirect or pro
  assert.match(b,/luci-static\/smartsafehub\/app\.js/);assert.doesNotMatch(b,/danger_accept_invalid_certs/);
  const n=read('src-tauri/src/network.rs');assert.match(n,/recovery_peer_matches\(&s, expected_mac\)/);
  const p=read('src-tauri/src/windows/network.ps1');const part=p.slice(p.indexOf('function Boot-Candidate'),p.indexOf('try {\n    [IO.Directory]'));
- assert.match(part,/Find-NetRoute/);assert.match(part,/Check-Overlap/);assert.match(part,/192\.168\.1\.0\/24/);
+ assert.match(part,/Find-NetRoute/);assert.match(part,/Check-Overlap/);assert.match(part,/\$subnet\.0\/24/);assert.match(part,/if \(\$stock\) \{ '192\.168\.0' \} else \{ '192\.168\.1' \}/);
  assert.doesNotMatch(part,/Set-Address|Add-TestAddress|New-NetIPAddress|Write-Journal/);
 });
 test('default build includes transfer without a separate feature or workflow',()=>{

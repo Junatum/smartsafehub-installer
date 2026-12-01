@@ -68,9 +68,52 @@ pub fn probe_identity(source: Ipv4Addr, model: &str, build_id: &str) -> &'static
     if response.take(MAX_IDENTITY as u64+1).read_to_end(&mut body).is_err(){return "unavailable";}
     identity_response(&body,model,build_id)
 }
+// The HTTP response is an isolated-LAN bootstrap observation, not attestation.
+// Credentials are never sent here. The caller pins the key before SSH password auth.
+const RECOVERY_KEY_URL: &str = "http://192.168.1.1/cgi-bin/smartsafehub-recovery-key";
+const MAX_RECOVERY_KEY: u64 = 512;
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RecoveryKey { schema: u32, model: String, public_key: String }
+fn recovery_key_response(body: &[u8]) -> Option<String> {
+    if body.len() as u64 > MAX_RECOVERY_KEY { return None; }
+    let key: RecoveryKey = serde_json::from_slice(body).ok()?;
+    let pin = &key.public_key;
+    if key.schema != 1 || key.model != "iptime-ax3000sm" || pin.len()!=68 ||
+        !pin.starts_with("AAAAC3NzaC1lZDI1NTE5AAAAI") ||
+        !pin.bytes().all(|b| b.is_ascii_alphanumeric() || b==b'+' || b==b'/') { return None; }
+    Some(key.public_key)
+}
+pub fn recovery_key(source: Ipv4Addr) -> Option<String> {
+    if source != Ipv4Addr::new(192,168,1,100) { return None; }
+    let client = Client::builder().no_proxy().redirect(Policy::none())
+        .local_address(std::net::IpAddr::V4(source)).connect_timeout(Duration::from_secs(2))
+        .timeout(Duration::from_secs(4)).build().ok()?;
+    let response = client.get(RECOVERY_KEY_URL).header("X-SmartSafeHub-Recovery", "1")
+        .header("Accept-Encoding", "identity").header("Cache-Control", "no-cache").send().ok()?;
+    if response.status()!=reqwest::StatusCode::OK ||
+        !response.headers().get("content-type").and_then(|v|v.to_str().ok()).is_some_and(|v|v.split(';').next().is_some_and(|s|s.trim().eq_ignore_ascii_case("application/json"))) ||
+        response.headers().get("content-encoding").is_some_and(|v|v.as_bytes()!=b"identity") ||
+        response.content_length().is_some_and(|n|n>MAX_RECOVERY_KEY) { return None; }
+    let mut body=Vec::new();
+    response.take(MAX_RECOVERY_KEY+1).read_to_end(&mut body).ok()?;
+    recovery_key_response(&body)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn recovery_key_rejects_wrong_model_schema_extra_fields_and_invalid_key() {
+        let pin = format!("AAAAC3NzaC1lZDI1NTE5AAAAI{}", "A".repeat(43));
+        let valid = format!(r#"{{"schema":1,"model":"iptime-ax3000sm","publicKey":"{pin}"}}"#);
+        assert_eq!(recovery_key_response(valid.as_bytes()),Some(pin.clone()));
+        for invalid in [valid.replace("ax3000sm","ax3000se"),valid.replace("\"schema\":1","\"schema\":2"),
+            valid.replace(pin.as_str(),"invalid"),valid.replace(pin.as_str(),&format!("{pin}A")),
+            valid.replace("}",",\"password\":\"secret\"}"),valid.replace("}",",\"schema\":1}"),"x".repeat(513)] {
+            assert!(recovery_key_response(invalid.as_bytes()).is_none());
+        }
+        assert!(recovery_key(Ipv4Addr::new(192,168,1,101)).is_none());
+    }
     #[test] fn identity_requires_exact_model_build_and_schema() {
         let valid=br#"{"schema":2,"device_code":"iptime-ax3000sm","build_id":"build-1"}"#;
         assert_eq!(identity_response(valid,"iptime-ax3000sm","build-1"),"match");

@@ -20,9 +20,11 @@ pub struct Report {
 #[derive(Clone)]
 struct Context { request: Request, mac: String, report: Report }
 static CONTEXT: Mutex<Option<Context>> = Mutex::new(None);
+static STOCK_REQUEST: Mutex<Option<Request>> = Mutex::new(None);
 
 pub fn clear() -> Result<(),String> {
     *CONTEXT.lock().map_err(|_| "설치 확인 상태 오류")? = None;
+    *STOCK_REQUEST.lock().map_err(|_| "복원 확인 상태 오류")? = None;
     Ok(())
 }
 /// Conservative hold used even when the transfer result is ambiguous.
@@ -91,6 +93,7 @@ pub fn complete_stock(session:&RecoverySession<'_>,request:&Request,mac:&str,
     settle("settling",&progress);
     progress("restoring",0);
     let restored=session.restore();
+    if let Ok(mut request_slot)=STOCK_REQUEST.lock(){*request_slot=Some(request.clone());}
     Report { expected_version:String::new(),expected_build_id:String::new(),expected_model:request.model.clone(),
         expected_sha256:info.sha256.clone(),peer_mac:mac.into(),network_restored:restored.is_ok(),
         observation:"stock_manual",identity:"unavailable",detail:restored.err().unwrap_or_default() }
@@ -153,6 +156,24 @@ pub fn open() -> Result<(),String> {
     Err("현재 운영체제에서는 브라우저 실행을 지원하지 않습니다.".into())
 }
 
+/// Open only the fixed OEM candidate after the operator asks, with no change to PC settings.
+pub fn open_stock()->Result<(),String>{
+    let request=STOCK_REQUEST.lock().map_err(|_|"복원 확인 상태 오류")?.clone().ok_or("확인할 공식 펌웨어 복원 결과가 없습니다.")?;
+    let mut ready=false;
+    for attempt in 0..5 {
+        match network::check_stock_browser_target(&request){Ok(true)=>{ready=true;break;},Ok(false)=>{},Err(_)=>break,}
+        if attempt<4 {std::thread::sleep(Duration::from_secs(2));}
+    }
+    if !ready{return Err("제조사 관리 페이지 연결을 확인하지 못했습니다. DHCP 사용자는 유선 연결과 자동 IP 할당을 확인하세요. 기존 수동 IP는 변경하지 않았습니다. 제조사 대역과 다르면 직접 설정을 조정한 후 다시 확인하세요. 펌웨어 부팅 실패를 의미하지는 않습니다.".into());}
+    #[cfg(target_os="windows")]
+    let opener=std::path::PathBuf::from(std::env::var_os("SystemRoot").ok_or("Windows 경로 오류")?).join("explorer.exe");
+    #[cfg(target_os="macos")] let opener="/usr/bin/open";
+    #[cfg(target_os="linux")] let opener="/usr/bin/xdg-open";
+    #[cfg(any(target_os="windows",target_os="macos",target_os="linux"))]
+    {std::process::Command::new(opener).arg("http://192.168.0.1/").spawn().map_err(|_|"브라우저 실행 실패".to_string())?;Ok(())}
+    #[cfg(not(any(target_os="windows",target_os="macos",target_os="linux")))]
+    Err("현재 운영체제에서는 브라우저 실행을 지원하지 않습니다.".into())
+}
 #[cfg(test)]
 mod tests {
     use super::*;

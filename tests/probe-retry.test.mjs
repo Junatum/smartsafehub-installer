@@ -49,7 +49,7 @@ test('macOS recovery binds both source and interface, polls longer, and does not
  assert.match(n,/probe_attempts\(attempts,/);
  assert.match(u,/"-b",&n.name,"-c","2","-W","1000","-t","3","-S",&s,&t/);
  assert.match(u,/mac_entry\(text,name,target\).map_err\(\|_\|err\(ARP_LOOKUP_FAILED\)\)\?/);
- assert.match(u,/let _=ping\(n,source,target\)\?;/);
+ assert.match(u,/let ping_result=ping\(n,source,target\);/);assert.match(u,/ping_result\?;/);
 });
 test('native probe failures are exported and remain pre-transfer failures during revalidation',()=>{
  const rust=read('src-tauri/src/diagnostics.rs');

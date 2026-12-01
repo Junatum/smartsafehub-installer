@@ -125,7 +125,7 @@ pub fn prepare_stock_recovery(req:&crate::network::Request, session:&crate::netw
 // Automatic path uses the same one-use receipt, image cache and transfer engine.
 // The callback is invoked after a read-only ROM inspection, under both native locks.
 pub fn prepare_stock_auto(req:&crate::network::Request, session:&crate::network::FailsafeSession,
-    pin:&str,password:&crate::recovery_pilot::Password,progress:impl Fn(&'static str),
+    password:&crate::recovery_pilot::Password,progress:impl Fn(&'static str),
     approve:impl FnOnce(&crate::oem_recovery::Prepared)->Result<bool,String>) -> Result<Option<crate::oem_recovery::Prepared>,String> {
     let _cache=CACHE.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
     let mut stock=STOCK.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
@@ -133,13 +133,13 @@ pub fn prepare_stock_auto(req:&crate::network::Request, session:&crate::network:
     if entry.receipt.is_some() || entry.attempted {return Err("이미 복원 준비를 시도했습니다. 상태를 직접 점검하세요.".into());}
     let minimum=crate::oem_recovery::required_pebs(entry.image.bytes_for(&req.model)?.len());
     let attempted=std::cell::Cell::new(false);
-    let result=crate::recovery_pilot::run_restore(session,pin,password,minimum,progress,|inspected| {
+    let result=crate::recovery_pilot::run_restore(session,password,minimum,progress,|inspected| {
         let confirmed=approve(inspected)?;
         if confirmed {entry.image.bytes_for(&req.model)?;}
         Ok(confirmed)
     },|| {entry.image.bytes_for(&req.model)?; attempted.set(true); Ok(())});
     entry.attempted=attempted.get();
-    let result=result.map_err(|e|if entry.attempted {format!("{e} 삭제가 시작되었을 수 있습니다. 전원을 유지하고 UART로 점검하세요. 자동 재시도·취소·정상 재부팅·수동 전환을 하지 않습니다.")} else {format!("{e} 삭제 명령을 보내지 않았습니다. 전원을 유지하고 최대 5분의 세션 만료 및 정상 부팅을 직접 확인한 후 복원 준비 화면에서 다시 시작하거나 수동 WPS 경로를 사용하세요.")})?;
+    let result=result.map_err(|e|if entry.attempted {format!("{e} 삭제가 시작되었을 수 있습니다. 전원을 유지하고 UART로 점검하세요. 자동 재시도·취소·정상 재부팅·수동 전환을 하지 않습니다.")} else {format!("{e} 삭제 명령을 보내지 않았습니다. 위 오류에 따라 연결 또는 정상 부팅 상태를 확인한 후 복원 준비 화면에서 다시 시작하세요.")})?;
     if let Some(prepared)=result {
         session.restore().map_err(|e|format!("{e} 삭제 완료 후 PC 설정 복원 실패. 일반 부팅하지 말고 상태를 점검하세요."))?;
         entry.image.bytes_for(&req.model).map_err(|e|format!("{e} 삭제 완료 후 파일 만료. 일반 부팅하지 말고 상태를 점검하세요."))?;

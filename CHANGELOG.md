@@ -2,6 +2,27 @@
 
 Historical entries describe the behavior and restrictions at the time of each version. See the current [README](README.md) and [development guide](DEVELOPMENT.md) for current requirements.
 
+## 1.1.12
+
+### Improvements
+- Remove manual host-key entry; bootstrap the public key through the LAN1-only recovery endpoint, then authenticate over pinned SSH.
+- Never transmit the administrator password over HTTP. Require direct isolated Ethernet and stop on missing or mismatched evidence.
+
+### Tests
+- Cover automatic key discovery, strict response parsing, and unchanged deletion gates.
+
+## 1.1.11
+
+### Improvements
+- Prefer automatic AX3000SM restore and retain manual WPS as a fallback; show the non-destructive trial under developer details.
+- Recheck the selected macOS interface and route during recovery and distinguish link loss, missing alias and conflicts.
+- Separate errors before and after arming; verify the network before sending cancel once.
+- Provide guarded OEM browser navigation without changing the original IP settings; clarify completion milestones and spacing.
+- Describe the trusted SmartSafeHub public-key lookup. Hardware validation remains limited to the previously reported AX3000SM/macOS result.
+
+### Tests
+- Add recovery release-candidate contracts and retain existing destructive-operation gates.
+
 ## 1.1.10
 
 ### Added

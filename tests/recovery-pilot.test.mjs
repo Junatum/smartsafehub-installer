@@ -1,13 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {pilotHostKeyValid,pilotStageLabel} from '../src/recovery-pilot.ts';
+import {pilotStageLabel} from '../src/recovery-pilot.ts';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
-const pin='AAAAC3NzaC1lZDI1NTE5AAAAI'+'A'.repeat(43);
-test('pilot host key and progress messages are strictly bounded',()=>{
- assert.equal(pilotHostKeyValid(pin),true);
- for(const wrong of ['',pin+'\n',pin+'A','ssh-ed25519 '+pin,pin.slice(1),pin.slice(0,-1)+';'])assert.equal(pilotHostKeyValid(wrong),false);
- // The native validation independently rejects all whitespace.
+test('pilot progress messages are strictly bounded',()=>{
+ assert.equal(pilotStageLabel('security_check'),'공유기 보안 연결 확인 중…');
  assert.equal(pilotStageLabel('ready'),'자동 복구 환경 확인 완료 · 취소 요청 중…');
  for(const stage of ['__proto__','constructor','unknown'])assert.equal(pilotStageLabel(stage),'자동 복구 시험 중…');
 });
@@ -36,4 +33,22 @@ test('pilot uses pinned SSH, isolated source and password channel instead of arg
  assert.doesNotMatch(native,/\.env\([^\n]*password|\.args?\([^\n]*password\.0|fs::write\([^\n]*password/);
  assert.match(native,/getrandom::fill/);assert.match(native,/remove_dir_all/);
  assert.match(ui,/password.current.value=''/);assert.doesNotMatch(ui,/localStorage|sessionStorage|console\.log/);
+});
+
+test('automatic LAN1 key discovery is native, credential-free and before password authentication',()=>{
+ const engine=read('engine/src/boot.rs'),native=read('src-tauri/src/recovery_pilot.rs'),main=read('src-tauri/src/main.rs'),ui=read('src/RecoveryPilot.tsx'),app=read('src/main.tsx');
+ const fetch=engine.slice(engine.indexOf('pub fn recovery_key('),engine.indexOf('#[cfg(test)]'));
+ assert.match(fetch,/source != Ipv4Addr::new\(192,168,1,100\)/);
+ for(const token of ['no_proxy()','redirect(Policy::none())','local_address','X-SmartSafeHub-Recovery','MAX_RECOVERY_KEY+1'])assert.ok(fetch.includes(token),token);
+ assert.doesNotMatch(fetch,/password|Authorization|Cookie|\.post\(/i);
+ const mode=native.slice(native.indexOf('fn run_mode('),native.indexOf('#[cfg(test)]'));
+ const key=mode.indexOf('installer_engine::boot::recovery_key(session.source)');
+ assert.ok(mode.indexOf('session.verify()?')<key);
+ assert.ok(key<mode.indexOf('session.verify()?',key));
+ assert.ok(key<mode.indexOf('known_hosts'));
+ assert.ok(mode.indexOf('known_hosts')<mode.indexOf('Some(password)'));
+ assert.match(mode,/reply.exact\(&support\)/);
+ const commands=main.slice(main.indexOf('async fn recovery_pilot_test'),main.indexOf('async fn failsafe_window_hint'));
+ assert.doesNotMatch(commands,/host_key/);assert.doesNotMatch(ui,/hostKey|Base64|공개키|UART/);assert.doesNotMatch(app,/hostKey/);
+ assert.match(ui,/LAN1에 PC를 케이블로 직접 연결/);assert.match(ui,/스위치나 허브를 사용하지 마세요/);
 });

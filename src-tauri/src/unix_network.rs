@@ -116,7 +116,7 @@ fn preflight_for(all:&[Nic], selected_name:&str, local:Ipv4Addr)->Result<(),Stri
 }
 #[cfg(test)] fn preflight(all:&[Nic], selected_name:&str)->Result<(),String> {preflight_for(all,selected_name,LOCAL)}
 fn auth_available()->bool {
-    #[cfg(target_os="macos")] { ["/usr/bin/osascript",IFCONFIG,ARP,"/sbin/route","/sbin/ping","/usr/sbin/networksetup"].iter().all(|p|Path::new(p).is_file()) }
+    #[cfg(target_os="macos")] { ["/usr/bin/osascript",IFCONFIG,ARP,"/sbin/route","/sbin/ping","/usr/sbin/networksetup","/usr/sbin/ipconfig"].iter().all(|p|Path::new(p).is_file()) }
     #[cfg(target_os="linux")] { Path::new("/usr/bin/pkexec").is_file() && tool(IP_PATHS).is_ok() && tool(PING_PATHS).is_ok() }
 }
 // Only fixed system binaries and validated ASCII tokens. No user-supplied shell or scripts.
@@ -255,6 +255,47 @@ fn removal_safe_for(n:&Nic, linux:bool,local:Ipv4Addr)->bool {
 }
 #[cfg(test)] fn local_alias(n:&Nic)->Result<bool,String>{local_alias_for(n,LOCAL)}
 #[cfg(test)] fn removal_safe(n:&Nic,linux:bool)->bool{removal_safe_for(n,linux,LOCAL)}
+#[cfg(any(target_os="macos",test))]
+fn mac_service_for_device(text:&str,name:&str)->Option<String>{
+    let mut service=None;
+    let mut matches=Vec::new();
+    for line in text.lines().map(str::trim) {
+        if let Some((index,label))=line.strip_prefix('(').and_then(|l|l.split_once(") ")) {
+            service=if !index.is_empty()&&index.bytes().all(|b|b.is_ascii_digit()) {Some(label.trim().to_owned())} else {None};
+        } else if line.starts_with("(Hardware Port: ") && line.ends_with(&format!(", Device: {name})")) {
+            if let Some(label)=service.take(){matches.push(label);}
+        }
+    }
+    match matches.as_slice(){[label] if !label.is_empty()=>Some(label.clone()),_=>None}
+}
+#[cfg(any(target_os="macos",test))]
+fn mac_config_mode(info:&str)->&'static str{
+    match info.lines().next().map(str::trim){Some("DHCP Configuration")=>"dhcp",Some("Manual Configuration")=>"manual",_=>"unknown"}
+}
+#[cfg(target_os="macos")]
+pub(crate) fn address_mode(req:&Request)->&'static str{
+    let result=(||->Result<&'static str,String>{
+        let all=nics()?;let n=selected(&all,req)?;
+        let order=read("/usr/sbin/networksetup",&["-listnetworkserviceorder"])?;
+        let service=mac_service_for_device(&order,&n.name).ok_or("유선 네트워크 서비스 확인 실패")?;
+        let info=read("/usr/sbin/networksetup",&["-getinfo",&service])?;
+        Ok(mac_config_mode(&info))
+    })();
+    result.unwrap_or("unknown")
+}
+#[cfg(any(target_os="macos",test))]
+fn mac_lease_address(packet:&str)->Option<Ipv4Addr>{
+    packet.lines().find_map(|line|line.trim().strip_prefix("yiaddr = ").and_then(|ip|ip.trim().parse().ok()))
+}
+#[cfg(target_os="macos")]
+fn check_alias_not_dhcp(n:&Nic,local:Ipv4Addr)->Result<(),String>{
+    let output=command("/usr/sbin/ipconfig",&["getpacket",&n.name])?;
+    if output.status.success() {
+        let raw=std::str::from_utf8(&output.stdout).map_err(|_|err("DHCP 상태를 확인하지 못했습니다."))?;
+        if mac_lease_address(raw)==Some(local){return Err(err("임시 IP와 DHCP 할당 주소가 충돌합니다. 자동 제거하지 않았습니다."));}
+    }
+    Ok(())
+}
 fn restore()->Result<(),String>{
     check_auth_marker()?;
     let Some(j)=journal()? else{return Ok(())};
@@ -262,6 +303,8 @@ fn restore()->Result<(),String>{
     if n.name!=j.name{return Err(err("어댑터 이름이 변경되었습니다."));}
     let local=j.local();
     if local_alias_for(n,local)? {
+        #[cfg(target_os="macos")]
+        check_alias_not_dhcp(n,local)?;
         // On Linux never delete an alias if new addresses appeared in that subnet.
         if !removal_safe_for(n,cfg!(target_os="linux"),local){return Err(err("같은 대역의 다른 주소가 추가되어 자동 제거를 중단했습니다."));}
         alias(&n.name,false,local)?;
@@ -392,11 +435,24 @@ fn ping(n:&Nic,source:Ipv4Addr,target:Ipv4Addr)->Result<bool,String>{
     let o=o.map_err(|_|err(PROBE_PING_FAILED))?;
     ping_result(o.status.code(),&o.stderr,cfg!(target_os="macos"))
 }
+fn current_route(n:&Nic,source:Ipv4Addr,target:Ipv4Addr)->Result<bool,String>{
+    #[cfg(target_os="macos")]
+    if source==FAILSAFE_LOCAL && target==BOOT {
+        let all=nics()?;
+        let current=all.iter().find(|a|a.name==n.name && a.index==n.index && a.mac==n.mac && eligible(a)).ok_or("같은 물리 유선 어댑터를 다시 연결하세요.")?;
+        check_alias_not_dhcp(current,source)?;
+        if !local_alias_for(current,source)? {return Err(err("복구 중 임시 IP가 유실되었습니다. 기존 PC 설정 복원 후 다시 시작하세요."));}
+        if all.iter().any(|a|a.addresses.iter().any(|addr|!original_safe_for(addr,a.name==current.name,source) && !(a.name==current.name && addr.ip==source && addr.prefix==PREFIX))) {return Err(err("복구 중 주소 충돌이 발생했습니다."));}
+        if !current.up {return Err(err(crate::network::FAILSAFE_LINK_DOWN));}
+        return route_ok(current,source,target);
+    }
+    route_ok(n,source,target)
+}
 fn peer(n:&Nic,source:Ipv4Addr,target:Ipv4Addr,fresh:bool,require_route:bool)->Result<Option<String>,String>{
     // A fresh probe must actually invalidate the old neighbor before any
     // read-only retry can use a later response. Fail closed on route changes.
     let strict_route=fresh||require_route||target==REMOTE;
-    if !route_ok(n,source,target)?{return if strict_route {Err(err("복구 대상의 유선 경로를 확인하지 못했습니다."))} else {Ok(None)};}
+    if !current_route(n,source,target)?{return if strict_route {Err(err("복구 대상의 유선 경로를 확인하지 못했습니다."))} else {Ok(None)};}
     // A cached entry is insufficient for recovery. Clear only the exact entry.
     #[cfg(target_os="macos")]
     if fresh {clear_mac_neighbor(&n.name,&target.to_string(),mac_snapshot,|args|privileged(ARP,args))?;}
@@ -406,9 +462,11 @@ fn peer(n:&Nic,source:Ipv4Addr,target:Ipv4Addr,fresh:bool,require_route:bool)->R
         privileged(tool(IP_PATHS)?,&["neigh","del",&t,"dev",&n.name])?;
         if neighbor(n,target)?.is_some(){return Ok(None);}
     }
-    if !route_ok(n,source,target)?{return if strict_route {Err(err("복구 대상의 유선 경로가 변경되었습니다."))} else {Ok(None)};}
-    let _=ping(n,source,target)?; // ARP-only bootloaders need not answer ICMP.
-    if !route_ok(n,source,target)?{return if strict_route {Err(err("복구 대상의 유선 경로가 변경되었습니다."))} else {Ok(None)};}
+    if !current_route(n,source,target)?{return if strict_route {Err(err("복구 대상의 유선 경로가 변경되었습니다."))} else {Ok(None)};}
+    let ping_result=ping(n,source,target); // ARP-only bootloaders need not answer ICMP.
+    if ping_result.is_err(){current_route(n,source,target)?;}
+    ping_result?;
+    if !current_route(n,source,target)?{return if strict_route {Err(err("복구 대상의 유선 경로가 변경되었습니다."))} else {Ok(None)};}
     Ok(neighbor(n,target)?.filter(|m|!m.eq_ignore_ascii_case(&n.mac)))
 }
 pub fn backend(op:&str,req:Option<&Request>)->Result<Status,String>{
@@ -418,13 +476,20 @@ pub fn backend(op:&str,req:Option<&Request>)->Result<Status,String>{
     if !s.supported {return Err(err("관리자 인증 도구가 필요합니다 (macOS osascript / Linux polkit)."));}
     if op=="restore"{restore()?;s.pending=false;return Ok(s);}
     let r=req.ok_or("어댑터 요청 없음")?;
-    let all=nics()?;let n=selected(&all,r)?;if !n.up{return Err(err("유선 연결을 확인하세요."));}
+    let all=nics()?;let n=selected(&all,r)?;
+    if !n.up {
+        #[cfg(target_os="macos")]
+        if op=="failsafe_verify" {return Err(err(crate::network::FAILSAFE_LINK_DOWN));}
+        return Err(err("유선 연결을 확인하세요."));
+    }
     match op {
         "apply"|"failsafe_apply"=>{
             let failsafe=op=="failsafe_apply";
             if failsafe && r.model!=crate::oem_recovery::MODEL{return Err(err("지원하지 않는 복원 모델"));}
             let (local,remote)=if failsafe {(FAILSAFE_LOCAL,BOOT)} else {(LOCAL,REMOTE)};
             if s.pending{return Err(err("이전 복구 기록을 먼저 복원하세요."));}preflight_for(&all,&n.name,local)?;
+            #[cfg(target_os="macos")]
+            check_alias_not_dhcp(n,local)?;
             save(&Journal{schema:1,request:r.clone(),name:n.name.clone(),original:n.addresses.clone(),failsafe})?;
             let changed=alias(&n.name,true,local).and_then(|_|{let all=nics()?;let n=selected(&all,r)?;if !local_alias_for(n,local)?||all.iter().filter(|x|x.name!=n.name).any(|x|x.addresses.iter().any(|a|overlaps(a,local)))||!route_ok(n,local,remote)?{return Err(err("임시 IP 또는 경로 검증 실패"));}Ok(())});
             if let Err(e)=changed{if restore().is_err(){return Err(format!("{e} 복구 기록을 유지했습니다. 기존 설정 복원을 실행하세요."));}return Err(e);}s.pending=true;
@@ -438,11 +503,21 @@ pub fn backend(op:&str,req:Option<&Request>)->Result<Status,String>{
             s.peer_mac=peer(n,local,remote,matches!(op,"probe"|"failsafe_probe"),op=="failsafe_verify")?;
             if failsafe&&s.peer_mac.is_some(){s.boot_source=Some(local.to_string());}
         },
-        "boot"=>{
+        "boot"|"stock_boot"=>{
             if s.pending{return Ok(s);}
-            let sources:Vec<_>=n.addresses.iter().filter(|a|a.ip!=BOOT&&contains(a,BOOT)&&a.ip.octets()[..3]==BOOT.octets()[..3]).collect();
-            if sources.len()!=1||all.iter().filter(|x|x.name!=n.name).any(|x|x.addresses.iter().any(|a|overlaps(a,BOOT))){return Ok(s);}
-            let source=sources[0].ip; s.peer_mac=peer(n,source,BOOT,false,false)?;if s.peer_mac.is_some(){s.boot_source=Some(source.to_string());}
+            let target=if op=="stock_boot" {if r.model!=crate::oem_recovery::MODEL{return Err(err("지원하지 않는 복원 모델"));} REMOTE} else {BOOT};
+            let sources:Vec<_>=n.addresses.iter().filter(|a|a.ip!=target&&contains(a,target)&&a.ip.octets()[..3]==target.octets()[..3]&&(op!="stock_boot"||a.prefix==24)).collect();
+            if sources.len()!=1||all.iter().filter(|x|x.name!=n.name).any(|x|x.addresses.iter().any(|a|overlaps(a,target))){return Ok(s);}
+            let source=sources[0].ip;
+            if op=="stock_boot" {
+                if !route_ok(n,source,target)? {return Ok(s);}
+                #[cfg(target_os="macos")]
+                {
+                    let output=command("/sbin/route",&["-n","get",&target.to_string()])?;
+                    mac_failsafe_route_result(output.status.success(),std::str::from_utf8(&output.stdout).map_err(|_|err("제조사 경로 형식 오류"))?,std::str::from_utf8(&output.stderr).map_err(|_|err("제조사 경로 형식 오류"))?,&n.name)?;
+                }
+            }
+            s.peer_mac=peer(n,source,target,false,false)?;if s.peer_mac.is_some(){s.boot_source=Some(source.to_string());}
         },
         _=>return Err(err("지원하지 않는 네트워크 작업")),
     } Ok(s)
@@ -493,6 +568,20 @@ mod tests {
         }
         assert!(mac_failsafe_route_result(false,"","permission denied","en7").is_err());
         assert_ne!(mac_failsafe_route_result(false,"","permission denied","en7").unwrap_err(),FAILSAFE_ROUTE_MISSING);
+    }
+    #[test] fn mac_network_service_mode_is_exact_and_never_guesses(){
+        let order="(1) Ethernet\n(Hardware Port: Ethernet, Device: en5)\n(2) Wi-Fi\n(Hardware Port: Wi-Fi, Device: en0)";
+        assert_eq!(mac_service_for_device(order,"en5").as_deref(),Some("Ethernet"));
+        assert_eq!(mac_service_for_device(order,"en"),None);
+        assert_eq!(mac_service_for_device(&format!("{order}\n(3) Other\n(Hardware Port: Ethernet, Device: en5)"),"en5"),None);
+        assert_eq!(mac_config_mode("DHCP Configuration\nIP address: none"),"dhcp");
+        assert_eq!(mac_config_mode("Manual Configuration\nIP address: 192.168.1.101"),"manual");
+        assert_eq!(mac_config_mode("BOOTP Configuration"),"unknown");
+    }
+    #[test] fn mac_dhcp_lease_parser_only_reads_assigned_address(){
+        assert_eq!(mac_lease_address("op = BOOTREPLY\nyiaddr = 192.168.1.100\nserver_identifier = 192.168.1.1"),Some(FAILSAFE_LOCAL));
+        assert_eq!(mac_lease_address("server_identifier = 192.168.1.100"),None);
+        assert_eq!(mac_lease_address("yiaddr = invalid"),None);
     }
     #[test] fn mac_failsafe_static_primary_address_does_not_conflict_with_alias(){
         let a=Address{ip:"192.168.1.101".parse().unwrap(),prefix:24};

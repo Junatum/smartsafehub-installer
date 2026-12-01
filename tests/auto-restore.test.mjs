@@ -52,6 +52,6 @@ test('macOS Failsafe verification polls only classified direct route gaps withou
  assert.match(route,/command\("\/sbin\/route",&\["-n","get",/);
  assert.doesNotMatch(route,/privileged\(|alias\(|"-ifscope"|"add"|"delete"/);
  const peer=u.slice(u.indexOf('fn peer('),u.indexOf('pub fn backend'));
- assert.ok(peer.indexOf('route_ok(n,source,target)?')<peer.indexOf('let _=ping(n,source,target)?'));
- assert.ok(peer.lastIndexOf('route_ok(n,source,target)?')>peer.indexOf('let _=ping(n,source,target)?'));
+ assert.ok(peer.indexOf('current_route(n,source,target)?')<peer.indexOf('let ping_result=ping(n,source,target)'));
+ assert.ok(peer.lastIndexOf('current_route(n,source,target)?')>peer.indexOf('let ping_result=ping(n,source,target)'));
 });

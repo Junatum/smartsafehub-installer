@@ -3,7 +3,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 import os
 css=(Path(__file__).resolve().parents[1]/'src/style.css').read_text()
-header='<header><div class="brand"><div class="logo"></div><div><strong>SmartSafeHub</strong><small>INSTALLER · 1.1.10</small></div></div><div class="mode-controls"><div class="mode-indicator"><span><small>현재 모드</small><strong>실제 설치</strong></span></div><button class="subtle mode-switch">시뮬레이션으로 전환</button></div></header>'
+header='<header><div class="brand"><div class="logo"></div><div><strong>SmartSafeHub</strong><small>INSTALLER · 1.1.12</small></div></div><div class="mode-controls"><div class="mode-indicator"><span><small>현재 모드</small><strong>실제 설치</strong></span></div><button class="subtle mode-switch">시뮬레이션으로 전환</button></div></header>'
 notice='<div class="notice"><strong>실제 설치</strong><span>설치 중 공유기 설정이 초기화되거나 인터넷 연결이 일시적으로 끊길 수 있습니다.</span></div>'
 nav='<nav>'+''.join(f'<div class="step"><span>{i+1}</span><small>{label}</small></div>' for i,label in enumerate(['공유기 선택','설치 준비','연결 확인','복구 모드','펌웨어 전송','마침']))+'</nav>'
 footer='<footer><button class="subtle">이전</button><div class="footer-tools"><small>macOS</small><button class="diagnostic-button">진단 정보 다운로드</button></div><button class="primary">네트워크 테스트</button></footer>'
@@ -29,7 +29,8 @@ simPrep=base+'<div class="compact-columns prep-columns">'+info('<strong>실제 �
 buffer=rhead+'<section class="info recovery-guide"><strong>전원 연결 및 RESET 안내</strong><p class="muted">LAN 케이블과 USB 어댑터는 연결한 채 유지하세요.</p><div class="guide-status" role="status"><h2>RESET 버튼을 계속 누르세요</h2><p>안전 여유 시간 2초 후 10초 카운트다운을 시작합니다. 아직 버튼을 놓지 마세요.</p></div><button class="subtle guide-reset">안내 다시 시작</button></section>'
 stock_picker='<h1>공식 펌웨어 복원 준비</h1><p>ipTIME AX3000SM</p>'+info('<p class="error"><strong>경고: 잘못된 펌웨어를 전송하면 공유기가 고장날 수 있습니다.</strong></p><p>제조사에서 해당 모델의 복구용 원본 펌웨어를 다운로드하세요.</p>'+check('공식 펌웨어 호환성을 확인했으며 데이터 삭제에 동의합니다.')+'<section class="stock-file"><strong>공식 펌웨어 파일 선택</strong><div class="stock-picker"><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/></svg><div class="stock-picker-name"><strong>ax3ksm_ml_16_012.bin</strong><small>21.05 MiB · 선택 완료</small></div><button class="subtle">다시 선택</button></div></section><p class="muted">지원 확장자: .bin, .img, .trx, .chk, .fw, .ubi, .itb · 압축 파일은 먼저 해제하세요.</p><div class="firmware-ready"><strong>파일 준비 완료 · 호환성 미검증</strong><p>15분 이내 전송 시작</p></div>')
 local_prep=base+'<div class="compact-columns prep-columns">'+info('<strong>실제 설치 전 필요한 준비</strong><ul><li>기존 공유기 설정을 백업하세요.</li><li>유선 LAN 케이블 또는 USB Ethernet 어댑터를 준비하세요.</li><li>인터넷 연결이 끊기기 전에 펌웨어를 준비하세요.</li></ul>'+check('초기 설치 시 기존 공유기 설정이 초기화될 수 있음을 확인했습니다. 필요한 설정은 백업했습니다.'))+'<section class="info firmware-panel local-factory-panel"><strong>로컬 Factory 펌웨어</strong><p class="error">직접 빌드한 AX3000SM용 Factory 이미지와 신뢰할 수 있는 빌드 정보를 사용하세요. 파일명과 해시 일치만 확인하며 호환성이나 서명을 보증하지 않습니다.</p><div class="local-factory-fields"><label>ROM build_id<input value="20261130T010000Z-abc"></label><label>빌드 SHA-256<input value="'+('a'*64)+'"></label></div><div class="firmware-ready"><strong>✓ 빌드 SHA-256 일치</strong><p class="firmware-filename">openwrt-mediatek-filogic-iptime_ax3000sm-squashfs-factory.bin · 10.15 MiB</p><small>15분 이내 전송 시작</small></div><div class="row">'+btn('파일 다시 선택')+'<button class="subtle">빌드 정보 변경</button></div><p class="muted">Sysupgrade 및 initramfs는 지원하지 않습니다. 인터넷 다운로드 없이 진행합니다.</p></section></div>'
-cases=[('local-factory',local_prep,''),('stock-picker',stock_picker,''),('buffer',buffer,status),('wait-on',wait,status),('auto-identity',identity,''),('sim-prep',simPrep,''),('select',select,''),('prep-ready',prep,''),('adapters-8',adapters,''),('setup',setup,''),('countdown',count,status),('found',found,status),('transfer','<h1>펌웨어 전송 중</h1>'+progress,status),('result',result,''),('finish',finish,'')]
+stock_finish='<div class="finish finish-stock"><div class="finish-icon">✓</div><h1>공식 펌웨어 실물 복원 확인을 완료했습니다</h1><p>ipTIME AX3000SM</p><p>펌웨어 전송 및 기존 PC 네트워크 설정 복원이 완료되었습니다.</p><p>공식 펌웨어의 정상 부팅과 모델·버전은 사용자가 직접 확인했습니다.</p><div class="info finish-next"><strong>다음 단계</strong><p>제조사 안내에 따라 공유기 관리자 비밀번호와 인터넷 연결을 설정하세요. SmartSafeHub 기능과 설정은 유지되지 않을 수 있습니다.</p></div></div>'
+cases=[('stock-finish',stock_finish,''),('local-factory',local_prep,''),('stock-picker',stock_picker,''),('buffer',buffer,status),('wait-on',wait,status),('auto-identity',identity,''),('sim-prep',simPrep,''),('select',select,''),('prep-ready',prep,''),('adapters-8',adapters,''),('setup',setup,''),('countdown',count,status),('found',found,status),('transfer','<h1>펌웨어 전송 중</h1>'+progress,status),('result',result,''),('finish',finish,'')]
 with sync_playwright() as p:
  b=p.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH') or None,args=['--no-sandbox'])
  for theme in ['light','dark']:
@@ -45,6 +46,11 @@ with sync_playwright() as p:
     assert geometry[0:2]==['28px','22px'] and min(geometry[2:])>=23,(theme,name,geometry)
    if name=='local-factory':
     assert data[0]<=data[1]+1 and data[2]<=720,(theme,name,data)
+    continue
+   if name=='stock-finish':
+    page.evaluate("document.querySelector('.shell').dataset.mode='restore'")
+    gaps=page.evaluate("""()=>{const f=document.querySelector('.finish-stock');const h=f.querySelector('h1'),p=f.querySelectorAll(':scope > p'),next=f.querySelector('.finish-next');return [p[0].getBoundingClientRect().top-h.getBoundingClientRect().bottom,p[1].getBoundingClientRect().top-p[0].getBoundingClientRect().bottom,next.getBoundingClientRect().top-p[2].getBoundingClientRect().bottom]}""")
+    assert min(gaps)>=12 and data[0]<=data[1]+1 and data[2]<=720,(theme,name,data,gaps)
     continue
    if name=='stock-picker':
     page.evaluate("document.querySelector('.shell').dataset.mode='restore'")
