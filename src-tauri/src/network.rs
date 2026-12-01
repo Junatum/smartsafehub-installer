@@ -52,6 +52,8 @@ pub fn probe(req: &Request) -> Result<Status,String> {
     let _guard = OPERATION.lock().map_err(|_| "네트워크 작업 잠금 오류".to_string())?;
     if CLOSING.load(Ordering::SeqCst) { return Err("프로그램 종료 중입니다.".into()); }
     check_session(req)?;
+    #[cfg(target_os="macos")]
+    backend("probe_prepare",Some(req))?;
     probe_recovery(req,false)
 }
 
@@ -227,6 +229,22 @@ fn failure_restore_message(error: String, restore: impl FnOnce()->Result<(),Stri
 /// Only constructed within with_recovery, so callers cannot restore or probe outside the lock.
 pub struct RecoverySession<'a> { request: &'a Request }
 impl RecoverySession<'_> {
+    pub fn configure_transfer_socket(&self,socket:&std::net::UdpSocket)->std::io::Result<()> {
+        #[cfg(target_os="macos")]
+        {
+            use std::os::fd::AsRawFd;
+            // The native request identity was revalidated under OPERATION immediately
+            // before transfer. Bind the entire TFTP exchange to that interface.
+            crate::unix_network::verify_mac_transfer_interface(self.request).map_err(std::io::Error::other)?;
+            let index:libc::c_uint=self.request.index;
+            if index==0 {return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput,"invalid recovery interface"));}
+            let result=unsafe {libc::setsockopt(socket.as_raw_fd(),libc::IPPROTO_IP,libc::IP_BOUND_IF,(&index as *const libc::c_uint).cast(),std::mem::size_of_val(&index) as libc::socklen_t)};
+            if result!=0 {return Err(std::io::Error::last_os_error());}
+        }
+        #[cfg(not(target_os="macos"))]
+        let _=socket;
+        Ok(())
+    }
     pub fn restore(&self) -> Result<(),String> {
         let result = backend("restore",None)?;
         if result.pending { return Err("복구 기록이 남아 있습니다.".into()); }

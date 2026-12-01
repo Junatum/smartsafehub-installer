@@ -51,3 +51,31 @@ test('운영체제 전용 도구는 해당 플랫폼에서만 컴파일하고 �
  assert.match(u,/\#\[test\] fn mac_adapters_and_addresses\(/);
  assert.match(u,/\#\[test\] fn scoped_dynamic_neighbor\(/);
 });
+
+
+test('macOS bootloader discovery repairs only a missing journaled alias before ARP and never during final transfer',()=>{
+ const n=read('src-tauri/src/network.rs');
+ const p=n.slice(n.indexOf('pub fn probe(req:'),n.indexOf('fn probe_attempts'));
+ assert.ok(p.indexOf('check_session(req)?')<p.indexOf('backend("probe_prepare",Some(req))?'));
+ assert.ok(p.indexOf('backend("probe_prepare",Some(req))?')<p.indexOf('probe_recovery(req,false)'));
+ const final=n.slice(n.indexOf('pub fn with_recovery'),n.indexOf('pub struct RecoverySession'));
+ assert.doesNotMatch(final,/probe_prepare/);
+ const repair=u.slice(u.indexOf('fn prepare_mac_recovery_probe'),u.indexOf('pub fn backend'));
+ assert.ok(repair.indexOf('selected(&all,r)?')<repair.indexOf('recovery_alias_missing(n,&all,j,r)?'));
+ assert.ok(repair.indexOf('check_alias_not_dhcp(n,LOCAL)?')<repair.indexOf('if missing {alias(&n.name,true,LOCAL)?;}'));
+ assert.ok(repair.indexOf('if missing {alias(&n.name,true,LOCAL)?;}')<repair.indexOf('for attempt in 0..10'));
+ assert.equal((repair.match(/alias\(&n.name,true,LOCAL\)/g)||[]).length,1);
+ assert.match(u,/fn mac_recovery_alias_repair_only_when_missing_and_owned_by_session/);
+});
+test('macOS scoped bootloader route and all TFTP paths require the same interface before any packet',()=>{
+ const n=read('src-tauri/src/network.rs'),main=read('src-tauri/src/main.rs'),tftp=read('engine/src/tftp.rs'),r=read('engine/src/recovery.rs');
+ assert.match(u,/source==LOCAL&&target==REMOTE \{return mac_direct_route\(n,target,true\);\}/);
+ assert.match(u,/source==FAILSAFE_LOCAL&&target==BOOT \{return mac_direct_route\(n,target,false\);\}/);
+ assert.match(n,/let index:libc::c_uint=self.request.index/);
+ assert.match(n,/libc::IP_BOUND_IF/);
+ assert.ok(n.indexOf("verify_mac_transfer_interface(self.request)")<n.indexOf("libc::setsockopt"));
+ assert.equal((main.match(/\|socket\|session\.configure_transfer_socket\(socket\)/g)||[]).length,3);
+ assert.equal((r.match(/tftp::upload_with_socket_setup\(/g)||[]).length,3);
+ assert.ok(tftp.indexOf('if let Err(e)=setup(&socket)')<tftp.indexOf('let mut wrq = vec![0,2]'));
+ assert.match(tftp,/fn socket_setup_failure_sends_no_datagrams/);
+});

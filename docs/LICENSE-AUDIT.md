@@ -1,6 +1,6 @@
 # Dependency and asset audit
 
-This is a preliminary, reproducible metadata audit, not a legal clearance or a binary distribution notice. The inventory below is based on the 1.0.0 lockfiles; no registry packages were downloaded for this metadata audit. Re-run the audit with registry metadata and review the actual license files before publication.
+This is a preliminary, reproducible metadata audit, not a legal clearance or a binary distribution notice. The inventory below is based on the 1.0.1 lockfiles; no registry packages were downloaded for this metadata audit. Re-run the audit with registry metadata and review the actual license files before publication.
 
 | Scope | Result |
 | --- | --- |

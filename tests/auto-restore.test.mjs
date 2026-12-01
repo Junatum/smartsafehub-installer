@@ -45,12 +45,13 @@ test('macOS Failsafe verification polls only classified direct route gaps withou
  assert.match(retry,/Err\(e\) if transient_failsafe_route\(&e\) && attempt\+1<attempts/);
  assert.match(retry,/Err\(e\)=>return Err\(e\)/);
  const route=u.slice(u.indexOf('fn mac_failsafe_route_result'),u.indexOf('struct MacNeighbor'));
- assert.match(route,/source==FAILSAFE_LOCAL&&target==BOOT/);
+ assert.match(route,/source==FAILSAFE_LOCAL&&target==BOOT \{return mac_direct_route\(n,target,false\);\}/);
  assert.match(route,/interface!=name/);
  assert.match(route,/"REJECT"\|"BLACKHOLE"/);
  assert.match(route,/flags.contains\(&"GATEWAY"\)/);
  assert.match(route,/command\("\/sbin\/route",&\["-n","get",/);
- assert.doesNotMatch(route,/privileged\(|alias\(|"-ifscope"|"add"|"delete"/);
+ assert.match(route,/if scoped \{command\("\/sbin\/route",&\["-n","get","-ifscope",&n.name,&target\]\)\?\} else \{command\("\/sbin\/route",&\["-n","get",&target\]\)\?\}/);
+ assert.doesNotMatch(route,/privileged\(|alias\(|"add"|"delete"/);
  const peer=u.slice(u.indexOf('fn peer('),u.indexOf('pub fn backend'));
  assert.ok(peer.indexOf('current_route(n,source,target)?')<peer.indexOf('let ping_result=ping(n,source,target)'));
  assert.ok(peer.lastIndexOf('current_route(n,source,target)?')>peer.indexOf('let ping_result=ping(n,source,target)'));

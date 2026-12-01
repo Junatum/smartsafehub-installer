@@ -313,13 +313,13 @@ fn restore()->Result<(),String>{
     if local_alias_for(n,local)? {return Err(err("임시 IP 제거를 확인하지 못했습니다."));}
     fs::remove_file(journal_path()?).map_err(|_|err("복구 기록을 정리하지 못했습니다."))?; Ok(())
 }
-// Use the ordinary (unscoped) route, as the OpenSSH client binds the source IP
-// but does not pin a Darwin socket to an interface. A scoped-only route is not
-// sufficient to authorize SSH. Never accept a gateway or a different NIC.
+// Parse either direct route lookup. SSH callers use the ordinary route; only
+// interface-bound bootloader traffic may use the scoped lookup. Never accept
+// a gateway, rejected route or a different NIC.
 #[cfg(any(target_os="macos",test))]
 fn mac_failsafe_route_result(success:bool,stdout:&str,stderr:&str,name:&str)->Result<(),String>{
     use crate::network::{FAILSAFE_ROUTE_MISSING,FAILSAFE_ROUTE_GATEWAY};
-    if !success {
+    if !success || stdout.trim().is_empty() {
         let detail=format!("{stdout}\n{stderr}").to_ascii_lowercase();
         if ["not in table","network is unreachable","no route to host"].iter().any(|s|detail.contains(*s)){
             return Err(err(FAILSAFE_ROUTE_MISSING));
@@ -339,15 +339,23 @@ fn mac_failsafe_route_result(success:bool,stdout:&str,stderr:&str,name:&str)->Re
     if flags.contains(&"GATEWAY"){return Err(err(FAILSAFE_ROUTE_GATEWAY));}
     Ok(())
 }
+#[cfg(target_os="macos")]
+fn mac_direct_route(n:&Nic,target:Ipv4Addr,scoped:bool)->Result<bool,String>{
+    let target=target.to_string();
+    let o=if scoped {command("/sbin/route",&["-n","get","-ifscope",&n.name,&target])?} else {command("/sbin/route",&["-n","get",&target])?};
+    let stdout=std::str::from_utf8(&o.stdout).map_err(|_|err("macOS 복구 라우팅 결과 형식 오류"))?;
+    let stderr=std::str::from_utf8(&o.stderr).map_err(|_|err("macOS 복구 라우팅 결과 형식 오류"))?;
+    mac_failsafe_route_result(o.status.success(),stdout,stderr,&n.name)?;
+    Ok(true)
+}
 fn route_ok(n:&Nic,source:Ipv4Addr,target:Ipv4Addr)->Result<bool,String>{
     if !n.up||!n.addresses.iter().any(|a|a.ip==source&&contains(a,target)){return Ok(false);}
     #[cfg(target_os="macos")]
-    if source==FAILSAFE_LOCAL&&target==BOOT {
-        let o=command("/sbin/route",&["-n","get",&target.to_string()])?;
-        let stdout=std::str::from_utf8(&o.stdout).map_err(|_|err("macOS 복구 라우팅 결과 형식 오류"))?;
-        let stderr=std::str::from_utf8(&o.stderr).map_err(|_|err("macOS 복구 라우팅 결과 형식 오류"))?;
-        mac_failsafe_route_result(o.status.success(),stdout,stderr,&n.name)?;
-        return Ok(true);
+    {
+        // SSH has no interface binding: it still requires an ordinary route.
+        if source==FAILSAFE_LOCAL&&target==BOOT {return mac_direct_route(n,target,false);}
+        // Recovery ping and TFTP both bind the selected Ethernet interface.
+        if source==LOCAL&&target==REMOTE {return mac_direct_route(n,target,true);}
     }
     let target=target.to_string();
     #[cfg(target_os="macos")] {
@@ -437,7 +445,7 @@ fn ping(n:&Nic,source:Ipv4Addr,target:Ipv4Addr)->Result<bool,String>{
 }
 fn current_route(n:&Nic,source:Ipv4Addr,target:Ipv4Addr)->Result<bool,String>{
     #[cfg(target_os="macos")]
-    if source==FAILSAFE_LOCAL && target==BOOT {
+    if (source==FAILSAFE_LOCAL && target==BOOT) || (source==LOCAL && target==REMOTE && journal()?.is_some()) {
         let all=nics()?;
         let current=all.iter().find(|a|a.name==n.name && a.index==n.index && a.mac==n.mac && eligible(a)).ok_or("같은 물리 유선 어댑터를 다시 연결하세요.")?;
         check_alias_not_dhcp(current,source)?;
@@ -469,6 +477,50 @@ fn peer(n:&Nic,source:Ipv4Addr,target:Ipv4Addr,fresh:bool,require_route:bool)->R
     if !current_route(n,source,target)?{return if strict_route {Err(err("복구 대상의 유선 경로가 변경되었습니다."))} else {Ok(None)};}
     Ok(neighbor(n,target)?.filter(|m|!m.eq_ignore_ascii_case(&n.mac)))
 }
+// Called only by the LED-confirmed discovery command, not final transfer or SSH.
+#[cfg(any(target_os="macos",test))]
+fn recovery_alias_missing(n:&Nic,all:&[Nic],j:&Journal,r:&Request)->Result<bool,String>{
+    if j.failsafe || j.request!=*r || j.name!=n.name || j.original.iter().any(|a|a.ip==LOCAL) || !n.up {
+        return Err(err("기존 복구 세션 또는 유선 연결을 확인하세요."));
+    }
+    if n.addresses.iter().filter(|a|a.ip!=LOCAL).any(|a|!original_safe_for(a,true,LOCAL)) || all.iter().filter(|a|a.name!=n.name).any(|a|a.addresses.iter().any(|addr|overlaps(addr,LOCAL))) {
+        return Err(err("복구 중 주소 충돌이 발생했습니다. Wi-Fi/VPN 등 충돌 연결을 확인하세요."));
+    }
+    Ok(!local_alias_for(n,LOCAL)?)
+}
+// Final socket setup performs a fresh read-only check under the recovery lock.
+#[cfg(target_os="macos")]
+pub(crate) fn verify_mac_transfer_interface(r:&Request)->Result<(),String>{
+    check_auth_marker()?;
+    let j=journal()?.ok_or("임시 IP를 먼저 적용하세요.")?;
+    let all=nics()?;let n=selected(&all,r)?;
+    if recovery_alias_missing(n,&all,&j,r)? {return Err(err("전송 전 임시 IP가 유실되었습니다."));}
+    check_alias_not_dhcp(n,LOCAL)?;
+    if !route_ok(n,LOCAL,REMOTE)? {return Err(err("전송 전 유선 경로를 확인하지 못했습니다."));}
+    Ok(())
+}
+#[cfg(target_os="macos")]
+fn prepare_mac_recovery_probe(r:&Request,j:&Journal)->Result<(),String>{
+    let all=nics()?;let n=selected(&all,r)?;
+    let missing=recovery_alias_missing(n,&all,j,r)?;
+    check_alias_not_dhcp(n,LOCAL)?;
+    if missing {alias(&n.name,true,LOCAL)?;}
+    // The link and route may settle after RESET/DHCP. Re-read every attempt;
+    // never modify again or accept a different adapter, gateway or blocked route.
+    for attempt in 0..10 {
+        let all=nics()?;let n=selected(&all,r)?;
+        if recovery_alias_missing(n,&all,j,r)? {return Err(err("복구 중 임시 IP가 유실되었습니다. 기존 PC 설정 복원 후 다시 시작하세요."));}
+        check_alias_not_dhcp(n,LOCAL)?;
+        match route_ok(n,LOCAL,REMOTE) {
+            Ok(true)=>return Ok(()),
+            Ok(false)=>{},
+            Err(e) if e==crate::network::FAILSAFE_ROUTE_MISSING || e==crate::network::FAILSAFE_ROUTE_GATEWAY=>{},
+            Err(e)=>return Err(e),
+        }
+        if attempt<9 {std::thread::sleep(std::time::Duration::from_millis(750));}
+    }
+    Err(err("선택한 유선 어댑터의 임시 IP는 확인했지만 직접 연결 경로가 준비되지 않았습니다. LAN 연결을 확인하세요."))
+}
 pub fn backend(op:&str,req:Option<&Request>)->Result<Status,String>{
     let mut s=Status{pending:journal()?.is_some() || check_auth_marker().is_err(),elevated:auth_available(),supported:auth_available(),peer_mac:None,boot_source:None};
     if op=="status" {return Ok(s);}
@@ -483,6 +535,11 @@ pub fn backend(op:&str,req:Option<&Request>)->Result<Status,String>{
         return Err(err("유선 연결을 확인하세요."));
     }
     match op {
+        #[cfg(target_os="macos")]
+        "probe_prepare"=>{
+            let j=journal()?.ok_or("임시 IP를 먼저 적용하세요.")?;
+            prepare_mac_recovery_probe(r,&j)?;
+        },
         "apply"|"failsafe_apply"=>{
             let failsafe=op=="failsafe_apply";
             if failsafe && r.model!=crate::oem_recovery::MODEL{return Err(err("지원하지 않는 복원 모델"));}
@@ -555,12 +612,35 @@ mod tests {
         nic.ethernet=false;
         assert!(selected(&[nic],&valid).is_err());
     }
+    #[test] fn mac_recovery_alias_repair_only_when_missing_and_owned_by_session(){
+        let nic=|name:&str,index:u32,addresses:Vec<Address>|Nic{name:name.into(),index,mac:"02-11-22-33-44-55".into(),up:true,ethernet:true,addresses};
+        let original=Address{ip:"169.254.137.182".parse().unwrap(),prefix:16};
+        let request:Request=serde_json::from_value(serde_json::json!({"model":"iptime-ax3000sm","index":5,"guid":identity(5,"02-11-22-33-44-55"),"mac":"02-11-22-33-44-55"})).unwrap();
+        let mut j=Journal{schema:1,request:request.clone(),name:"en5".into(),original:vec![original.clone()],failsafe:false};
+        let mut all=vec![nic("en5",5,vec![original])];
+        assert_eq!(recovery_alias_missing(&all[0],&all,&j,&request),Ok(true));
+        all[0].addresses.push(Address{ip:LOCAL,prefix:24});
+        assert_eq!(recovery_alias_missing(&all[0],&all,&j,&request),Ok(false));
+        all[0].addresses[1].prefix=16;
+        assert!(recovery_alias_missing(&all[0],&all,&j,&request).is_err());
+        all[0].addresses.pop();
+        all.push(nic("en6",6,vec![Address{ip:"192.168.0.7".parse().unwrap(),prefix:24}]));
+        assert!(recovery_alias_missing(&all[0],&all,&j,&request).is_err());
+        all.pop();
+        j.failsafe=true;
+        assert!(recovery_alias_missing(&all[0],&all,&j,&request).is_err());
+        j.failsafe=false;j.name="en6".into();
+        assert!(recovery_alias_missing(&all[0],&all,&j,&request).is_err());
+        j.name="en5".into();j.original.push(Address{ip:LOCAL,prefix:24});
+        assert!(recovery_alias_missing(&all[0],&all,&j,&request).is_err());
+    }
     #[test] fn mac_failsafe_route_distinguishes_direct_gap_and_unsafe_paths(){
         use crate::network::{FAILSAFE_ROUTE_MISSING,FAILSAFE_ROUTE_GATEWAY};
         let direct="   route to: 192.168.1.1\n  interface: en7\n      flags: <UP,HOST,DONE,LLINFO,IFSCOPE,IFREF>\n";
         assert_eq!(mac_failsafe_route_result(true,direct,"","en7"),Ok(()));
         assert_eq!(mac_failsafe_route_result(true,&direct.replace("UP,HOST","UP,GATEWAY,HOST"),"","en7"),Err(err(FAILSAFE_ROUTE_GATEWAY)));
         assert_eq!(mac_failsafe_route_result(false,"","route: writing to routing socket: not in table","en7"),Err(err(FAILSAFE_ROUTE_MISSING)));
+        assert_eq!(mac_failsafe_route_result(true,"","route: writing to routing socket: not in table","en7"),Err(err(FAILSAFE_ROUTE_MISSING)));
         assert_eq!(mac_failsafe_route_result(true,&direct.replace("UP,HOST","HOST"),"","en7"),Err(err(FAILSAFE_ROUTE_MISSING)));
         for invalid in [direct.replace("en7","en0"),direct.replace("en7","utun4"),direct.replace("UP,HOST","UP,REJECT,HOST"),direct.replace("UP,HOST","UP,BLACKHOLE,HOST"),direct.replace("flags:","unknown:"),format!("{direct}interface: en7\n"),format!("{direct}flags: <UP>\n")] {
             let e=mac_failsafe_route_result(true,&invalid,"","en7").unwrap_err();

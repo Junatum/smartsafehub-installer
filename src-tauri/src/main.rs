@@ -193,9 +193,9 @@ async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, exp
         };
         let mut stats=installer_engine::tftp::TransferStats::default();
         let transfer_result=match (&image,&stock) {
-            (Some(firmware::InstallImage::Hub(image)),None)=>installer_engine::recovery::transfer(&request.model,image,progress,&mut stats),
-            (Some(firmware::InstallImage::Local(image)),None)=>installer_engine::recovery::transfer_local_factory(&request.model,image,progress,&mut stats),
-            (None,Some(stock))=>installer_engine::recovery::transfer_stock(&request.model,stock,progress,&mut stats),
+            (Some(firmware::InstallImage::Hub(image)),None)=>installer_engine::recovery::transfer(&request.model,image,progress,&mut stats,|socket|session.configure_transfer_socket(socket)),
+            (Some(firmware::InstallImage::Local(image)),None)=>installer_engine::recovery::transfer_local_factory(&request.model,image,progress,&mut stats,|socket|session.configure_transfer_socket(socket)),
+            (None,Some(stock))=>installer_engine::recovery::transfer_stock(&request.model,stock,progress,&mut stats,|socket|session.configure_transfer_socket(socket)),
             _=>unreachable!(),
         };
         // Publish exact final counters before the safety wait, even on partial transfer.

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.1
+
+### Fixed
+- Recheck and restore missing temporary IPv4 aliases during macOS bootloader discovery after a router power cycle.
+- Validate the selected Ethernet interface-scoped route and bind TFTP to that interface before sending.
+- Clarify temporary network status and DHCP address display.
+
 ## 1.0.0
 
 ### Added

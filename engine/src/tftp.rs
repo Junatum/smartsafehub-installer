@@ -127,14 +127,18 @@ fn exchange(socket: &UdpSocket, remote: SocketAddr, packet: &[u8], block: u16, i
 /// Returns after final ACK, NOT after flash/reboot completion. No automatic whole-image retry.
 /// The caller receives a final summary even when the socket or ACK exchange fails.
 pub fn upload(local: SocketAddr, remote: SocketAddr, filename: &str, image: &[u8], opts: Options, progress: impl FnMut(usize), stats:&mut TransferStats) -> io::Result<()> {
+    upload_with_socket_setup(local,remote,filename,image,opts,progress,stats,|_|Ok(()))
+}
+/// Configure the bound socket before the first datagram; a setup error never sends a WRQ.
+pub fn upload_with_socket_setup(local:SocketAddr,remote:SocketAddr,filename:&str,image:&[u8],opts:Options,progress:impl FnMut(usize),stats:&mut TransferStats,setup:impl FnOnce(&UdpSocket)->io::Result<()>)->io::Result<()> {
     *stats=TransferStats{image_size:image.len(),..TransferStats::default()};
     let start=Instant::now();
-    let result=upload_inner(local,remote,filename,image,opts,progress,start+TRANSFER_LIMIT,stats);
+    let result=upload_inner(local,remote,filename,image,opts,progress,start+TRANSFER_LIMIT,stats,setup);
     stats.elapsed_ms=start.elapsed().as_millis().min(86_400_000) as u64;
     if result.is_ok() {stats.outcome=Outcome::Completed;}
     result
 }
-fn upload_inner(local:SocketAddr,remote:SocketAddr,filename:&str,image:&[u8],opts:Options,mut progress:impl FnMut(usize),deadline:Instant,stats:&mut TransferStats)->io::Result<()> {
+fn upload_inner(local:SocketAddr,remote:SocketAddr,filename:&str,image:&[u8],opts:Options,mut progress:impl FnMut(usize),deadline:Instant,stats:&mut TransferStats,setup:impl FnOnce(&UdpSocket)->io::Result<()>)->io::Result<()> {
     if image.is_empty() || image.len() > MAX_IMAGE || filename.is_empty() || filename.len() > 200 ||
         !filename.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) || filename == "." || filename == ".." ||
         opts.attempts == 0 || opts.attempts > 8 || opts.timeout.is_zero() || opts.timeout > Duration::from_secs(10) ||
@@ -142,6 +146,7 @@ fn upload_inner(local:SocketAddr,remote:SocketAddr,filename:&str,image:&[u8],opt
         return stats.fail(Outcome::InvalidInput, invalid("invalid TFTP upload parameters"));
     }
     let socket = match UdpSocket::bind(local) {Ok(socket)=>socket,Err(e)=>return stats.fail(Outcome::BindFailed,e)};
+    if let Err(e)=setup(&socket) {return stats.fail(Outcome::SocketConfigFailed,e);}
     let mut wrq = vec![0,2]; wrq.extend(filename.as_bytes()); wrq.extend(b"\0octet\0");
     let peer = exchange(&socket, remote, &wrq, 0, true, opts, deadline, stats)?;
     let mut offset = 0; let mut block = 1u16;
@@ -162,6 +167,14 @@ mod tests {
     use std::thread;
     fn bind() -> UdpSocket { let s = UdpSocket::bind("127.0.0.1:0").unwrap(); s.set_read_timeout(Some(Duration::from_secs(3))).unwrap(); s }
     fn opts() -> Options { Options { timeout: Duration::from_millis(100), attempts: 4 } }
+    #[test] fn socket_setup_failure_sends_no_datagrams() {
+        let server=bind();server.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+        let mut stats=TransferStats::default();
+        let result=upload_with_socket_setup("127.0.0.1:0".parse().unwrap(),server.local_addr().unwrap(),"test.bin",&[42],opts(),|_|panic!("no progress"),&mut stats,|_|Err(io::Error::new(io::ErrorKind::PermissionDenied,"scope failure")));
+        assert_eq!(result.unwrap_err().kind(),io::ErrorKind::PermissionDenied);
+        assert_eq!(stats.outcome,Outcome::SocketConfigFailed);
+        assert!(server.recv_from(&mut [0;64]).is_err());
+    }
     #[test] fn exact_block_final_empty_and_tid_and_retry() {
         let server = bind(); let target = server.local_addr().unwrap();
         let worker = thread::spawn(move || {
@@ -176,7 +189,7 @@ mod tests {
             let (n, _) = peer.recv_from(&mut b).unwrap(); assert_eq!(&b[..n], &[0,3,0,2]); peer.send_to(&[0,4,0,2],client).unwrap();
         });
         let mut progress = vec![];
-        upload("127.0.0.1:0".parse().unwrap(),target,"test.bin",&[42;512],opts(),|n| progress.push(n), &mut TransferStats::default()).unwrap();
+        upload_with_socket_setup("127.0.0.1:0".parse().unwrap(),target,"test.bin",&[42;512],opts(),|n| progress.push(n), &mut TransferStats::default(), |socket| {assert!(socket.local_addr()?.ip().is_loopback());Ok(())}).unwrap();
         worker.join().unwrap(); assert_eq!(progress,vec![512,512]);
     }
     #[test] fn timeout_and_invalid_input() {
@@ -237,7 +250,7 @@ mod tests {
     #[test] fn overall_deadline_bounds_even_an_outstanding_wrq() {
         let server=bind();let target=server.local_addr().unwrap();let start=Instant::now();let mut stats=TransferStats{image_size:1,..TransferStats::default()};
         let opts=Options{timeout:Duration::from_secs(2),attempts:8};
-        let result=upload_inner("127.0.0.1:0".parse().unwrap(),target,"test.bin",&[42],opts,|_|{},start+Duration::from_millis(70),&mut stats);
+        let result=upload_inner("127.0.0.1:0".parse().unwrap(),target,"test.bin",&[42],opts,|_|{},start+Duration::from_millis(70),&mut stats,|_|Ok(()));
         assert!(result.is_err());assert_eq!(stats.outcome,Outcome::DeadlineExceeded);assert_eq!(stats.failed_block,Some(0));assert_eq!(stats.retransmissions,0);assert!(stats.valid());
         assert!(start.elapsed()<Duration::from_secs(2));
     }

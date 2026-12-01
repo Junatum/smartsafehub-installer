@@ -18,7 +18,7 @@ test('transfer requires an active network session, fresh firmware, peer and expl
 test('native transfer uses the verified image and fixed source address',()=>{
  const e=read('engine/src/recovery.rs');
  assert.match(e,/firmware\.bytes_for\(code\)/);
- assert.match(e,/tftp::upload\(SocketAddr::from\(\(p.local,0\)\)/);
+ assert.match(e,/tftp::upload_with_socket_setup\(SocketAddr::from\(\(p.local,0\)\)/);
  assert.match(read('src-tauri/src/main.rs'),/installer_engine::recovery::transfer_allowed\(code\)/);
 });
 test('AX3000SM 전송에도 모델, 펌웨어, 연결 및 명시적 동의가 필요하다',()=>{

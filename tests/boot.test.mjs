@@ -38,7 +38,7 @@ test('default build includes transfer without a separate feature or workflow',()
  for(const file of ['src-tauri/Cargo.toml','src-tauri/src/main.rs','engine/src/recovery.rs','src/main.tsx','src/model.ts','.github/workflows/ci.yml','package.json']){
   assert.doesNotMatch(read(file),/lab-transfer|labTransfer|lab_transfer|IPTIME-LAB/,file);
  }
- assert.match(read('src-tauri/src/main.rs'),/recovery::transfer\(&request.model,image,progress,&mut stats\)/);
+ assert.match(read('src-tauri/src/main.rs'),/recovery::transfer\(&request.model,image,progress,&mut stats,\|socket\|session\.configure_transfer_socket\(socket\)\)/);
 });
 test('웹 확인은 고정된 두 경로만 사용하고 재확인은 펌웨어와 네트워크 설정을 변경하지 않는다',()=>{
  const engine=read('engine/src/boot.rs'), boot=read('src-tauri/src/boot.rs'), main=read('src-tauri/src/main.rs');
