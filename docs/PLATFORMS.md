@@ -73,13 +73,13 @@ Full CI builds Windows, macOS ARM64 (`macos-15`), Intel (`macos-15-intel`) and U
 3. Final ACK is not completion. Wait 120 seconds, restore networking, check the same MAC and web shell, then verify actual model/release (schema 2 when supported, manual otherwise).
 4. Stop on authorization, address, ARP, route or TFTP errors. Do not automatically retransmit. Keep router power connected.
 
-Successful AX3000SM installation and RESET timer operation on macOS were reported for 0.1.12 (November 29, 2026). Linux, other combinations and restoration after failure still require verification. References: [macOS ifconfig](https://man.freebsd.org/cgi/man.cgi?query=ifconfig&manpath=macOS+26.7), [macOS arp](https://manp.gs/mac/8/arp), [Linux ip-address](https://man7.org/linux/man-pages/man8/ip-address.8.html), [polkit pkexec](https://man.archlinux.org/man/pkexec.1.en).
+Successful AX3000SM installation and RESET timer operation on macOS were reported during pre-public development (November 29, 2026). Linux, other combinations and restoration after failure still require verification. References: [macOS ifconfig](https://man.freebsd.org/cgi/man.cgi?query=ifconfig&manpath=macOS+26.7), [macOS arp](https://manp.gs/mac/8/arp), [Linux ip-address](https://man7.org/linux/man-pages/man8/ip-address.8.html), [polkit pkexec](https://man.archlinux.org/man/pkexec.1.en).
 
 ## Recovery mode power guidance
 
 All three platforms use link state from existing read-only adapter discovery. Keep LAN directly connected while detecting link loss and recovery; actual power-on and link activation may differ. If automatic detection fails, use the manual countdown. If Web Audio is unavailable, follow the visual completion message. Missing macOS adapters or USB device replacement do not count as power-off.
 
-### macOS recovery revalidation (1.0.1)
+### macOS recovery revalidation
 
 Before starting TFTP, the installer rechecks the selected Ethernet route and recovery peer. It inspects the numeric ARP table and deletes only a single dynamic entry for the target on the selected interface, using the scope shown by macOS. No authorization is requested for deletion if the entry is absent. Static, proxy, duplicate, or other-interface target entries block recovery. Incomplete entries contain no usable MAC and are not deleted. If a deletion command fails after authorization, a new successful lookup must show that no resolved MAC remains (absent or incomplete); cancellation, unknown authorization outcomes, and lookup errors are not ignored. macOS discovery refreshes the cache only on the first attempt, and subsequent bounded retries recheck the journal, adapter and route without deleting the neighbor again. Final transfer still performs a separate fresh verification. The installer then probes again and verifies the expected MAC before transfer.
 

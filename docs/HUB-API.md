@@ -1,6 +1,6 @@
 # Initial-install contract for the existing Firmware Resolve API (v1)
 
-Introduced in Hub 1.4.213 and Installer 0.1.4. Existing Sysupgrade requests and responses remain unchanged; no separate URL is introduced. Reuse the existing download route, token and revocation policy.
+Requires Hub 1.4.213 or later. Existing Sysupgrade requests and responses remain unchanged; no separate URL is introduced. Reuse the existing download route, token and revocation policy.
 
 ## Request
 
@@ -41,8 +41,8 @@ This is an illustrative response, not actual firmware metadata. Missing, extra, 
 - Fixed Hub HTTPS POST → validate fields/model/channel/image kind/validity/download URL → HTTPS GET → verify exact byte count and SHA-256 → recheck expiry → cache in memory.
 - Allow only HTTPS `www.smartsafehub.com` on the default port, the exact `/firmware/download/<device_code>/stable/<build_id>/<filename>/` path and one `token` query parameter. Django URL-encoded tokens are supported. Never expose URL tokens in UI, errors or logs.
 - Accept HTTP 200 only; reject redirects, proxies, compressed responses and arbitrary URLs. Preserve TLS certificate validation. Connection timeout: 10 seconds; total per-request timeout: 180 seconds. Metadata limit: 32 KiB; file limit: `tftp::MAX_IMAGE` (32 MiB - 1024 B). Bounded reads enforce limits even without Content-Length.
-- Clear previous cache on failure. Discard cache on model/mode change or exit. Do not write the image to disk; expose only filename, version, size, hash and expiry to UI. Since 0.1.11, default-build AX3000SM/SE transfer IPC consumes only the verified in-memory cache. Exiting during download leaves no file. Revalidate model and expiry at installation and, where possible, recheck revocation policy during online preparation.
+- Clear previous cache on failure. Discard cache on model/mode change or exit. Do not write the image to disk; expose only filename, version, size, hash and expiry to UI. Default-build AX3000SM/SE transfer IPC consumes only the verified in-memory cache. Exiting during download leaves no file. Revalidate model and expiry at installation and, where possible, recheck revocation policy during online preparation.
 
 ## Operations and limitations
 
-Deploy the API introduced in Hub 1.4.213 before using Installer 0.1.4 or later. No separate operational key, environment variable or public key registration is required. Existing Django download token signing and expiry remain in force. HTTPS and database SHA-256 are the trust basis; simultaneous compromise of server and hash cannot be independently detected. Independent firmware release signatures and Windows executable signing remain separate work. Offline revocation of downloaded images is not guaranteed. Actual Factory downloads and physical device validation remain required. See [Recovery](RECOVERY.md) for default-build AX3000SM/SE transfer validation.
+Deploy Hub 1.4.213 or later before using the Installer. No separate operational key, environment variable or public key registration is required. Existing Django download token signing and expiry remain in force. HTTPS and database SHA-256 are the trust basis; simultaneous compromise of server and hash cannot be independently detected. Independent firmware release signatures and Windows executable signing remain separate work. Offline revocation of downloaded images is not guaranteed. Actual Factory downloads and physical device validation remain required. See [Recovery](RECOVERY.md) for default-build AX3000SM/SE transfer validation.

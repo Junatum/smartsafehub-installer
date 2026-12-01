@@ -27,11 +27,18 @@ test('project Markdown documentation is English and local link targets exist', (
  }
 });
 
-test('changelog starts at the current version and preserves all pre-1.0 releases', () => {
+test('changelog starts at the current version and ends at the initial public release', () => {
  const releases = [...read('CHANGELOG.md').matchAll(/^## (\d+\.\d+\.\d+)$/gm)].map(match => match[1]);
  assert.equal(releases[0], version);
  assert.equal(new Set(releases).size, releases.length);
- assert.deepEqual(releases.filter(v => v.startsWith('0.1.')), Array.from({length: 29}, (_, i) => `0.1.${28-i}`));
+ assert.equal(releases.at(-1), '1.0.0');
+ const compare = (a, b) => {
+  const left = a.split('.').map(Number), right = b.split('.').map(Number);
+  return left[0] - right[0] || left[1] - right[1] || left[2] - right[2];
+ };
+ for (let i = 1; i < releases.length; i++) assert.ok(compare(releases[i-1], releases[i]) > 0);
+ assert.match(read('CHANGELOG.md'), /## 1\.0\.0\n\n### Added\n- Initial public source release/);
+ if (version === '1.0.0') assert.deepEqual(releases, ['1.0.0']);
 });
 
 test('first-party package, native, UI and diagnostics versions agree', () => {

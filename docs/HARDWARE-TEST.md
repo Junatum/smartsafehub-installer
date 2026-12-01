@@ -1,6 +1,6 @@
 # AX3000SM / AX3000SE hardware verification
 
-**Development validation before official end-user binary distribution.** Successful AX3000SM installation and timer operation on macOS were reported for 0.1.12 (November 29, 2026). Repeated installs, restoration and other environments still require validation. Use a spare AX3000SM or AX3000SE, Windows 10/11 x64 PC or macOS/Linux development host, and a wired adapter. Obtain the OEM recovery method and configuration backup first; record the PC network configuration.
+**Development validation before official end-user binary distribution.** Successful AX3000SM installation and timer operation on macOS were reported during pre-public development (November 29, 2026). Repeated installs, restoration and other environments still require validation. Use a spare AX3000SM or AX3000SE, Windows 10/11 x64 PC or macOS/Linux development host, and a wired adapter. Obtain the OEM recovery method and configuration backup first; record the PC network configuration.
 
 ## Build and preparation
 
@@ -55,10 +55,10 @@ Public shell marker reference: https://github.com/Junatum/luci-app-smartsafehub/
 - [ ] Do not substitute automatic shell detection for model/release verification.
 - [ ] Follow the final screen: reconnect internet to WAN, keep PC on LAN and verify initial configuration and actual connectivity.
 
-## Manufacturer firmware restoration (1.1.0)
+## Manufacturer firmware restoration
 
 Use spare isolated AX3000SM/SE hardware and keep an independent manufacturer recovery method available. Obtain the exact model/revision's recovery-compatible firmware from the manufacturer. Verify that consent is required before selecting a local file, no Hub request is made, and a second consent is required before TFTP. Verify that the correct selected file is sent unchanged through the existing recovery profile, the final ACK triggers settling and PC network restoration, and the wizard requires manual manufacturer UI/model/version confirmation. Confirm normal reboot using the manufacturer instructions. Repeat on each supported OS. Do not intentionally flash an incorrect file on real hardware; exercise incorrect-size, cancellation, expiry and state guards in automated tests.
 
-### AX3000SM automatic restore release candidate (1.1.12)
+### AX3000SM automatic restore release candidate
 
 The reported 2026-11-30 AX3000SM/macOS physical restoration succeeded with a manual `192.168.1.101/24` PC address plus the installer's temporary alias. The operator switched back to DHCP to inspect the OEM management page. This does not establish DHCP-only success or validate other OS/model combinations. The new candidate prefers automatic RAM entry on a restore-enabled ROM; manual WPS remains available and U-Boot RESET/TFTP still requires physical action and explicit consent. LuCI r8 exposes a read-only, LAN1-gated public-key bootstrap endpoint on matching Pilot ROMs; the Installer fetches the key automatically before sending the password exclusively over pinned SSH. No web login or key copy is needed. The operator must directly cable the PC to LAN1 and disconnect other networks; the HTTP bootstrap is not cryptographically authenticated and cannot exclude an inline adversary. Missing route, neighbor, port or key evidence stops automatic recovery; manual WPS remains available. OEM page navigation checks the selected direct LAN route to `192.168.0.1`; it does not prove OEM identity or modify static/DHCP configuration. Repeat only the changed cancellation and DHCP restore paths on spare hardware before release. Both general recovery verification flags remain false.

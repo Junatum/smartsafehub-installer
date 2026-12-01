@@ -32,7 +32,7 @@ test('developer preview documents distinguish licensing, official release and th
  const notices=read('THIRD-PARTY-NOTICES.md');
  for(const path of ['src/assets/iptime-ax3000sm-illustration.png','src/assets/iptime-ax3000se-illustration.png'])assert.ok(notices.includes(path));
  assert.match(notices,/not a completed dependency or asset license audit/);
- assert.match(read('docs/PUBLIC-REPOSITORY.md'),/before changing visibility/);
+ assert.match(read('docs/PUBLIC-REPOSITORY.md'),/new public repository/);
 });
 
 test('local router illustrations are distinct transparent PNGs with correct model mapping',()=>{
@@ -60,12 +60,21 @@ test('local router illustrations are distinct transparent PNGs with correct mode
  assert.doesNotMatch(app,/제품 사진: ipTIME/);
 });
 
-test('artwork provenance is recorded without claiming historical or derivative rights clearance',()=>{
+test('artwork provenance is recorded without claiming derivative rights clearance',()=>{
  const notices=read('THIRD-PARTY-NOTICES.md');
  assert.match(notices,/OpenAI image generation/);
  assert.match(notices,/former product photographs as visual references/);
- assert.match(notices,/removed from the current tree/);
+ assert.match(notices,/not included in the public source snapshot/);
  assert.match(notices,/AI generation and restyling do not establish independent copyright clearance/);
- assert.match(notices,/Review all historical copies/);
- assert.match(read('docs/PUBLIC-REPOSITORY.md'),/confirm exact provenance and redistribution rights before public visibility/);
+ assert.match(read('docs/PUBLIC-REPOSITORY.md'),/confirm exact provenance and redistribution rights before publication/);
+});
+
+test('public publication uses a clean initial snapshot rather than private repository history',()=>{
+ const checklist=read('docs/PUBLIC-REPOSITORY.md');
+ assert.match(checklist,/new empty repository with Public visibility/);
+ assert.match(checklist,/fresh initial commit/);
+ assert.match(checklist,/Do not copy the private repository’s `\.git` directory/);
+ assert.match(checklist,/Keep the original repository private/);
+ assert.match(checklist,/gitleaks dir --redact=100/);
+ assert.ok(!existsSync(new URL('../docs/HISTORY-AUDIT.md',import.meta.url)));
 });

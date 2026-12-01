@@ -67,7 +67,9 @@ export function planEvent({name, refType, full, event, changedPaths}) {
 // Disabling rename detection includes both the old and new paths.
 export function gitChangedPaths(base, cwd = process.cwd()) {
   return execFileSync('git', ['diff', '--name-only', '--no-renames', '-z', base, 'HEAD', '--'], {
-    cwd, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
+    // Capture expected Git errors (e.g. a missing base after a force push).
+    // Non-zero exits still throw and planEvent selects the full CI matrix.
+    cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024,
   }).split('\0').filter(Boolean);
 }
 

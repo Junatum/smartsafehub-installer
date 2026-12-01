@@ -14,7 +14,7 @@ python3 -B -m unittest discover -s tests -p license_audit_test.py
 
 For native build prerequisites and platform-specific checks, see [Platforms](docs/PLATFORMS.md) and [README](README.md). Do not commit `dist`, `target` or `node_modules`.
 
-The 1.1.4 native picker adds the pinned Rust-only `tauri-plugin-dialog` dependency. If applying the offline source patch, resolve the new dependency graph locally before running locked checks or committing: `cargo update --workspace`, then `cargo metadata --locked --format-version 1`. Commit the resulting `Cargo.lock`. Do not disable `--locked` in CI. Re-run the license audit for the new dependencies.
+The native picker uses the Rust-only `tauri-plugin-dialog` dependency. Keep the committed `Cargo.lock` synchronized with the workspace manifests. Run `cargo metadata --locked --format-version 1` to verify it; update the lockfile and repeat the license audit when dependencies change. Do not disable `--locked` in CI.
 
 ## CI policy
 
@@ -52,7 +52,7 @@ Avoid exact CSS values, class names and JSX ordering assertions in ordinary Node
 
 ## Current implementation and invariants
 
-Historical implementation details are in [CHANGELOG](CHANGELOG.md); the following describes the current design rather than past laboratory-build restrictions.
+The following describes the current design. Public release notes are maintained in [CHANGELOG](CHANGELOG.md).
 
 ### Networking and firmware
 
@@ -78,4 +78,4 @@ Optional layout QA: install Playwright/Chromium in a separate Python environment
 
 ## Remaining validation and release work
 
-A macOS AX3000SM installation and timer success were reported for 0.1.12; do not treat this as completion of the full hardware matrix. Verify both recovery profiles, repeated installs, failure recovery, Windows/macOS/Linux and hardware revisions using [Hardware tests](docs/HARDWARE-TEST.md). A3004T and other models, independent firmware signatures, official code signing and website/distribution changes remain separate work. Complete the [release readiness checklist](docs/RELEASE-READINESS.md) before official binary distribution.
+A macOS AX3000SM installation and timer success were reported during pre-public development; do not treat this as completion of the full hardware matrix. Verify both recovery profiles, repeated installs, failure recovery, Windows/macOS/Linux and hardware revisions using [Hardware tests](docs/HARDWARE-TEST.md). A3004T and other models, independent firmware signatures, official code signing and website/distribution changes remain separate work. Complete the [release readiness checklist](docs/RELEASE-READINESS.md) before official binary distribution.

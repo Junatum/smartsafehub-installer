@@ -1,6 +1,6 @@
 # Installation status API (schema 2)
 
-Introduced in Installer 0.1.22; requires router web UI 0.2.35-r3 or later.
+The installation status check requires router web UI 0.2.35-r3 or later.
 
 GET http://192.168.1.1/cgi-bin/smartsafehub-install-status
 

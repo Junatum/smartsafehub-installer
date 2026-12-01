@@ -2,9 +2,9 @@
 
 SmartSafeHub Installer is a desktop utility for installing SmartSafeHub firmware on supported routers. It uses Tauri 2, Rust, Preact, TypeScript and Vite, with a Korean-language installation wizard.
 
-**Version 1.1.13 — Developer Preview.** The version number identifies the software, not completion of hardware validation or an official end-user binary release. Both recovery profiles remain unverified. The installer can change host networking and flash real router firmware. Test only with spare, isolated equipment and an available OEM recovery method.
+**Version 1.0.0 — Developer Preview.** The version number identifies the software, not completion of hardware validation or an official end-user binary release. Both recovery profiles remain unverified. The installer can change host networking and flash real router firmware. Test only with spare, isolated equipment and an available OEM recovery method.
 
-A successful AX3000SM installation and RESET timer operation on macOS were reported for 0.1.12 on November 29, 2026. Repeated installation, failure recovery and other platform combinations still require validation.
+A successful AX3000SM installation and RESET timer operation on macOS were reported during pre-public development on November 29, 2026. Repeated installation, failure recovery and other platform combinations still require validation.
 
 ## Supported scope
 
@@ -83,7 +83,7 @@ OEM restore is currently an AX3000SM-only engineering preview. First enter OpenW
 | Network and recovery | [Windows network recovery](docs/NETWORK.md), [Recovery protocol](docs/RECOVERY.md) |
 | Physical validation | [Hardware requirements](docs/HARDWARE.md), [Hardware test procedure](docs/HARDWARE-TEST.md) |
 | Publication and distribution | [Public repository checklist](docs/PUBLIC-REPOSITORY.md), [Release readiness](docs/RELEASE-READINESS.md) |
-| Audits | [Dependency and asset audit](docs/LICENSE-AUDIT.md), [History and logs](docs/HISTORY-AUDIT.md) |
+| Audits | [Dependency and asset audit](docs/LICENSE-AUDIT.md) |
 | Release history | [Changelog](CHANGELOG.md) |
 
 ## Project policies
@@ -101,7 +101,7 @@ Copyright (c) 2026 SmartSafeHub Installer contributors.
 
 First-party source code and documentation are licensed under the GNU General Public License, version 3 or any later version (`GPL-3.0-or-later`). See [LICENSE](LICENSE). The software is provided without warranty; the license governs use, modification and redistribution.
 
-Third-party components retain their own terms. The current router illustrations replace the former manufacturer photographs. Review the reference-based artwork and resolve the rights to any historical copies of the photographs before publication. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Trademark use is separate from copyright permissions; see [TRADEMARKS.md](TRADEMARKS.md). The independent Hub service and downloaded firmware are not relicensed by this repository.
+Third-party components retain their own terms. The router illustrations are reference-based artwork. Review redistribution rights for the artwork before publication. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Trademark use is separate from copyright permissions; see [TRADEMARKS.md](TRADEMARKS.md). The independent Hub service and downloaded firmware are not relicensed by this repository.
 
 ### AX3000SM automatic Failsafe pilot (non-destructive)
 
@@ -109,6 +109,6 @@ In the native **manufacturer firmware restore** workflow, select the automatic e
 
 The password is passed to native code over the existing local IPC and sent to OpenSSH via a one-shot authenticated loopback askpass exchange; it is not stored in a file, command argument or diagnostic report. Temporary key files are created in a user-private directory and removed on normal/error return; forced process termination can leave them behind, but their remote authorization is session-bound and expires. Verify the helper on each supported OS; Windows OpenSSH versions without working askpass are not supported for the pilot. The existing manual route remains available.
 
-### AX3000SM automatic restore release candidate (1.1.12)
+### AX3000SM automatic restore release candidate
 
 The reported 2026-11-30 AX3000SM/macOS physical restoration succeeded with a manual `192.168.1.101/24` PC address plus the installer's temporary alias. The operator switched back to DHCP to inspect the OEM management page. This does not establish DHCP-only success or validate other OS/model combinations. The new candidate prefers automatic RAM entry on a restore-enabled ROM; manual WPS remains available and U-Boot RESET/TFTP still requires physical action and explicit consent. LuCI r8 exposes a read-only, LAN1-gated public-key bootstrap endpoint on matching Pilot ROMs; the Installer fetches the key automatically before sending the password exclusively over pinned SSH. No web login or key copy is needed. The operator must directly cable the PC to LAN1 and disconnect other networks; the HTTP bootstrap is not cryptographically authenticated and cannot exclude an inline adversary. Missing route, neighbor, port or key evidence stops automatic recovery; manual WPS remains available. OEM page navigation checks the selected direct LAN route to `192.168.0.1`; it does not prove OEM identity or modify static/DHCP configuration. Repeat only the changed cancellation and DHCP restore paths on spare hardware before release. Both general recovery verification flags remain false.

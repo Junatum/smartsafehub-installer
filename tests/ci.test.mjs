@@ -4,7 +4,7 @@ import {readFileSync,readdirSync,mkdtempSync,mkdirSync,writeFileSync,renameSync,
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {execFileSync} from 'node:child_process';
+import {execFileSync,spawnSync} from 'node:child_process';
 import {planPaths,planEvent,gitChangedPaths} from '../.github/ci-plan.mjs';
 const root=new URL('../.github/workflows/',import.meta.url);
 const read=name=>readFileSync(new URL(name,root),'utf8');
@@ -149,7 +149,10 @@ test('CI planner CLI writes valid GitHub outputs for real Git trees and fail-clo
  const script=new URL('../.github/ci-plan.mjs',import.meta.url);
  const run=(name,event,refType='branch',full='false')=>{
   writeFileSync(eventFile,typeof event==='string'?event:JSON.stringify(event));writeFileSync(output,'existing=value\n');
-  execFileSync(process.execPath,[fileURLToPath(script)],{cwd:dir,env:{...process.env,GITHUB_EVENT_NAME:name,GITHUB_REF_TYPE:refType,CI_FULL:full,GITHUB_EVENT_PATH:eventFile,GITHUB_OUTPUT:output},encoding:'utf8'});
+  const result=spawnSync(process.execPath,[fileURLToPath(script)],{cwd:dir,env:{...process.env,GITHUB_EVENT_NAME:name,GITHUB_REF_TYPE:refType,CI_FULL:full,GITHUB_EVENT_PATH:eventFile,GITHUB_OUTPUT:output},encoding:'utf8'});
+  assert.ifError(result.error);
+  assert.equal(result.status,0,result.stderr);
+  assert.equal(result.stderr,'','expected Git fallback must not leak errors to stderr');
   const lines=readFileSync(output,'utf8').trimEnd().split('\n');
   assert.equal(lines.length,2);assert.equal(lines[0],'existing=value');assert.ok(lines[1].startsWith('native='));
   return JSON.parse(lines[1].slice('native='.length));

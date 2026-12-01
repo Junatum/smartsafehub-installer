@@ -22,7 +22,7 @@ Development validation on Windows 10/11 x64, not an official end-user release. D
 | Default gateway | No temporary gateway | Preserved |
 | DNS | Not directly changed; lease renewal may change it | Not directly changed; compare original order |
 | Restore | Re-enable original DHCP | Remove only the exact alias |
-| Journal | Schema 1 (0.1.1 compatible) | Schema 2, static-alias |
+| Journal | Schema 1 (legacy compatible) | Schema 2, static-alias |
 
 Static IPv4 compares original active/persistent manual addresses, prefix/SkipAsSource, default routes/metrics and DNS order. Multiple manual IPs are allowed when active/persistent values match. OS-generated Local routes may change with address addition/removal and are excluded from comparison. Other manual routes and mixed configurations are rejected. The temporary alias uses `SkipAsSource=true`; explicitly bind recovery traffic to this IP, as the default AX3000SM/SE path does. Connected subnet routes can temporarily interrupt existing communications or internet access.
 
@@ -52,7 +52,7 @@ Reconnect the same adapter and retry restoration. Only for an originally DHCP ne
 - [ ] Verify preservation or rejection for one/multiple static IPs, with/without default route, multiple DNS servers, same/different subnet, identical alias, mixed DHCP/manual addresses, persistent routes and Wi-Fi on the same subnet.
 - [ ] Success, DAD failure, journal write failure, apply failure, restore failure, USB disconnection, index change and manual configuration change.
 - [ ] Window close, Task Manager termination, reboot, relaunch under same administrator account and concurrent execution.
-- [ ] Restore 0.1.1 DHCP journal; verify that default builds reject transfers without valid UI consent and backend prerequisites.
+- [ ] Restore a legacy schema 1 DHCP journal; verify that default builds reject transfers without valid UI consent and backend prerequisites.
 
 References:
 - https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/netsh-interface

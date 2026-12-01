@@ -1,6 +1,6 @@
 # Hardware verification and release gates
 
-Both models currently have `recovery_verified=false`. Default builds use the recovery address and filename from AX3000SE public documentation, also used as an unverified candidate for AX3000SM. A successful AX3000SM installation and timer operation on macOS were reported for 0.1.12 (November 29, 2026). Official end-user binaries require repeated installation, failure recovery and validation on other platforms. The previously reported `192.168.1.2` is recorded separately and is not an automatic fallback. See [Recovery](RECOVERY.md).
+Both models currently have `recovery_verified=false`. Default builds use the recovery address and filename from AX3000SE public documentation, also used as an unverified candidate for AX3000SM. A successful AX3000SM installation and timer operation on macOS were reported during pre-public development (November 29, 2026). Official end-user binaries require repeated installation, failure recovery and validation on other platforms. The previously reported `192.168.1.2` is recorded separately and is not an automatic fallback. See [Recovery](RECOVERY.md).
 
 References:
 - https://lists.infradead.org/pipermail/lede-commits/2025-September/026883.html (AX3000SM factory OEM recovery)
