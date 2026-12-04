@@ -223,7 +223,7 @@ async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, exp
                 let _=app.emit("boot-progress",BootProgress{stage,remaining});
             }));
         }
-        Ok(boot::complete(session,&request,&expected_mac,&info,|stage,remaining| {
+        Ok(boot::complete(session,&request,&expected_mac,&info,local_factory==Some(true),|stage,remaining| {
             let _ = app.emit("boot-progress", BootProgress { stage, remaining });
         }))
         }, || { let _ = app.emit("boot-progress", BootProgress { stage:"failure_restoring", remaining:0 }); });
@@ -246,6 +246,15 @@ struct BootProgress { stage: &'static str, remaining: u64 }
 #[tauri::command]
 async fn boot_recheck() -> Result<boot::Report,String> {
     tauri::async_runtime::spawn_blocking(boot::recheck).await.map_err(|_| "웹사이트 확인 작업 중단".to_string())?
+}
+#[tauri::command]
+async fn boot_recheck_local_peer(window:tauri::WebviewWindow, mac:String)->Result<boot::Report,String>{
+    use tauri_plugin_dialog::{DialogExt,MessageDialogButtons,MessageDialogKind};
+    tauri::async_runtime::spawn_blocking(move||boot::recheck_local_peer(&mac,|confirmed_mac|window.dialog()
+        .message(format!("WAN과 다른 네트워크를 분리하고 동일 시험 공유기의 LAN1에 직결한 상태에서 SSH로 확인한 LAN MAC이 {confirmed_mac} 맞습니까? 읽기 전용 검증만 수행합니다."))
+        .title("시험 공유기 LAN MAC 확인").kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom("LAN MAC 확인".into(),"취소".into())).parent(&window).blocking_show()))
+        .await.map_err(|_|"LAN MAC 확인 작업 중단".to_string())?
 }
 #[tauri::command]
 async fn sysupgrade_export(window:tauri::WebviewWindow)->Result<Option<installer_engine::firmware::FirmwareInfo>,String>{
@@ -275,7 +284,7 @@ fn main() {
     let _instance = network::instance_lock().expect("Another installer is running or the recovery directory is inaccessible");
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, stock_boot_open, boot_recheck, sysupgrade_export, diagnostics_save, local_factory_prepare, recovery_pilot_test, stock_prepare_auto])
+        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, stock_boot_open, boot_recheck, boot_recheck_local_peer, sysupgrade_export, diagnostics_save, local_factory_prepare, recovery_pilot_test, stock_prepare_auto])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]

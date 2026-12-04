@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.0.7
+
+### Fixed
+- Remove the duplicate native second-stage report definition.
+- Verify the exact installation status API independently of the login HTML; require two stable direct-route observations before accepting an image.
+- Distinguish post-boot route, peer MAC and HTTP failures in local diagnostics.
+- Allow explicit read-only LAN MAC confirmation for local AX3000SM trial images only, without changing recovery transfer authorization.
+
+### Improved
+- Reuse macOS administrator authentication across the journaled bootloader installation and network restoration steps.
+- Explain when the second-stage Sysupgrade is required or unnecessary, and that persistent storage does not guarantee a reset.
+
+### Tests
+- Cover a single second-stage report definition, fixed recovery commands, cross-thread authorization reuse, expiration and cleanup.
+- Cover chunked schema 4 responses, route and peer checks, stable identity, and diagnostic redaction.
+
 ## 1.0.6
 
 ### Improved

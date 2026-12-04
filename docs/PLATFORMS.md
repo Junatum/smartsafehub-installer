@@ -23,6 +23,8 @@ First verify temporary IP application/restoration and ARP discovery in the defau
 
 Do not launch the app with `sudo`. macOS authorization is requested only for IP addition/removal and existing dynamic ARP cache deletion. Canceling authentication fails that command; retain/check recovery state. Restore using the same account. If macOS requests local network access, allow it only for a trusted local build. Do not bypass organizational policies or Gatekeeper. Official .app/DMG packaging, notarization and signing remain outside the current build scope.
 
+Ordinary bootloader installation and transfer share a journal-bound AppleScript authorization worker across temporary `192.168.0.100` alias setup, validated alias repair, scoped ARP refresh and final alias removal. The worker is bound to the selected wired adapter and fixed recovery addresses, survives separate native UI calls, and is closed after restoration or rollback. macOS controls the roughly five-minute authorization window; slower physical steps may still require another prompt. A known-idle worker is replaced before its finite lifetime ends; an ambiguous command is never replayed, and the authorization marker and recovery journal are retained. No password is saved, and firmware verification and transfer remain unprivileged.
+
 The non-destructive automatic Failsafe pilot reuses one macOS AppleScript authorization session for its fixed 192.168.1.100 alias addition, optional scoped ARP refresh, and alias removal. The router password is separate and is never used for macOS authorization. macOS normally caches authentication within one script for five minutes; system policy or expiration may require another prompt. The manual Failsafe recovery workflow is unchanged. Ordinary bootloader discovery can re-add a missing journaled alias once after RESET. The existing per-command authorization marker and network journal remain in effect; if a prompt or worker is interrupted, cancel any outstanding prompt and follow the recovery procedure below. Do not run the GUI as root.
 
 ## Linux (Ubuntu 24.04 x64 first; other distributions unverified)
@@ -50,7 +52,7 @@ Actual transfer is supported in the default build. Do not run the GUI as sudo/ro
 | Restoration | Remove only the exact IPv4 alias | Remove only the exact IPv4 address |
 | Original DHCP, static IP, DNS, gateway | Not directly modified | Not directly modified |
 | Recovery candidate | Validate interface/route, refresh dynamic ARP and induce ARP with ping | Same, via iproute2 neighbor |
-| Post-boot discovery | Single directly connected route from original 192.168.1.x address and same MAC | Same |
+| Post-boot discovery | Single directly connected route from restored 192.168.1.x address and same MAC; explicit LAN MAC recheck only for AX3000SM local trial images | Same |
 
 Reject addresses overlapping 192.168.0.0/24 on other adapters. Download firmware first, then disconnect Wi-Fi/VPN and other LAN connections. macOS may add a same-subnet alias only when it differs from the selected Ethernet's existing /24 address. Do not modify an existing 192.168.0.100. On Linux, deleting a primary address can remove secondary addresses, so reject an existing recovery-subnet address even on the selected LAN. Stop automatic removal if another address appears on that subnet during Linux installation. The app cannot prevent lease renewal or OS routing changes. Adding an alias may temporarily interrupt communications.
 
@@ -70,7 +72,7 @@ Full CI builds Windows, macOS ARM64 (`macos-15`), Intel (`macos-15-intel`) and U
 
 1. In the default build, verify wired adapter enumeration, authorization cancellation, DHCP/static alias addition and restoration, normal close and recovery after USB disconnection.
 2. Obtain spare equipment and OEM recovery methods, then follow [Hardware test procedure](HARDWARE-TEST.md) for actual transfer in the same default build.
-3. Final ACK is not completion. Wait 120 seconds, restore networking, check the same MAC and web shell, then verify actual model/release (schema 2 when supported, manual otherwise).
+3. Final ACK is not completion. Wait 120 seconds, restore networking, check the direct route and same peer before and after each probe. Verify the actual model/build independently of login HTML with two consistent observations (schema 4 for storage; bounded legacy fallback on HTTP 400). A local AX3000SM trial may explicitly confirm a changed LAN MAC, but never a different route or image identity.
 4. Stop on authorization, address, ARP, route or TFTP errors. Do not automatically retransmit. Keep router power connected.
 
 Successful AX3000SM installation and RESET timer operation on macOS were reported during pre-public development (November 29, 2026). Linux, other combinations and restoration after failure still require verification. References: [macOS ifconfig](https://man.freebsd.org/cgi/man.cgi?query=ifconfig&manpath=macOS+26.7), [macOS arp](https://manp.gs/mac/8/arp), [Linux ip-address](https://man7.org/linux/man-pages/man8/ip-address.8.html), [polkit pkexec](https://man.archlinux.org/man/pkexec.1.en).

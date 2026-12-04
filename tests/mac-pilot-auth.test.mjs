@@ -7,7 +7,7 @@ const unix=read('src-tauri/src/unix_network.rs');
 const network=read('src-tauri/src/network.rs');
 const main=read('src-tauri/src/main.rs');
 
-test('macOS 자동 복구 시험만 단일 AppleScript 인증 세션을 재사용한다',()=>{
+test('macOS 자동 복구 시험은 별도의 단일 AppleScript 인증 세션을 유지한다',()=>{
  const pilot=main.slice(main.indexOf('async fn recovery_pilot_test'),main.indexOf('async fn failsafe_window_hint'));
  assert.match(pilot,/network::with_failsafe_pilot\(&request/);
  const manual=main.slice(main.indexOf('async fn stock_verify_failsafe'),main.indexOf('async fn recovery_pilot_test'));
@@ -55,4 +55,22 @@ test('macOS 권한 요청이 불명확하면 복구 기록을 유지하고 임�
  assert.match(auth,/else \{let _=std::thread::spawn\(move \|\| \{let _=child\.wait\(\);\}\);\}/);
  assert.match(unix,/check_auth_marker\(\)\?;\s*let Some\(j\)=journal/);
  assert.match(network,/finish_recovery\(\|\| \{\s*let \(source,peer_mac\)=failsafe_target/);
+});
+
+
+test('일반 macOS 설치는 journal과 동일한 어댑터에서 인증 세션을 여러 단계에 재사용한다',()=>{
+ const apply=unix.slice(unix.indexOf('"apply"|"failsafe_apply"=>{'),unix.indexOf('"probe"|"probe_wait"|"failsafe_probe"'));
+ assert.ok(apply.indexOf('save(&Journal')<apply.indexOf('begin_recovery(&n.name)'));
+ assert.ok(apply.indexOf('begin_recovery(&n.name)')<apply.indexOf('alias(&n.name,true,local)'));
+ assert.match(apply,/if !failsafe \{crate::mac_pilot_auth::begin_recovery/);
+ assert.match(auth,/static RECOVERY: Mutex<Option<RecoveryScope>> = Mutex::new\(None\)/);
+ assert.match(auth,/scope.name!=journal_name/);
+ assert.match(auth,/action_for\(exe,args,&scope.name,true\).ok_or\(ERROR\)/);
+ assert.match(auth,/if self.in_flight \{return Err/);
+ assert.match(auth,/if !broker.recovery_reusable\(\)\? \{drop\(scope.broker.take\(\)\);\}/);
+ assert.match(auth,/scope.broker.is_none\(\)\{scope.broker=Some\(Broker::start\(&scope.name,&recovery_script\(\)\)\?\);\}/);
+ assert.match(unix,/if crate::mac_pilot_auth::recovery_active\(\)\? \{[\s\S]*?if j.failsafe \{return Err[\s\S]*?with_auth_marker\(\|\|crate::mac_pilot_auth::run_recovery\(exe,args,&j.name\)\)/);
+ assert.match(unix,/let result=restore_inner\(\);[\s\S]*?mac_pilot_auth::end_recovery\(\);\s*result/);
+ assert.match(auth,/Ok\(value\) if value=="SSHUB_AUTH_UNKNOWN"=>\{drop\(scope.broker.take\(\)\);Err/);
+ assert.match(auth,/ownerPid/);
 });

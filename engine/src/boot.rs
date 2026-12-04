@@ -78,32 +78,52 @@ fn identity_observation(body: &[u8], model: &str, build_id: &str) -> IdentityObs
     let identity = if info.device_code == model && info.build_id == build_id { "match" } else { "mismatch" };
     IdentityObservation { identity, storage: if identity=="match" {storage} else {"unknown"} }
 }
-pub fn probe_identity(source: Ipv4Addr, model: &str, build_id: &str) -> IdentityObservation {
-    if source == TARGET || source.octets()[..3] != TARGET.octets()[..3] || matches!(source.octets()[3], 0 | 255) { return IdentityObservation::UNAVAILABLE; }
+/// Bounded diagnostic categories, never raw URLs, response bodies or addresses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IdentityProbe { pub observation: IdentityObservation, pub diagnostic: &'static str }
+impl IdentityProbe {
+    pub fn failed(diagnostic: &'static str) -> Self { Self { observation: IdentityObservation::UNAVAILABLE, diagnostic } }
+}
+pub fn probe_identity(source: Ipv4Addr, model: &str, build_id: &str) -> IdentityProbe {
+    if source == TARGET || source.octets()[..3] != TARGET.octets()[..3] || matches!(source.octets()[3], 0 | 255) { return IdentityProbe::failed("boot_http_source"); }
     let Ok(client) = Client::builder().no_proxy().redirect(Policy::none())
-        .local_address(std::net::IpAddr::V4(source)).connect_timeout(Duration::from_secs(2)).timeout(Duration::from_secs(3)).build() else { return IdentityObservation::UNAVAILABLE; };
+        .local_address(std::net::IpAddr::V4(source)).connect_timeout(Duration::from_secs(2)).timeout(Duration::from_secs(3)).build() else { return IdentityProbe::failed("boot_http_client"); };
     probe_identity_http(&client, IDENTITY_URL, model, build_id)
 }
-fn probe_identity_http(client: &Client, url: &str, model: &str, build_id: &str) -> IdentityObservation {
-    // uhttpd does not export arbitrary custom headers to CGI. Only an explicit
-    // 400 permits a bounded fallback for older identity-only firmware.
+fn transport_failure(error: reqwest::Error) -> IdentityProbe {
+    IdentityProbe::failed(if error.is_timeout() { "boot_http_timeout" } else if error.is_connect() { "boot_http_connect" } else { "boot_http_transport" })
+}
+fn probe_identity_http(client: &Client, url: &str, model: &str, build_id: &str) -> IdentityProbe {
+    // Only HTTP 400 permits legacy fallback. Never follow redirects or accept
+    // arbitrary endpoints, and let reqwest decode HTTP chunk framing.
     let request = |schema: Option<&str>| {
         let request = client.get(url).header("Accept-Encoding", "identity").header("Cache-Control", "no-cache");
         match schema { Some(value) => request.query(&[("schema", value)]), None => request }.send()
     };
-    let Ok(mut response) = request(Some("4")) else { return IdentityObservation::UNAVAILABLE; };
+    let mut response = match request(Some("4")) { Ok(r)=>r, Err(e)=>return transport_failure(e) };
     if response.status() == reqwest::StatusCode::BAD_REQUEST {
-        let Ok(legacy) = request(Some("3")) else { return IdentityObservation::UNAVAILABLE; };
-        response = legacy;
+        response = match request(Some("3")) { Ok(r)=>r, Err(e)=>return transport_failure(e) };
         if response.status() == reqwest::StatusCode::BAD_REQUEST {
-            let Ok(legacy) = request(None) else { return IdentityObservation::UNAVAILABLE; };
-            response = legacy;
+            response = match request(None) { Ok(r)=>r, Err(e)=>return transport_failure(e) };
         }
     }
-    if response.status()!=reqwest::StatusCode::OK || !response.headers().get("content-type").and_then(|v|v.to_str().ok()).is_some_and(|v|v.split(';').next().is_some_and(|s|s.trim().eq_ignore_ascii_case("application/json"))) || response.headers().get("content-encoding").is_some_and(|v|v.as_bytes()!=b"identity") || response.content_length().is_some_and(|n|n>MAX_IDENTITY as u64) { return IdentityObservation::UNAVAILABLE; }
+    match response.status().as_u16() {
+        200 => {}, 300..=399 => return IdentityProbe::failed("boot_http_redirect"),
+        401|403 => return IdentityProbe::failed("boot_http_forbidden"),
+        404|410 => return IdentityProbe::failed("boot_http_missing"),
+        503 => return IdentityProbe::failed("boot_http_unavailable"),
+        _ => return IdentityProbe::failed("boot_http_status"),
+    }
+    if !response.headers().get("content-type").and_then(|v|v.to_str().ok()).is_some_and(|v|v.split(';').next().is_some_and(|s|s.trim().eq_ignore_ascii_case("application/json"))) || response.headers().get("content-encoding").is_some_and(|v|v.as_bytes()!=b"identity") || response.content_length().is_some_and(|n|n>MAX_IDENTITY as u64) { return IdentityProbe::failed("boot_http_format"); }
     let mut body=Vec::new();
-    if response.take(MAX_IDENTITY as u64+1).read_to_end(&mut body).is_err(){return IdentityObservation::UNAVAILABLE;}
-    identity_observation(&body,model,build_id)
+    if response.take(MAX_IDENTITY as u64+1).read_to_end(&mut body).is_err(){return IdentityProbe::failed("boot_http_body");}
+    let observation=identity_observation(&body,model,build_id);
+    let diagnostic=if observation.identity=="unavailable" {"boot_http_json"} else {
+        match serde_json::from_slice::<serde_json::Value>(&body).ok().and_then(|v|v.get("schema").and_then(|s|s.as_u64())) {
+            Some(4)=>"boot_http_schema4", Some(3)=>"boot_http_schema3", _=>"boot_http_schema2",
+        }
+    };
+    IdentityProbe { observation, diagnostic }
 }
 // The HTTP response is an isolated-LAN bootstrap observation, not attestation.
 // Credentials are never sent here. The caller pins the key before SSH password auth.
@@ -201,7 +221,14 @@ mod tests {
                 for forbidden in ["x-smartsafehub-", "\r\nauthorization:", "\r\ncookie:"] {
                     assert!(!lower.contains(forbidden));
                 }
-                write!(stream, "HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+                let mut wire=format!("HTTP/1.1 {status} Test\r\nContent-Type: application/json; charset=utf-8\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n").into_bytes();
+                for chunk in body.as_bytes().chunks(17) {
+                    write!(wire, "{:x}\r\n", chunk.len()).unwrap();
+                    wire.extend_from_slice(chunk);
+                    wire.extend_from_slice(b"\r\n");
+                }
+                wire.extend_from_slice(b"0\r\n\r\n");
+                stream.write_all(&wire).unwrap();
             }
         });
         (url, worker)
@@ -221,12 +248,23 @@ mod tests {
             (vec![("/cgi-bin/probe?schema=4", 200, v2.into())], "unknown"),
         ] {
             let (url, worker) = http_fixture(responses);
-            assert_eq!(probe_identity_http(&fixture_client(), &url, "iptime-ax3000sm", "build-1"), IdentityObservation {identity:"match",storage:expected});
+            assert_eq!(probe_identity_http(&fixture_client(), &url, "iptime-ax3000sm", "build-1").observation, IdentityObservation {identity:"match",storage:expected});
             worker.join().unwrap();
         }
         let (url, worker) = http_fixture(vec![("/cgi-bin/probe?schema=4", 403, bad.into())]);
-        assert_eq!(probe_identity_http(&fixture_client(), &url, "iptime-ax3000sm", "build-1"), IdentityObservation::UNAVAILABLE);
+        assert_eq!(probe_identity_http(&fixture_client(), &url, "iptime-ax3000sm", "build-1").observation, IdentityObservation::UNAVAILABLE);
         worker.join().unwrap();
+    }
+    #[test] fn chunked_schema_four_and_http_failures_are_distinguishable() {
+        let body=r#"{"schema":4,"device_code":"iptime-ax3000sm","build_id":"20261204T124838Z-252b729f6060","storage":"persistent"}"#;
+        for (status, data, expected) in [(200,body,"boot_http_schema4"),(200,"{}","boot_http_json"),(403,"{}","boot_http_forbidden"),(302,"{}","boot_http_redirect"),(503,"{}","boot_http_unavailable")] {
+            let (url,worker)=http_fixture(vec![("/cgi-bin/probe?schema=4",status,data.into())]);
+            let result=probe_identity_http(&fixture_client(),&url,"iptime-ax3000sm","20261204T124838Z-252b729f6060");
+            assert_eq!(result.diagnostic,expected);
+            assert_eq!(result.observation.identity,if expected=="boot_http_schema4" {"match"} else {"unavailable"});
+            if expected=="boot_http_schema4" {assert_eq!(result.observation.storage,"persistent");}
+            worker.join().unwrap();
+        }
     }
     #[test] fn recovery_key_http_uses_explicit_query_and_rejects_forbidden() {
         let pin = format!("AAAAC3NzaC1lZDI1NTE5AAAAI{}", "A".repeat(43));

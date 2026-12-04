@@ -22,7 +22,7 @@ test('post-ACK processing stays inside network operation and restores before pro
  assert.ok(n.indexOf('check_session(req)?',n.indexOf('pub fn with_recovery'))<n.indexOf('finish_recovery(||',n.indexOf('pub fn with_recovery')));
  assert.ok(b.indexOf('boot::SETTLE')<b.indexOf('session.restore()'));
  assert.ok(b.indexOf('session.restore()')<b.indexOf('session.boot_source(mac)'));
- assert.match(b,/consecutive>=2/);assert.match(b,/s==source/);assert.match(n,/OPERATION\.try_lock\(\)/);
+ assert.match(b,/last.source==current.source/);assert.match(b,/if source\(\)\?!=first/);assert.match(n,/OPERATION\.try_lock\(\)/);
 });
 test('postboot HTTP observation uses fixed bounded local URL; no redirect or proxy',()=>{
  const b=read('engine/src/boot.rs');
@@ -44,12 +44,11 @@ test('웹 확인은 고정된 두 경로만 사용하고 재확인은 펌웨어�
  const engine=read('engine/src/boot.rs'), boot=read('src-tauri/src/boot.rs'), main=read('src-tauri/src/main.rs');
  assert.match(engine,/probe_url\(&client, SHELL_URL\)/);assert.match(engine,/probe_url\(&client, URL\)/);
  assert.match(engine,/Policy::none\(\)/);
- const retry=boot.slice(boot.indexOf('pub fn recheck()'),boot.indexOf('pub fn open()'));
- assert.equal((retry.match(/network::check_boot_target\(/g)||[]).length,2);
- assert.match(retry,/report.observation="shell_ready"/);
+ const retry=boot.slice(boot.indexOf('fn recheck_context('),boot.indexOf('fn valid_runtime_mac('));
+ assert.match(retry,/network::with_boot_source/);assert.match(retry,/for attempt in 0\.\.2/);assert.match(retry,/observe\(/);
  assert.doesNotMatch(retry,/session\.restore|network::apply|recovery::transfer|firmware::/);
  assert.match(main,/async fn boot_recheck\(\)/);
- assert.match(boot,/remember\(request,mac,&report\);\s*report/);
+ assert.match(boot,/remember\(request,mac,&report,local_factory\);\s*report/);
 });
 test('자동 웹 확인 실패 후 재확인 안내와 최종 WAN 연결 안내가 표시된다',()=>{
  const ui=read('src/main.tsx');
@@ -89,11 +88,11 @@ test('router website shortcut is available after ACK and restoration on both rea
 test('manual browser navigation preserves strict automatic verification and fixed native URL',()=>{
  const boot=read('src-tauri/src/boot.rs'), n=read('src-tauri/src/network.rs'), main=read('src-tauri/src/main.rs');
  const open=boot.slice(boot.indexOf('pub fn open()'),boot.indexOf('#[cfg(test)]'));
- assert.match(open,/context.report.observation == "shell_ready"[\s\S]*network::check_boot_target\(&context.request,&context.mac\)\?[\s\S]*network::check_manual_browser_target\(&context.request\)\?/);
+ assert.match(open,/matches!\(context.report.observation,"shell_ready"\|"identity_ready"\)[\s\S]*network::check_boot_target\(&context.request,&context.mac\)\?[\s\S]*network::check_manual_browser_target\(&context.request\)\?/);
  assert.match(open,/if !safe/);assert.equal((open.match(/\.arg\(boot::URL\)/g)||[]).length,2);
  assert.doesNotMatch(open,/remember\(|report\.identity\s*=|network::apply|recovery::transfer|firmware::/);
  assert.match(main,/async fn boot_open\(\)/);
- const guard=n.slice(n.indexOf('pub fn check_manual_browser_target'),n.indexOf('pub fn check_boot_identity'));
+ const guard=n.slice(n.indexOf('pub fn check_manual_browser_target'),n.indexOf('pub fn check_stock_browser_target'));
  assert.match(guard,/OPERATION.try_lock\(\)/);assert.match(guard,/CLOSING.load/);assert.match(guard,/backend\("boot",Some\(req\)\)/);assert.match(guard,/!s.pending && s.supported && s.elevated && s.peer_mac.is_some\(\)/);
  assert.match(guard,/s.boot_source/);assert.doesNotMatch(guard,/network::apply|recovery::transfer|installer_engine::boot::probe/);
 });

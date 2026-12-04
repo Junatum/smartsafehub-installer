@@ -179,6 +179,12 @@ fn privileged(exe:&str,args:&[&str])->Result<(),String> {
             let result=with_auth_marker(||crate::mac_pilot_auth::run(exe,args))?;
             return mac_auth_result(true,&result);
         }
+        if crate::mac_pilot_auth::recovery_active()? {
+            let j=journal()?.ok_or("임시 IP 복구 기록이 없습니다.")?;
+            if j.failsafe {return Err(err("복구 인증 세션이 일치하지 않습니다."));}
+            let result=with_auth_marker(||crate::mac_pilot_auth::run_recovery(exe,args,&j.name))?;
+            return mac_auth_result(true,&result);
+        }
         // Quoted fixed tokens only. A fixed shell suffix reports the actual command exit
         // separately from authorization; never return raw stderr or user/network data.
         const SCRIPT:&str=r#"on run argv
@@ -297,6 +303,12 @@ fn check_alias_not_dhcp(n:&Nic,local:Ipv4Addr)->Result<(),String>{
     Ok(())
 }
 fn restore()->Result<(),String>{
+    let result=restore_inner();
+    #[cfg(target_os="macos")]
+    crate::mac_pilot_auth::end_recovery();
+    result
+}
+fn restore_inner()->Result<(),String>{
     check_auth_marker()?;
     let Some(j)=journal()? else{return Ok(())};
     let all=nics()?; let n=selected(&all,&j.request)?;
@@ -548,7 +560,12 @@ pub fn backend(op:&str,req:Option<&Request>)->Result<Status,String>{
             #[cfg(target_os="macos")]
             check_alias_not_dhcp(n,local)?;
             save(&Journal{schema:1,request:r.clone(),name:n.name.clone(),original:n.addresses.clone(),failsafe})?;
-            let changed=alias(&n.name,true,local).and_then(|_|{let all=nics()?;let n=selected(&all,r)?;if !local_alias_for(n,local)?||all.iter().filter(|x|x.name!=n.name).any(|x|x.addresses.iter().any(|a|overlaps(a,local)))||!route_ok(n,local,remote)?{return Err(err("임시 IP 또는 경로 검증 실패"));}Ok(())});
+            let start=(||->Result<(),String>{
+                #[cfg(target_os="macos")]
+                if !failsafe {crate::mac_pilot_auth::begin_recovery(&n.name)?;}
+                Ok(())
+            })();
+            let changed=start.and_then(|_|alias(&n.name,true,local)).and_then(|_|{let all=nics()?;let n=selected(&all,r)?;if !local_alias_for(n,local)?||all.iter().filter(|x|x.name!=n.name).any(|x|x.addresses.iter().any(|a|overlaps(a,local)))||!route_ok(n,local,remote)?{return Err(err("임시 IP 또는 경로 검증 실패"));}Ok(())});
             if let Err(e)=changed{if restore().is_err(){return Err(format!("{e} 복구 기록을 유지했습니다. 기존 설정 복원을 실행하세요."));}return Err(e);}s.pending=true;
         },
         "probe"|"probe_wait"|"failsafe_probe"|"failsafe_verify"=>{

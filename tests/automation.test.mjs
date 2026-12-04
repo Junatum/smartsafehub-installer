@@ -33,7 +33,7 @@ test('자동 설치 결과는 정확히 일치하고 복원된 경우만 인정�
  assert.equal(canConfirmInstallation({...report,identity:'unavailable'},net,report.expectedModel,report.expectedVersion,true),false);
  assert.ok(installationProgress({acknowledged:100,total:100},{stage:'checking',remaining:0},'acked',{...report,identity:'mismatch'},net).percent<100);
  const network=read('src-tauri/src/network.rs');
- assert.match(network,/boot_source\(req,mac\)\?!=Some\(source\)/);
+ assert.match(network,/checked_boot_source\(&s,expected_mac\)/);assert.match(read('src-tauri/src/boot.rs'),/if source\(\)\?!=first/);
 });
 test('진단 정보는 고정 이벤트와 제한된 상대 시간만 저장한다',()=>{
  let events=[];events=addDiagnostic(events,'firmware_start',1.5);events=addDiagnostic(events,'firmware_start',2);
@@ -55,7 +55,7 @@ test('설치 확인은 제품 버전 대신 검증된 매니페스트 빌드 ID�
  const engine=read('engine/src/boot.rs'),firmware=read('engine/src/firmware.rs'),boot=read('src-tauri/src/boot.rs'),network=read('src-tauri/src/network.rs');
  assert.match(engine,/192\.168\.1\.1\/cgi-bin\/smartsafehub-install-status/);assert.match(engine,/info.schema != 2/);
  assert.match(firmware,/build_id: m.build_id.clone\(\)/);assert.match(boot,/expected_build_id:info.build_id.clone\(\)/);
- assert.match(boot,/probe_identity\(source,&request.model,&info.build_id\)/);assert.match(boot,/&report.expected_build_id/);assert.match(network,/probe_identity\(source,&req.model,build_id\)/);
+ assert.match(boot,/observe\(&request.model,&info.build_id,/);assert.match(boot,/&report.expected_build_id/);assert.match(boot,/identity\(first,model,build\)/);assert.match(network,/with_boot_source/);
 });
 
 test('diagnostic export uses the native Downloads directory and shows only the filename',()=>{

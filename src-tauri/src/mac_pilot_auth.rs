@@ -1,20 +1,23 @@
-//! macOS pilot-only authorization session. Keep one AppleScript invocation alive
+//! macOS journal-bound authorization sessions. Keep one AppleScript invocation alive
 //! across the already journaled, fixed network operations; AppleScript normally
 //! caches its authorization for five minutes within a single script invocation.
 //! The GUI and the IPC file operations remain unprivileged. No router password,
 //! arbitrary command string, or user-supplied command argument enters this worker.
-use std::{cell::RefCell, fs, io::{Read, Write}, os::unix::fs::{DirBuilderExt, OpenOptionsExt}, path::PathBuf, process::{Child, Command, Stdio}, time::{Duration, Instant}};
+use std::{cell::RefCell, fs, io::{Read, Write}, os::unix::fs::{DirBuilderExt, OpenOptionsExt}, path::PathBuf, process::{Child, Command, Stdio}, sync::Mutex, time::{Duration, Instant}};
 
 const ERROR: &str = "macOS 관리자 권한 세션 결과를 확인하지 못했습니다.";
 const AUTH_TIMEOUT: Duration = Duration::from_secs(120);
+// Rotate only a known-idle worker before the finite AppleScript loop can end.
+const RECOVERY_WORKER_AGE: Duration = Duration::from_secs(570);
 const SCRIPT: &str = r#"on run argv
 set workDir to item 1 of argv
 set nic to quoted form of (item 2 of argv)
 set dirArg to quoted form of workDir
+set ownerPid to quoted form of (item 3 of argv)
 set seq to 1
 repeat 600 times
     set req to quoted form of (workDir & "/request-" & seq)
-    set verb to do shell script "if [ ! -d " & dirArg & " ]; then printf quit; elif [ -f " & req & " ]; then /bin/cat " & req & "; fi"
+    set verb to do shell script "if ! /bin/kill -0 " & ownerPid & " 2>/dev/null || [ ! -d " & dirArg & " ]; then printf quit; elif [ -f " & req & " ]; then /bin/cat " & req & "; fi"
     if verb is "quit" then return
     if verb is not "" then
         if verb is "add" then
@@ -58,18 +61,22 @@ impl Action {
 fn valid_interface(name: &str) -> bool {
     name.len()<16 && name.strip_prefix("en").is_some_and(|n|!n.is_empty() && n.bytes().all(|b|b.is_ascii_digit()))
 }
-fn action(exe: &str, args: &[&str], name: &str) -> Option<Action> {
+fn action_for(exe: &str, args: &[&str], name: &str, recovery: bool) -> Option<Action> {
     if !valid_interface(name) {return None;}
+    let (local,peer)=if recovery {("192.168.0.100","192.168.0.1")} else {("192.168.1.100","192.168.1.1")};
     match (exe,args) {
-        ("/sbin/ifconfig",[n,"inet","192.168.1.100","netmask","255.255.255.0","alias"]) if *n==name => Some(Action::Add),
-        ("/sbin/ifconfig",[n,"inet","192.168.1.100","-alias"]) if *n==name => Some(Action::Remove),
-        ("/usr/sbin/arp",["-d","192.168.1.1"]) => Some(Action::Arp),
-        ("/usr/sbin/arp",["-d","192.168.1.1","ifscope",n]) if *n==name => Some(Action::ArpScoped),
+        ("/sbin/ifconfig",[n,"inet",ip,"netmask","255.255.255.0","alias"]) if *n==name && *ip==local => Some(Action::Add),
+        ("/sbin/ifconfig",[n,"inet",ip,"-alias"]) if *n==name && *ip==local => Some(Action::Remove),
+        ("/usr/sbin/arp",["-d",ip]) if *ip==peer => Some(Action::Arp),
+        ("/usr/sbin/arp",["-d",ip,"ifscope",n]) if *ip==peer && *n==name => Some(Action::ArpScoped),
         _=>None,
     }
 }
+fn action(exe: &str, args: &[&str], name: &str) -> Option<Action> {action_for(exe,args,name,false)}
+// Only the two compiled-in addresses differ. No caller-supplied script or address.
+fn recovery_script()->String {SCRIPT.replace("192.168.1.100","192.168.0.100").replace("192.168.1.1","192.168.0.1").replace("repeat 600 times","repeat 1200 times")}
 
-struct Broker { dir: PathBuf, child: Option<Child>, name: String, seq: u32, in_flight: bool }
+struct Broker { dir: PathBuf, child: Option<Child>, name: String, seq: u32, in_flight: bool, started: Instant }
 impl Broker {
     fn new(name: &str) -> Result<Self,String> {Self::start(name,SCRIPT)}
     // The production caller always supplies the compiled-in script. Tests can
@@ -80,13 +87,17 @@ impl Broker {
         let suffix=random.iter().map(|b|format!("{b:02x}")).collect::<Vec<_>>().join("");
         let dir=std::env::temp_dir().join(format!("ssh-pilot-auth-{suffix}"));
         fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|_|ERROR.to_string())?;
-        let child=Command::new("/usr/bin/osascript").args(["-e",script,"--"]).arg(&dir).arg(name)
+        let child=Command::new("/usr/bin/osascript").args(["-e",script,"--"]).arg(&dir).arg(name).arg(std::process::id().to_string())
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
             .env("LC_ALL","C").env_remove("LD_PRELOAD").env_remove("DYLD_INSERT_LIBRARIES").spawn();
         match child {
-            Ok(child)=>Ok(Self{dir,child:Some(child),name:name.into(),seq:1,in_flight:false}),
+            Ok(child)=>Ok(Self{dir,child:Some(child),name:name.into(),seq:1,in_flight:false,started:Instant::now()}),
             Err(_)=>{let _=fs::remove_dir(&dir);Err(ERROR.into())}
         }
+    }
+    fn recovery_reusable(&mut self)->Result<bool,String>{
+        if self.in_flight {return Err(ERROR.into());}
+        Ok(self.started.elapsed()<RECOVERY_WORKER_AGE && self.child.as_mut().ok_or(ERROR)?.try_wait().map_err(|_|ERROR.to_string())?.is_none())
     }
     fn call(&mut self, action: Action) -> Result<String,String> {
         if self.in_flight {return Err(ERROR.into());}
@@ -165,6 +176,45 @@ pub fn run(exe:&str,args:&[&str])->Result<String,String> {
     })
 }
 
+// Ordinary bootloader setup, discovery, transfer and restoration arrive on
+// different spawn_blocking threads. The existing OPERATION lock serializes them;
+// this process-wide slot is owned by one journaled adapter, not a thread or the UI.
+struct RecoveryScope { name: String, broker: Option<Broker> }
+static RECOVERY: Mutex<Option<RecoveryScope>> = Mutex::new(None);
+pub fn begin_recovery(name:&str)->Result<(),String>{
+    if !valid_interface(name) {return Err(ERROR.into());}
+    let mut slot=RECOVERY.lock().map_err(|_|ERROR.to_string())?;
+    if slot.is_some() {return Err(ERROR.into());}
+    *slot=Some(RecoveryScope{name:name.into(),broker:None});
+    Ok(())
+}
+pub fn recovery_active()->Result<bool,String>{Ok(RECOVERY.lock().map_err(|_|ERROR.to_string())?.is_some())}
+pub fn end_recovery(){
+    // Drop also on failed restoration. Any in-flight command retains its marker.
+    let mut slot=RECOVERY.lock().unwrap_or_else(|e|e.into_inner());
+    drop(slot.take());
+}
+pub fn run_recovery(exe:&str,args:&[&str],journal_name:&str)->Result<String,String>{
+    let mut slot=RECOVERY.lock().map_err(|_|ERROR.to_string())?;
+    let scope=slot.as_mut().ok_or(ERROR)?;
+    if scope.name!=journal_name {return Err(ERROR.into());}
+    let action=action_for(exe,args,&scope.name,true).ok_or(ERROR)?;
+    // A missing alias may be re-added only by the existing validated probe path.
+    // Replacing an idle, expired worker may require fresh macOS authentication;
+    // a command with an unknown result is NEVER replayed.
+    if let Some(broker)=scope.broker.as_mut(){
+        if !broker.recovery_reusable()? {drop(scope.broker.take());}
+    }
+    if scope.broker.is_none(){scope.broker=Some(Broker::start(&scope.name,&recovery_script())?);}
+    let result=scope.broker.as_mut().ok_or(ERROR)?.call(action);
+    match result {
+        Ok(value) if value=="SSHUB_AUTH_UNKNOWN"=>{drop(scope.broker.take());Err(ERROR.into())},
+        Ok(value) if matches!(value.as_str(),"SSHUB_AUTH_CANCELLED"|"SSHUB_AUTH_FAILED")=>{drop(scope.broker.take());Ok(value)},
+        Err(e)=>{drop(scope.broker.take());Err(e)},
+        other=>other,
+    }
+}
+
 #[cfg(test)] mod tests {
     use super::*;
     #[test] fn scope_allows_only_fixed_pilot_address_and_interface() {
@@ -176,6 +226,62 @@ pub fn run(exe:&str,args:&[&str])->Result<String,String> {
         assert_eq!(action("/usr/sbin/arp",&["-d","192.168.1.1","ifscope","en6"],"en5"),None);
         assert_eq!(action("/bin/sh",&["-c","id"],"en5"),None);
         assert!(!valid_interface("en5;id"));
+    }
+    #[test] fn recovery_actions_are_bound_to_one_bootloader_network() {
+        let check=|exe:&str,args:&[&str]|action_for(exe,args,"en5",true);
+        assert_eq!(check("/sbin/ifconfig",&["en5","inet","192.168.0.100","netmask","255.255.255.0","alias"]),Some(Action::Add));
+        assert_eq!(check("/sbin/ifconfig",&["en5","inet","192.168.0.100","-alias"]),Some(Action::Remove));
+        assert_eq!(check("/usr/sbin/arp",&["-d","192.168.0.1"]),Some(Action::Arp));
+        assert_eq!(check("/usr/sbin/arp",&["-d","192.168.0.1","ifscope","en5"]),Some(Action::ArpScoped));
+        for args in [&["en6","inet","192.168.0.100","-alias"][..],&["en5","inet","192.168.1.100","-alias"][..],&["en5","down"][..]] {assert_eq!(check("/sbin/ifconfig",args),None);}
+        assert_eq!(check("/usr/sbin/arp",&["-d","192.168.0.1","ifscope","en6"]),None);
+        assert_eq!(check("/usr/sbin/arp",&["-d","192.168.1.1"]),None);
+        assert_eq!(check("/bin/sh",&["-c","id"]),None);
+        let script=recovery_script();
+        assert!(!script.contains("192.168.1."));
+        assert!(script.contains("192.168.0.100 netmask 255.255.255.0 alias"));
+        assert!(script.contains("arp -d 192.168.0.1 ifscope"));
+    }
+    #[test] fn recovery_scope_reuses_worker_across_blocking_threads() {
+        struct Cleanup;
+        impl Drop for Cleanup {fn drop(&mut self){end_recovery();}}
+        begin_recovery("en5").unwrap();
+        let _cleanup=Cleanup;
+        assert!(begin_recovery("en6").is_err());
+        let script=recovery_script();
+        let mock=script.replace("set answer to do shell script cmd with administrator privileges", "set answer to \"SSHUB_EXIT_0\"");
+        let broker=Broker::start("en5",&mock).unwrap();
+        let compiled=Command::new("/usr/bin/osacompile").arg("-o").arg(broker.dir.join("check.scpt")).args(["-e",&script]).output().unwrap();
+        assert!(compiled.status.success(),"AppleScript compilation failed: {}",String::from_utf8_lossy(&compiled.stderr));
+        let pid=broker.child.as_ref().unwrap().id();
+        let dir=broker.dir.clone();
+        RECOVERY.lock().unwrap().as_mut().unwrap().broker=Some(broker);
+        assert!(run_recovery("/sbin/ifconfig",&["en6","inet","192.168.0.100","-alias"],"en6").is_err());
+        for (exe,args) in [
+            ("/sbin/ifconfig",&["en5","inet","192.168.0.100","netmask","255.255.255.0","alias"][..]),
+            ("/sbin/ifconfig",&["en5","inet","192.168.0.100","netmask","255.255.255.0","alias"][..]),
+            ("/usr/sbin/arp",&["-d","192.168.0.1","ifscope","en5"][..]),
+            ("/usr/sbin/arp",&["-d","192.168.0.1"][..]),
+            ("/sbin/ifconfig",&["en5","inet","192.168.0.100","-alias"][..]),
+        ] {
+            let result=std::thread::spawn(move ||run_recovery(exe,args,"en5")).join().unwrap().unwrap();
+            assert_eq!(result,"SSHUB_EXIT_0");
+            assert_eq!(RECOVERY.lock().unwrap().as_ref().unwrap().broker.as_ref().unwrap().child.as_ref().unwrap().id(),pid);
+        }
+        assert_eq!(RECOVERY.lock().unwrap().as_ref().unwrap().broker.as_ref().unwrap().seq,6);
+        end_recovery();
+        assert!(!recovery_active().unwrap());
+        assert!(!dir.exists());
+        assert!(run_recovery("/usr/sbin/arp",&["-d","192.168.0.1"],"en5").is_err());
+    }
+    #[test] fn recovery_worker_is_not_reusable_after_expiration_or_ambiguous_request() {
+        let mut broker=Broker::start("en5","on run argv\ndelay 30\nend run").unwrap();
+        broker.started=Instant::now()-RECOVERY_WORKER_AGE;
+        assert!(!broker.recovery_reusable().unwrap());
+        broker.in_flight=true;
+        assert!(broker.recovery_reusable().is_err());
+        // No command was sent in this test; allow Drop to terminate the mock.
+        broker.in_flight=false;
     }
     #[test] fn scope_clears_on_error_and_rejects_nested_session() {
         assert!(!active());

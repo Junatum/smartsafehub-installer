@@ -251,22 +251,44 @@ impl RecoverySession<'_> {
         *ACTIVE.lock().map_err(|_| "설치 세션 잠금 오류".to_string())? = None;
         Ok(())
     }
-    pub fn boot_source(&self, expected_mac: &str) -> Result<Option<std::net::Ipv4Addr>,String> {
+    pub fn boot_source(&self, expected_mac: &str) -> Result<std::net::Ipv4Addr,&'static str> {
         boot_source(self.request,expected_mac)
     }
 }
-fn boot_source(req: &Request, expected_mac: &str) -> Result<Option<std::net::Ipv4Addr>,String> {
-    let s = backend("boot",Some(req))?;
-    if s.pending || !s.supported || !s.elevated || !s.peer_mac.as_deref().is_some_and(|m| m.eq_ignore_ascii_case(expected_mac)) { return Ok(None); }
-    Ok(s.boot_source.and_then(|ip| ip.parse().ok()))
+// The caller holds OPERATION. Never trust a source without the same physical
+// adapter, restored settings, direct route and the expected neighbor MAC.
+fn checked_boot_source(s: &Status, expected_mac: &str) -> Result<std::net::Ipv4Addr,&'static str> {
+    if s.pending { return Err("boot_route_pending"); }
+    if !s.supported || !s.elevated { return Err("boot_route_unavailable"); }
+    let source: std::net::Ipv4Addr = s.boot_source.as_deref().and_then(|ip| ip.parse().ok()).ok_or("boot_route_missing")?;
+    if source.octets()[..3] != [192,168,1] || matches!(source.octets()[3],0|1|255) {return Err("boot_route_missing");}
+    let peer=s.peer_mac.as_deref().ok_or("boot_route_missing")?;
+    if !peer.eq_ignore_ascii_case(expected_mac) {return Err("boot_route_peer_mismatch");}
+    Ok(source)
 }
-/// A second check at browser launch, using the same fixed route and peer.
+fn boot_source(req: &Request, expected_mac: &str) -> Result<std::net::Ipv4Addr,&'static str> {
+    let s = backend("boot",Some(req)).map_err(|_error|{
+        #[cfg(any(target_os="macos",target_os="linux"))]
+        match crate::unix_network::diagnostic_code(&_error) {
+            Some("probe_local_network_denied")=>return "boot_route_permission",
+            Some("probe_arp_lookup_failed")=>return "boot_route_neighbor",
+            Some("probe_ping_failed")=>return "boot_route_ping",
+            _=>{},
+        }
+        "boot_route_error"
+    })?;
+    checked_boot_source(&s,expected_mac)
+}
+/// Keep the same adapter/route/peer checks across the entire read-only probe.
+pub fn with_boot_source<T>(req: &Request, mac: &str, check: impl FnOnce(&mut dyn FnMut()->Result<std::net::Ipv4Addr,&'static str>)->T) -> Result<T,String> {
+    let _guard=OPERATION.try_lock().map_err(|_| "다른 네트워크 작업이 진행 중입니다.".to_string())?;
+    if CLOSING.load(Ordering::SeqCst) { return Err("프로그램 종료 중입니다.".into()); }
+    Ok(check(&mut ||boot_source(req,mac)))
+}
+/// Browser navigation is not installation verification. For the verified path,
+/// still require the same peer and route; the browser may render a new HTML shell.
 pub fn check_boot_target(req: &Request, mac: &str) -> Result<bool,String> {
-    let _guard = OPERATION.try_lock().map_err(|_| "다른 네트워크 작업이 진행 중입니다.".to_string())?;
-    if CLOSING.load(Ordering::SeqCst) { return Ok(false); }
-    let Some(source) = boot_source(req,mac)? else { return Ok(false); };
-    if installer_engine::boot::probe(source) != installer_engine::boot::Evidence::SmartSafeHubShell { return Ok(false); }
-    Ok(boot_source(req,mac)? == Some(source))
+    with_boot_source(req,mac,|source| match source() { Ok(first)=>source()==Ok(first), Err(_)=>false })
 }
 
 /// Manual browser navigation is not installation verification. Require the original
@@ -287,16 +309,6 @@ pub fn check_stock_browser_target(req:&Request)->Result<bool,String>{
     let s=backend("stock_boot",Some(req))?;
     Ok(!s.pending&&s.supported&&s.elevated&&s.peer_mac.is_some()&&s.boot_source.as_deref().and_then(|ip|ip.parse::<std::net::Ipv4Addr>().ok()).is_some())
 }
-/// Read-only identity probe guarded by the same adapter, route and MAC checks.
-pub fn check_boot_identity(req: &Request, mac: &str, build_id: &str) -> Result<installer_engine::boot::IdentityObservation,String> {
-    let _guard=OPERATION.try_lock().map_err(|_| "다른 네트워크 작업이 진행 중입니다.".to_string())?;
-    if CLOSING.load(Ordering::SeqCst) { return Err("프로그램 종료 중입니다.".into()); }
-    let Some(source)=boot_source(req,mac)? else { return Err("공유기 연결 확인 실패".into()); };
-    let identity=installer_engine::boot::probe_identity(source,&req.model,build_id);
-    if boot_source(req,mac)?!=Some(source) {return Err("공유기 연결이 변경되었습니다.".into());}
-    Ok(identity)
-}
-
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub fn close() -> Result<(),String> {
     let _guard = OPERATION.try_lock().map_err(|_| "네트워크 또는 펌웨어 전송이 진행 중입니다. 완료될 때까지 기다려 주세요.".to_string())?;
@@ -363,6 +375,17 @@ fn decode(bytes: &[u8]) -> Result<Status,String> {
 }
 #[cfg(test)]
 mod tests {
+    #[test] fn boot_source_distinguishes_route_and_peer_failures() {
+        let mac="02-11-22-33-44-55";
+        let mut status=Status{pending:false,elevated:true,supported:true,peer_mac:Some(mac.into()),boot_source:Some("192.168.1.100".into())};
+        assert_eq!(checked_boot_source(&status,mac),Ok("192.168.1.100".parse().unwrap()));
+        assert_eq!(checked_boot_source(&status,"02-11-22-33-44-56"),Err("boot_route_peer_mismatch"));
+        status.pending=true; assert_eq!(checked_boot_source(&status,mac),Err("boot_route_pending"));
+        status.pending=false;status.elevated=false;assert_eq!(checked_boot_source(&status,mac),Err("boot_route_unavailable"));
+        status.elevated=true;status.boot_source=None;assert_eq!(checked_boot_source(&status,mac),Err("boot_route_missing"));
+        status.boot_source=Some("192.168.0.100".into());assert_eq!(checked_boot_source(&status,mac),Err("boot_route_missing"));
+    }
+
     use super::*;
     #[test] fn discovery_retries_only_valid_pending_sessions_and_stops_on_error(){
         let status=|peer_mac:Option<String>| Status{pending:true,supported:true,elevated:true,peer_mac,boot_source:None};
