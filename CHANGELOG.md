@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.6
+
+### Improved
+- Start the full ten-second RESET countdown after a one-second safety buffer, for automatic and manual timing.
+- Allow a bounded 30-second read-only recovery inspection and distinguish SSH connection, authentication and command failures without exporting raw SSH logs.
+
+### Tests
+- Cover countdown boundaries, delayed timers and safe inspection diagnostic categories.
+
 ## 1.0.5
 
 ### Fixed

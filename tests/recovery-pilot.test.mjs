@@ -87,3 +87,17 @@ test('new OEM recovery cannot display or reuse stale bootloader discovery and pr
  assert.doesNotMatch(retry,/invoke\(|setStockPrepared|setFailsafeVerified\(true\)/);
  assert.match(app,/onClick=\{\(\)=>resetKeyFailure\(true\)\}/);
 });
+
+test('복원 공간 검사 오류는 제한된 진단 코드만 기록하며 자동 재시도를 허용하지 않는다',async()=>{
+ const {recoveryInspectFailure,canResetRecoveryKeyFailure,diagnosticCodes}=await import('../src/diagnostics.ts');
+ for(const kind of ['CONNECT','AUTH','COMMAND','REMOTE']){
+  const message=`[RECOVERY_INSPECT_${kind}] private detail`;
+  const code=`pilot_inspect_${kind.toLowerCase()}`;
+  assert.equal(recoveryInspectFailure(message),code);
+  assert.ok(diagnosticCodes.includes(code));
+  assert.equal(canResetRecoveryKeyFailure(message+' 기존 PC 네트워크 설정을 자동 복원했습니다.'),false);
+  assert.ok(read('src-tauri/src/diagnostics.rs').includes(`PilotInspect${kind[0]}${kind.slice(1).toLowerCase()}`));
+ }
+ assert.equal(recoveryInspectFailure('[RECOVERY_INSPECT_SECRET]'),null);
+ assert.equal(recoveryInspectFailure('prefix [RECOVERY_INSPECT_AUTH]'),null);
+});

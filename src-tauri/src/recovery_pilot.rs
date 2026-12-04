@@ -1,5 +1,5 @@
 //! Pinned AX3000SM SSH transport, with separate pilot and opt-in ROM restore sessions.
-use std::{fs, io::{Read, Write}, net::{TcpListener, TcpStream}, path::PathBuf, process::{Command, Stdio, ExitStatus}, time::{Duration, Instant}};
+use std::{fs, io::{BufRead, BufReader, Read, Write}, net::{TcpListener, TcpStream}, path::PathBuf, process::{Command, Stdio, ExitStatus}, sync::{Arc, atomic::{AtomicU8, Ordering}}, time::{Duration, Instant}};
 use crate::network::FailsafeSession;
 
 const TARGET: &str = "root@192.168.1.1";
@@ -8,6 +8,25 @@ const SUPPORT: &str = "RECOVERY_PILOT_SUPPORTED schema=1 model=iptime,ax3000sm h
 const LIMIT: u64 = 4096;
 const WAIT: Duration = Duration::from_secs(90);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
+const INSPECT_TIMEOUT: Duration = Duration::from_secs(30);
+const INSPECT_TRACE_LIMIT: u64 = 16_384;
+
+// Only fixed categories leave the native process. SSH debug lines may contain
+// addresses, keys and command arguments and must never enter the report.
+fn inspect_stage(line: &[u8]) -> u8 {
+    let line=String::from_utf8_lossy(line);
+    if line.starts_with("debug1: Sending command:") {3}
+    else if line.starts_with("Authenticated to ") || line.starts_with("debug1: Authenticated to ") || line.starts_with("debug1: Authentication succeeded") {2}
+    else if line.starts_with("debug1: Connection established.") {1}
+    else {0}
+}
+fn inspect_timeout(stage:u8)->String {
+    match stage {
+        0=>error("[RECOVERY_INSPECT_CONNECT] 복원 공간 검사 SSH 연결 시간 초과"),
+        1=>error("[RECOVERY_INSPECT_AUTH] 복원 공간 검사 SSH 보안 연결 또는 인증 시간 초과"),
+        _=>error("[RECOVERY_INSPECT_COMMAND] 복원 공간 검사 SSH 명령 응답 시간 초과"),
+    }
+}
 const ASK_ADDR: &str = "SSHUB_PILOT_ASK_ADDR";
 const ASK_TOKEN: &str = "SSHUB_PILOT_ASK_TOKEN";
 
@@ -135,26 +154,45 @@ impl Reply {
         error("자동 복구 SSH 응답을 검증하지 못했습니다.")
     }
 }
-fn execute(mut cmd: Command, password: Option<&Password>, timeout: Duration) -> Result<Reply,String> {
+fn execute(cmd: Command, password: Option<&Password>, timeout: Duration) -> Result<Reply,String> {
+    execute_inner(cmd,password,timeout,false)
+}
+fn execute_inner(mut cmd: Command, password: Option<&Password>, timeout: Duration, inspect:bool) -> Result<Reply,String> {
     let mut ask = password.map(|p|Askpass::new(p,&mut cmd)).transpose()?;
     #[cfg(target_os="windows")] { use std::os::windows::process::CommandExt; cmd.creation_flags(0x08000000); }
     let mut child=cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|_| error("OpenSSH 실행 실패"))?;
     let out=child.stdout.take().ok_or("SSH 출력 채널 없음")?;
     let err=child.stderr.take().ok_or("SSH 오류 채널 없음")?;
     let reader=|mut pipe: Box<dyn Read+Send>| std::thread::spawn(move || { let mut bytes=Vec::new(); (&mut pipe).take(LIMIT+1).read_to_end(&mut bytes).map(|_|bytes) });
-    let output=reader(Box::new(out)); let errors=reader(Box::new(err));
+    let output=reader(Box::new(out));
+    let stage=Arc::new(AtomicU8::new(0));
+    let errors=if inspect {
+        let stage=Arc::clone(&stage);
+        std::thread::spawn(move || {
+            let mut input=BufReader::new(err.take(INSPECT_TRACE_LIMIT+1));
+            let mut bytes=Vec::new(); let mut line=Vec::new();
+            loop {
+                line.clear();
+                if input.read_until(b'\n',&mut line)?==0 {break;}
+                stage.fetch_max(inspect_stage(&line),Ordering::Relaxed);
+                bytes.extend_from_slice(&line);
+            }
+            Ok(bytes)
+        })
+    } else {reader(Box::new(err))};
     let start=Instant::now();
     let status=loop {
         if let Some(ask)=ask.as_mut() {ask.service();}
         match child.try_wait() {
             Ok(Some(status))=>break status,
             Ok(None) if start.elapsed()<timeout=>std::thread::sleep(Duration::from_millis(50)),
-            _=>{let _=child.kill();let _=child.wait();return Err(error("SSH 작업 시간 초과 또는 종료 실패"));}
+            Ok(None)=>{let _=child.kill();let _=child.wait();return Err(if inspect {inspect_timeout(stage.load(Ordering::Relaxed))} else {error("SSH 작업 시간 초과 또는 종료 실패")});}
+            Err(_)=>{let _=child.kill();let _=child.wait();return Err(error("SSH 작업 시간 초과 또는 종료 실패"));}
         }
     };
     let out=output.join().map_err(|_| error("SSH 출력 읽기 실패"))?.map_err(|_| error("SSH 출력 읽기 실패"))?;
     let err=errors.join().map_err(|_| error("SSH 오류 읽기 실패"))?.map_err(|_| error("SSH 오류 읽기 실패"))?;
-    if out.len()>LIMIT as usize || err.len()>LIMIT as usize { return Err(error("SSH 응답 크기 초과")); }
+    if out.len()>LIMIT as usize || err.len()>(if inspect {INSPECT_TRACE_LIMIT} else {LIMIT}) as usize { return Err(error("SSH 응답 크기 초과")); }
     if status.success() && ask.as_ref().is_some_and(|a| !a.sent) {return Err(error("관리자 비밀번호 인증을 확인하지 못했습니다."));}
     Ok(Reply{status,out,err})
 }
@@ -164,8 +202,11 @@ fn ssh(dir: &WorkDir, command: &str, password: Option<&Password>) -> Result<Repl
         .args(["-F","none","-T","-b","192.168.1.100","-o","StrictHostKeyChecking=yes","-o","HostKeyAlgorithms=ssh-ed25519","-o","GlobalKnownHostsFile=none","-o","UserKnownHostsFile=./known_hosts","-o","CheckHostIP=no","-o","UpdateHostKeys=no","-o","IdentitiesOnly=yes","-o","IdentityAgent=none","-o","ClearAllForwardings=yes","-o","PermitLocalCommand=no","-o","ProxyCommand=none","-o","ControlMaster=no","-o","ConnectTimeout=5","-o","ConnectionAttempts=1","-o","NumberOfPasswordPrompts=1","-o","KbdInteractiveAuthentication=no"]);
     if password.is_some() {cmd.args(["-o","BatchMode=no","-o","PreferredAuthentications=password","-o","PubkeyAuthentication=no","-o","PasswordAuthentication=yes"]);}
     else {cmd.args(["-o","BatchMode=yes","-o","PreferredAuthentications=publickey","-o","PasswordAuthentication=no","-i","./client"]);}
+    let inspect=command.starts_with("inspect ");
+    if inspect {cmd.arg("-v");}
     cmd.args([TARGET,command]);
-    execute(cmd,password,if command.starts_with("prepare ") {Duration::from_secs(90)} else {COMMAND_TIMEOUT})
+    let timeout=if inspect {INSPECT_TIMEOUT} else if command.starts_with("prepare ") {Duration::from_secs(90)} else {COMMAND_TIMEOUT};
+    execute_inner(cmd,password,timeout,inspect)
 }
 fn wait_peer(session: &FailsafeSession, deadline: Instant) -> Result<(),String> {
     while Instant::now()<deadline {
@@ -197,9 +238,29 @@ pub fn run_restore(session: &FailsafeSession, password: &Password, minimum:u32,
     run_mode(session,password,&progress,Some(minimum),||destructive.get(),|dir,id,session| {
         progress("inspecting");
         let reply=ssh(dir,&format!("inspect {id} {minimum}"),None)?;
+        if !reply.status.success() {
+            let detail=String::from_utf8_lossy(&reply.err);
+            for (code,message) in [("STATE","복구 상태"),("TOOLS","복원 도구"),("LAYOUT","UBI 구성"),("SPACE","복원 공간"),("BOOT_MAC","부트로더 MAC 조회"),("RAM","임시 검사 정보")] {
+                if detail.lines().any(|line|line==format!("RECOVERY_INSPECT_ERROR {code}")) {
+                    return Err(format!("[RECOVERY_INSPECT_REMOTE] {message} 검사 실패 ({code})"));
+                }
+            }
+            if reply.transient() {
+                let stage=detail.lines().map(|line|inspect_stage(line.as_bytes())).max().unwrap_or(0);
+                return Err(match stage {
+                    0=>error("[RECOVERY_INSPECT_CONNECT] 복원 공간 검사 SSH 연결 실패"),
+                    1=>error("[RECOVERY_INSPECT_AUTH] 복원 공간 검사 SSH 보안 연결 또는 인증 중 연결 종료"),
+                    _=>error("[RECOVERY_INSPECT_COMMAND] 복원 공간 검사 명령 실행 중 연결 종료"),
+                });
+            }
+            if detail.contains("Permission denied") || detail.contains("Host key verification failed") || detail.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {
+                return Err(format!("[RECOVERY_INSPECT_AUTH] {}",reply.safe_error()));
+            }
+            return Err(format!("[RECOVERY_INSPECT_COMMAND] {}",reply.safe_error()));
+        }
         let prefix=format!("RECOVERY_RESTORE_READY session={id} ");
-        let expected=if reply.status.success() {reply.out.strip_prefix(prefix.as_bytes()).ok_or_else(||reply.safe_error())?} else {return Err(reply.safe_error());};
-        let inspected=crate::oem_recovery::parse_prepared(expected,minimum)?;
+        let expected=reply.out.strip_prefix(prefix.as_bytes()).ok_or_else(||error("[RECOVERY_INSPECT_COMMAND] 복원 공간 검사 응답 형식 오류"))?;
+        let inspected=crate::oem_recovery::parse_prepared(expected,minimum).map_err(|_|error("[RECOVERY_INSPECT_COMMAND] 복원 공간 검사 응답을 검증하지 못했습니다."))?;
         progress("approval");
         if !approve(&inspected)? {return Ok(None);}
         // Same pinned host, session key, peer and ROM mode after user approval.
@@ -294,6 +355,27 @@ fn run_mode(session: &FailsafeSession, password: &Password, progress: impl Fn(&'
 
 #[cfg(test)] mod tests {
     use super::*;
+    #[test] fn inspect_trace_is_categorical_and_timeout_is_bounded() {
+        assert_eq!(INSPECT_TIMEOUT,Duration::from_secs(30));
+        assert_eq!(COMMAND_TIMEOUT,Duration::from_secs(15));
+        assert_eq!(inspect_stage(b"debug1: Connection established.\n"),1);
+        assert_eq!(inspect_stage(b"Authenticated to private-host using publickey."),2);
+        assert_eq!(inspect_stage(b"debug1: Sending command: inspect secret 180"),3);
+        assert_eq!(inspect_stage(b"private-data"),0);
+        for (stage,code) in [(0,"CONNECT"),(1,"AUTH"),(2,"COMMAND"),(3,"COMMAND")] {
+            assert!(inspect_timeout(stage).starts_with(&format!("[RECOVERY_INSPECT_{code}]")));
+        }
+    }
+    #[cfg(unix)]
+    #[test] fn inspect_timeout_reports_observed_stage_without_private_trace() {
+        for (trace,category) in [("private-data","CONNECT"),("debug1: Connection established.","AUTH"),("debug1: Sending command: inspect secret 180","COMMAND")] {
+            let mut command=Command::new("/bin/sh");
+            command.args(["-c","printf '%s\\n' \"$1\" >&2; exec sleep 5","test",trace]);
+            let failure=execute_inner(command,None,Duration::from_millis(500),true).err().expect("synthetic command must time out");
+            assert!(failure.starts_with(&format!("[RECOVERY_INSPECT_{category}]")));
+            assert!(!failure.contains("private-data") && !failure.contains("secret"));
+        }
+    }
     #[cfg(unix)]
     #[test] fn exact_protocol_rejects_extra_output_and_failed_exit() {
         use std::os::unix::process::ExitStatusExt;

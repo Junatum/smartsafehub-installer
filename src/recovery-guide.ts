@@ -3,7 +3,7 @@ import type { Adapter } from './model.ts';
 export type Link = 'up' | 'down' | 'unknown';
 export type GuidePhase = 'idle' | 'wait-off' | 'wait-on' | 'buffer' | 'countdown' | 'done' | 'timeout';
 export type Guide = { phase: GuidePhase; since: number; stableSince: number | null; remaining: number };
-export const BUFFER_MS = 2_000;
+export const BUFFER_MS = 1_000;
 export const HOLD_MS = 10_000;
 export const WAIT_MS = 60_000;
 export const idleGuide = (): Guide => ({phase:'idle',since:0,stableSince:null,remaining:10});
