@@ -39,7 +39,7 @@ test('automatic LAN1 key discovery is native, credential-free and before passwor
  const engine=read('engine/src/boot.rs'),native=read('src-tauri/src/recovery_pilot.rs'),main=read('src-tauri/src/main.rs'),ui=read('src/RecoveryPilot.tsx'),app=read('src/main.tsx');
  const fetch=engine.slice(engine.indexOf('pub fn recovery_key('),engine.indexOf('#[cfg(test)]'));
  assert.match(fetch,/source != Ipv4Addr::new\(192,168,1,100\)/);
- for(const token of ['no_proxy()','redirect(Policy::none())','local_address','X-SmartSafeHub-Recovery','MAX_RECOVERY_KEY+1'])assert.ok(fetch.includes(token),token);
+ for(const token of ['no_proxy()','redirect(Policy::none())','local_address','query(&[("schema", "1")])','MAX_RECOVERY_KEY+1'])assert.ok(fetch.includes(token),token);
  assert.doesNotMatch(fetch,/password|Authorization|Cookie|\.post\(/i);
  const mode=native.slice(native.indexOf('fn run_mode('),native.indexOf('#[cfg(test)]'));
  const key=mode.indexOf('installer_engine::boot::recovery_key(session.source)');

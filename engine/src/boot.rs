@@ -82,10 +82,23 @@ pub fn probe_identity(source: Ipv4Addr, model: &str, build_id: &str) -> Identity
     if source == TARGET || source.octets()[..3] != TARGET.octets()[..3] || matches!(source.octets()[3], 0 | 255) { return IdentityObservation::UNAVAILABLE; }
     let Ok(client) = Client::builder().no_proxy().redirect(Policy::none())
         .local_address(std::net::IpAddr::V4(source)).connect_timeout(Duration::from_secs(2)).timeout(Duration::from_secs(3)).build() else { return IdentityObservation::UNAVAILABLE; };
-    let request=|schema| client.get(IDENTITY_URL).header("X-SmartSafeHub-Install-Schema",schema).header("Accept-Encoding","identity").header("Cache-Control","no-cache").send();
-    let Ok(mut response)=request("4") else {return IdentityObservation::UNAVAILABLE;};
-    if response.status()==reqwest::StatusCode::BAD_REQUEST {
-        let Ok(legacy)=request("3") else {return IdentityObservation::UNAVAILABLE;};response=legacy;
+    probe_identity_http(&client, IDENTITY_URL, model, build_id)
+}
+fn probe_identity_http(client: &Client, url: &str, model: &str, build_id: &str) -> IdentityObservation {
+    // uhttpd does not export arbitrary custom headers to CGI. Only an explicit
+    // 400 permits a bounded fallback for older identity-only firmware.
+    let request = |schema: Option<&str>| {
+        let request = client.get(url).header("Accept-Encoding", "identity").header("Cache-Control", "no-cache");
+        match schema { Some(value) => request.query(&[("schema", value)]), None => request }.send()
+    };
+    let Ok(mut response) = request(Some("4")) else { return IdentityObservation::UNAVAILABLE; };
+    if response.status() == reqwest::StatusCode::BAD_REQUEST {
+        let Ok(legacy) = request(Some("3")) else { return IdentityObservation::UNAVAILABLE; };
+        response = legacy;
+        if response.status() == reqwest::StatusCode::BAD_REQUEST {
+            let Ok(legacy) = request(None) else { return IdentityObservation::UNAVAILABLE; };
+            response = legacy;
+        }
     }
     if response.status()!=reqwest::StatusCode::OK || !response.headers().get("content-type").and_then(|v|v.to_str().ok()).is_some_and(|v|v.split(';').next().is_some_and(|s|s.trim().eq_ignore_ascii_case("application/json"))) || response.headers().get("content-encoding").is_some_and(|v|v.as_bytes()!=b"identity") || response.content_length().is_some_and(|n|n>MAX_IDENTITY as u64) { return IdentityObservation::UNAVAILABLE; }
     let mut body=Vec::new();
@@ -133,7 +146,10 @@ pub fn recovery_key(source: Ipv4Addr) -> Result<String, RecoveryKeyError> {
     let client = Client::builder().no_proxy().redirect(Policy::none())
         .local_address(std::net::IpAddr::V4(source)).connect_timeout(Duration::from_secs(2))
         .timeout(Duration::from_secs(4)).build().map_err(|_| RecoveryKeyError::Transport)?;
-    let response = client.get(RECOVERY_KEY_URL).header("X-SmartSafeHub-Recovery", "1")
+    recovery_key_http(&client, RECOVERY_KEY_URL)
+}
+fn recovery_key_http(client: &Client, url: &str) -> Result<String, RecoveryKeyError> {
+    let response = client.get(url).query(&[("schema", "1")])
         .header("Accept-Encoding", "identity").header("Cache-Control", "no-cache").send().map_err(|_| RecoveryKeyError::Transport)?;
     recovery_key_status(response.status())?;
     if
@@ -150,6 +166,77 @@ mod tests {
     use super::*;
     fn identity_response(body: &[u8], model: &str, build_id: &str) -> &'static str {
         identity_observation(body, model, build_id).identity
+    }
+    // A loopback HTTP peer captures the real reqwest request line. The router
+    // integration suite separately runs the CGI under stock uhttpd.
+    fn http_fixture(responses: Vec<(&'static str, u16, String)>) -> (String, std::thread::JoinHandle<()>) {
+        use std::{io::{Read, Write}, net::TcpListener, thread, time::Instant};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/cgi-bin/probe", listener.local_addr().unwrap());
+        let worker = thread::spawn(move || {
+            for (target, status, body) in responses {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                let mut stream = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                            thread::sleep(Duration::from_millis(10));
+                        }
+                        Err(err) => panic!("HTTP fixture accept: {err}"),
+                    }
+                };
+                stream.set_nonblocking(false).unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                let mut raw = Vec::new();
+                while !raw.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    assert_eq!(stream.read(&mut byte).unwrap(), 1);
+                    raw.push(byte[0]);
+                    assert!(raw.len() < 8192);
+                }
+                let request = String::from_utf8(raw).unwrap();
+                assert_eq!(request.lines().next().unwrap(), format!("GET {target} HTTP/1.1"));
+                let lower = request.to_ascii_lowercase();
+                for forbidden in ["x-smartsafehub-", "\r\nauthorization:", "\r\ncookie:"] {
+                    assert!(!lower.contains(forbidden));
+                }
+                write!(stream, "HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        (url, worker)
+    }
+    fn fixture_client() -> Client {
+        Client::builder().no_proxy().redirect(Policy::none()).timeout(Duration::from_secs(3)).build().unwrap()
+    }
+    #[test] fn identity_http_uses_query_and_preserves_legacy_storage_gate() {
+        let v4 = r#"{"schema":4,"device_code":"iptime-ax3000sm","build_id":"build-1","storage":"persistent"}"#;
+        let v3 = v4.replace("\"schema\":4", "\"schema\":3");
+        let v2 = r#"{"schema":2,"device_code":"iptime-ax3000sm","build_id":"build-1"}"#;
+        let bad = r#"{"error":"schema"}"#;
+        for (responses, expected) in [
+            (vec![("/cgi-bin/probe?schema=4", 200, v4.into())], "persistent"),
+            (vec![("/cgi-bin/probe?schema=4", 400, bad.into()), ("/cgi-bin/probe?schema=3", 200, v3)], "persistent"),
+            (vec![("/cgi-bin/probe?schema=4", 400, bad.into()), ("/cgi-bin/probe?schema=3", 400, bad.into()), ("/cgi-bin/probe", 200, v2.into())], "unknown"),
+            (vec![("/cgi-bin/probe?schema=4", 200, v2.into())], "unknown"),
+        ] {
+            let (url, worker) = http_fixture(responses);
+            assert_eq!(probe_identity_http(&fixture_client(), &url, "iptime-ax3000sm", "build-1"), IdentityObservation {identity:"match",storage:expected});
+            worker.join().unwrap();
+        }
+        let (url, worker) = http_fixture(vec![("/cgi-bin/probe?schema=4", 403, bad.into())]);
+        assert_eq!(probe_identity_http(&fixture_client(), &url, "iptime-ax3000sm", "build-1"), IdentityObservation::UNAVAILABLE);
+        worker.join().unwrap();
+    }
+    #[test] fn recovery_key_http_uses_explicit_query_and_rejects_forbidden() {
+        let pin = format!("AAAAC3NzaC1lZDI1NTE5AAAAI{}", "A".repeat(43));
+        let body = format!(r#"{{"schema":1,"model":"iptime-ax3000sm","publicKey":"{pin}"}}"#);
+        let (url, worker) = http_fixture(vec![("/cgi-bin/probe?schema=1", 200, body)]);
+        assert_eq!(recovery_key_http(&fixture_client(), &url), Ok(pin));
+        worker.join().unwrap();
+        let (url, worker) = http_fixture(vec![("/cgi-bin/probe?schema=1", 403, "{}".into())]);
+        assert_eq!(recovery_key_http(&fixture_client(), &url), Err(RecoveryKeyError::Forbidden));
+        worker.join().unwrap();
     }
     #[test] fn recovery_key_rejects_wrong_model_schema_extra_fields_and_invalid_key() {
         let pin = format!("AAAAC3NzaC1lZDI1NTE5AAAAI{}", "A".repeat(43));

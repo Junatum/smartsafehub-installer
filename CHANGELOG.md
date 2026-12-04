@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.5
+
+### Fixed
+- Use explicit query parameters for installation status and SSH public-key discovery on stock OpenWrt uhttpd.
+- Keep bounded legacy identity fallback on HTTP 400 without treating identity-only responses as persistent storage.
+
+### Tests
+- Exercise real HTTP request targets, legacy fallback and recovery-key requests.
+
 ## 1.0.4
 
 ### Added
