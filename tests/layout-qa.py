@@ -7,7 +7,7 @@ root=Path(__file__).resolve().parents[1]
 css=(root/'src/style.css').read_text()
 window=next(w for w in json.loads((root/'src-tauri/tauri.conf.json').read_text())['app']['windows'] if w['label']=='main')
 default_width,default_height=window['width'],window['height']
-assert (default_width,default_height)==(1276,792)
+assert (default_width,default_height)==(1280,800)
 assert (window['minWidth'],window['minHeight'])==(650,600)
 header='<header><div class="brand"><div class="logo"></div><div><strong>SmartSafeHub</strong><small>INSTALLER · 1.0.13</small></div></div><div class="mode-controls"><div class="mode-indicator"><span><small>현재 모드</small><strong>실제 설치</strong></span></div><button class="subtle mode-switch">시뮬레이션으로 전환</button></div></header>'
 notice='<div class="notice"><strong>실제 설치</strong><span>설치 중 공유기 설정이 초기화되거나 인터넷 연결이 일시적으로 끊길 수 있습니다.</span></div>'
@@ -53,6 +53,19 @@ with sync_playwright() as p:
    print(theme,name,data,flush=True)
    spacing=page.evaluate("""()=>{const balanced=e=>{const c=getComputedStyle(e);return c.paddingTop===c.paddingRight&&c.paddingTop===c.paddingBottom&&c.paddingTop===c.paddingLeft};return [balanced(document.querySelector('.shell')),balanced(document.querySelector('main'))]}""")
    assert all(spacing),(theme,name,spacing)
+   # Measure the design contract in CSS pixels, not just the window dimensions.
+   design=page.evaluate("""()=>{
+    const region=document.querySelector('.wizard-content'),main=document.querySelector('main');
+    const rc=getComputedStyle(region),px=v=>parseFloat(v);
+    const contentWidth=region.clientWidth-px(rc.paddingLeft)-px(rc.paddingRight);
+    const heights=[...document.querySelectorAll('.primary,.subtle,input:not([type=checkbox]),select')].filter(e=>e.getClientRects().length).map(e=>e.getBoundingClientRect().height);
+    const panels=[...main.querySelectorAll('.info:not(.port-tip),.guide-panel')].filter(e=>e.getClientRects().length);
+    const titles=[...main.querySelectorAll('h1,h2,.info > strong,.guide-panel > strong')].filter(e=>e.getClientRects().length);
+    return {width:main.getBoundingClientRect().width,available:contentWidth,gutters:[rc.paddingLeft,rc.paddingRight],vertical:rc.paddingTop,body:getComputedStyle(document.documentElement).fontSize,control:Math.min(...heights),padding:panels.every(e=>['paddingTop','paddingRight','paddingBottom','paddingLeft'].every(k=>getComputedStyle(e)[k]==='24px')),titles:titles.every(e=>getComputedStyle(e).fontSize===(e.tagName==='H1'?'28px':'18px'))};
+   }""")
+   assert abs(design['width']-min(design['available'],1232))<=1,(theme,name,design)
+   assert design['gutters']==['24px','24px'] and design['vertical']==('12px' if step in {3,4,5} else '24px'),(theme,name,design)
+   assert design['body']=='15px' and design['control']>=44 and design['padding'] and design['titles'],(theme,name,design)
    if name=='transfer':
     geometry=page.evaluate("""()=>{const stages=[...document.querySelectorAll('.install-stage')];const first=stages[0].getBoundingClientRect();const second=stages[1].getBoundingClientRect();const status=stages[0].querySelector('.install-stage-status').getBoundingClientRect();const marker=stages[1].querySelector('.install-stage-marker').getBoundingClientRect();return [getComputedStyle(document.querySelector('.shell')).paddingTop,getComputedStyle(document.querySelector('main')).paddingTop,second.left-first.right,marker.left-status.right]}""")
     assert min(geometry[2:])>=23,(theme,name,geometry)
@@ -95,7 +108,7 @@ with sync_playwright() as p:
  # Check the new wide layout itself, not only the scroll container's dimensions.
  manual=rhead+'<section class="info failsafe-guide"><strong>1. Failsafe 모드 연결 (데이터 삭제 없음)</strong><p>AX3000SM LAN1 직결 확인 · 읽기 전용 루트 및 overlay 미마운트 확인</p>'+check('WAN·Wi-Fi·VPN 및 다른 네트워크를 분리했습니다.')+'<p class="failsafe-success">✓ Failsafe 연결 확인 완료</p><p>전원과 LAN1 연결을 유지하세요.</p><button class="subtle">진입 안내 다시 보기</button></section><div class="info stock-space-panel"><strong>2. 공식 펌웨어 복원 공간 확보</strong><p class="error">기존 설정·앱·사용자 데이터가 영구 삭제됩니다. 반드시 백업하세요.</p>'+check('확인한 AX3000SM의 기존 데이터를 영구 삭제하는 데 동의합니다.')+btn('복원 공간 확보 시작 (데이터 삭제)')+'</div>'
  stock_result='<h1>공식 펌웨어 복원 결과</h1><div class="install-layout compact-columns result-columns">'+progress+info('<strong>공식 펌웨어 복원 결과</strong><p>기존 PC 네트워크: 관리 페이지 확인용 임시 네트워크 또는 복원 대기</p><p>WAN을 분리하고 LAN1 직결을 유지하세요.</p><div class="website-actions">'+btn('제조사 관리 페이지 열기 ↗')+'<small>기본 주소: 192.168.0.1 · HTTP 응답 확인은 복원 성공을 증명하지 않습니다.</small></div>'+check('공식 펌웨어 관리 화면이 열리고 선택한 모델과 버전으로 정상 부팅된 것을 직접 확인했습니다.')+'<details class="info" open><summary>필수 · 공식 펌웨어 공장 초기화</summary><ol><li>공식 펌웨어가 정상 부팅된 것을 먼저 확인하세요.</li><li>초기화와 재부팅이 완료될 때까지 전원을 유지하세요.</li><li>관리 페이지에서 테스트용 Wi-Fi 이름을 변경·저장한 뒤 정상 재부팅하세요.</li></ol>'+check('공장 초기화를 수행하고 공식 펌웨어가 다시 부팅된 것을 확인했습니다.')+'</details>'+check('설정을 저장하고 재부팅한 뒤 변경 사항이 유지되는 것을 확인했습니다.')+btn('검증 완료 · 기존 PC 설정 복원'))+'</div>'
- for w,h in [(default_width,default_height),(1160,720),(1000,720),(999,720),(900,650),(650,600)]:
+ for w,h in [(default_width,default_height),(1440,900),(1160,720),(1000,720),(999,720),(900,650),(650,600)]:
   for theme in ['light','dark']:
    page=b.new_page(viewport={'width':w,'height':h},color_scheme=theme)
    for name,step,content,left,right in [
@@ -106,10 +119,10 @@ with sync_playwright() as p:
     ('install-result',4,result,'.install-progress','.result-columns > .info:not(.install-progress)'),
     ('stock-result',4,stock_result,'.install-progress','.result-columns > .info:not(.install-progress)')]:
     page.set_content(f'<html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>{css}</style></head><body><div class="shell" data-step="{step}" data-mode="restore">{header}{nav}<div class="wizard-content" tabindex="0">{status}<main>{content}<button id="last-action" class="primary">필수 확인 완료</button></main></div>{notice}{footer}</div></body></html>')
-    geometry=page.evaluate("""([left,right])=>{const s=document.querySelector('.wizard-content'),a=document.querySelector(left).getBoundingClientRect(),b=document.querySelector(right).getBoundingClientRect(),shell=document.querySelector('.shell').getBoundingClientRect(),main=document.querySelector('main').getBoundingClientRect();return {shell:shell.width,main:main.width,wide:s.scrollWidth-s.clientWidth,footer:document.querySelector('footer').getBoundingClientRect().bottom,gap:b.left-a.right,top:b.top-a.top,stack:b.top-a.bottom,overflow:[...document.querySelectorAll('main .info,main .install-stage,main .check,main button')].filter(e=>e.scrollWidth>e.clientWidth+1).map(e=>e.className)}}""",[left,right])
-    assert geometry['shell']==w and min(w-80,1060)<=geometry['main']<=1060 and geometry['wide']<=1 and geometry['footer']<=h and not geometry['overflow'],(name,w,h,theme,geometry)
+    geometry=page.evaluate("""([left,right])=>{const s=document.querySelector('.wizard-content'),a=document.querySelector(left).getBoundingClientRect(),b=document.querySelector(right).getBoundingClientRect(),shell=document.querySelector('.shell').getBoundingClientRect(),main=document.querySelector('main').getBoundingClientRect();return {shell:shell.width,main:main.width,wide:s.scrollWidth-s.clientWidth,footer:document.querySelector('footer').getBoundingClientRect().bottom,gap:b.left-a.right,ratio:a.width/(a.width+b.width),top:b.top-a.top,stack:b.top-a.bottom,overflow:[...document.querySelectorAll('main .info,main .install-stage,main .check,main button')].filter(e=>e.scrollWidth>e.clientWidth+1).map(e=>e.className)}}""",[left,right])
+    assert geometry['shell']==w and min(w-80,1232)<=geometry['main']<=1232 and geometry['wide']<=1 and geometry['footer']<=h and not geometry['overflow'],(name,w,h,theme,geometry)
     if w>=1000:
-     assert geometry['gap']>=15 and abs(geometry['top'])<=1,(name,w,h,theme,geometry)
+     assert abs(geometry['gap']-20)<=1 and abs(geometry['ratio']-.35)<=.005 and abs(geometry['top'])<=1,(name,w,h,theme,geometry)
     else:
      assert geometry['stack']>=-1,(name,w,h,theme,geometry)
     page.locator('#last-action').scroll_into_view_if_needed()

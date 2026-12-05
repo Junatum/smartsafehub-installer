@@ -15,7 +15,8 @@
 - Show overall workflow progress separately from ACK bytes; on ambiguous transfer error retain the operation lock during settling, attempt network restoration, and preserve the journal if restoration fails.
 
 - Keep installer navigation and footer actions visible within the WebView at minimum window size. Scroll long step content and network recovery notices in a shared middle region; reset its scroll position on step changes. Do not solve overflow by increasing the window height alone.
-- At the default 1160×720 window size, keep normal installation guidance and required actions compact enough to see without scrolling. Preserve scrolling for long errors, details and small windows; never hide safety confirmations.
+- Use 24px outer content gutters and standard panel padding, 20px panel gaps, 28px page titles, 18px section titles, 15px body and 13px secondary text, and 44px minimum primary/secondary action and text-input heights at 1280×800. Use a 35:65 guide/action split at widths of 1000px or more; stack below that threshold. Compact vertical spacing on dense recovery, result and completion steps and at smaller window sizes is allowed. Keep checkboxes and secondary diagnostic links distinct from full-size controls.
+- At the default 1280×800 window size, keep normal installation guidance and required actions compact enough to see without scrolling. Preserve scrolling for long errors, details and small windows; never hide safety confirmations.
 - Distinguish real installation and simulation through current-mode text, icons, colors and a button naming the target mode. Simulation must not change real settings; retain mode-switch restrictions during operations or pending restoration.
 
 ### Installation automation and diagnostics
