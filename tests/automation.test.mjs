@@ -82,7 +82,7 @@ test('AX3000SM storage evidence cannot be bypassed by manual confirmation',()=>{
 test('장비 식별 실패는 저장공간 오류와 분리하고 MAC 수동 우회를 제공하지 않는다',()=>{
  const net={pending:false,elevated:true,supported:true};
  const report={expectedModel:'iptime-ax3000sm',identity:'unavailable',storage:'unknown',networkRestored:true,observation:'no_http',routeCheck:'boot_route_peer_mismatch'};
- assert.equal(installationProgress({acknowledged:100,total:100},{stage:'checking',remaining:0},'acked',report,net).label,'공유기 장비 식별 확인 필요');
+ assert.equal(installationProgress({acknowledged:100,total:100},{stage:'checking',remaining:0},'acked',report,net).label,'공유기 모델 및 펌웨어 확인 필요');
  assert.equal(canConfirmInstallation(report,net,'iptime-ax3000sm','',true),false);
  assert.doesNotMatch(read('src-tauri/src/main.rs'),/boot_recheck_local_peer/);
  assert.match(read('src/main.tsx'),/overlayMetadata==='stale'/);

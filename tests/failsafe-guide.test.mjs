@@ -7,7 +7,7 @@ const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 const shell=fileURLToPath(new URL('../src-tauri/src/recovery/prepare.sh',import.meta.url));
 test('guide distinguishes LAN1 and WPS from U-Boot RESET, offers a non-blocking manual path',()=>{
  const guide=read('src/FailsafeGuide.tsx');
- for(const text of ['LAN1','WPS를 짧게 한 번','RESET은 다음 U-Boot','수동 LED 안내','Failsafe 연결 확인 (삭제 없음)','신호는 진입 시점의 힌트'])assert.ok(guide.includes(text),text);
+ for(const text of ['LAN1','WPS를 짧게 한 번','RESET은 다음 U-Boot','수동 LED 안내','복구 연결 확인 (삭제 없음)','진입 성공을 뜻하지 않습니다'])assert.ok(guide.includes(text),text);
  assert.match(guide,/disabled=\{!isolated\|\|busy\|\|blocked\} onClick=\{\(\)=>\{generation.current\+\+;setHint\('manual'\);verify\(isolated\)/);
  assert.doesNotMatch(guide,/stock_prepare_recovery|recovery_transfer|network_apply/);
 });

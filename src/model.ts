@@ -73,9 +73,9 @@ export function installationProgress(bytes:{acknowledged:number;total:number},bo
     if(report?.observation==='stock_manual')return {percent:99,completed:2,current:2,label:'공식 펌웨어 초기화 및 설정 유지 확인 필요'};
     if(net?.pending!==false)return {percent:80,completed:2,current:2,label:'네트워크 복원 확인 필요'};
     if(report?.identity==='mismatch')return {percent:99,completed:3,current:3,label:'모델 또는 펌웨어 불일치'};
-    if(report?.expectedModel==='iptime-ax3000sm'&&report.identity!=='match')return {percent:99,completed:3,current:3,label:'공유기 장비 식별 확인 필요'};
-    if(report && !storageReady(report))return {percent:99,completed:3,current:3,label:report.storage==='factory_pending'?'2단계 Sysupgrade 필요':'영구 저장공간 확인 필요'};
-    if(report && bootVerified(report))return {percent:100,completed:4,current:-1,label:report.identity==='match'?'자동 설치 확인 완료':'자동 처리 완료 · 실물 확인 필요'};
+    if(report?.expectedModel==='iptime-ax3000sm'&&report.identity!=='match')return {percent:99,completed:3,current:3,label:'공유기 모델 및 펌웨어 확인 필요'};
+    if(report && !storageReady(report))return {percent:99,completed:3,current:3,label:report.storage==='factory_pending'?'2단계 추가 설치 필요':'설정 저장공간 확인 필요'};
+    if(report && bootVerified(report))return {percent:100,completed:4,current:-1,label:report.identity==='match'?'자동 설치 확인 완료':'자동 처리 완료 · 직접 확인 필요'};
     return {percent:report?.observation==='restore_failed'?90:99,completed:3,current:3,label:'웹사이트 직접 확인 필요'};
   }
   if(state==='failed'&&transferNotStarted)return {percent:0,completed:0,current:-1,label:net?.pending===false?'전송 전 중단 · 네트워크 복원 완료':'전송 전 중단 · 복원 확인 필요'};
@@ -84,7 +84,7 @@ export function installationProgress(bytes:{acknowledged:number;total:number},bo
     case 'revalidating':return {percent:0,completed:0,current:0,label:'복구 대상 재확인'};
     case 'settling':return {percent:60+Math.floor(elapsed*20),completed:1,current:1,label:'공유기 처리 대기'};
     case 'restoring':return {percent:80,completed:2,current:2,label:'네트워크 자동 복원'};
-    case 'checking_temporary':return {percent:80+Math.min(9,Math.floor(elapsed*10)),completed:2,current:2,label:'임시 네트워크에서 설치 검증'};
+    case 'checking_temporary':return {percent:80+Math.min(9,Math.floor(elapsed*10)),completed:2,current:2,label:'임시 연결에서 설치 확인'};
     case 'restoring_verified':return {percent:90,completed:3,current:3,label:'검증 후 기존 네트워크 복원'};
     case 'checking':return {percent:90+Math.min(9,Math.floor(elapsed*10)),completed:3,current:3,label:'공유기 웹사이트 확인'};
     case 'failure_settling':return {percent:Math.min(59,Math.floor(fraction*60)),completed:0,current:-1,label:'전송 결과 불확실 · 안전 대기'};

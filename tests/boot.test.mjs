@@ -59,7 +59,7 @@ test('자동 웹 확인 실패 후 재확인 안내와 최종 WAN 연결 안내�
  assert.match(ui,/웹사이트 다시 확인/);
  const finish=ui.slice(ui.indexOf('{state.step===5&&'),ui.indexOf('</main>'));
  assert.match(finish,/WAN\(인터넷\) 포트/);assert.match(finish,/LAN 포트에 그대로/);
- assert.match(finish,/WAN 연결 및 인터넷 작동 여부는 직접 확인/);
+ assert.match(finish,/인터넷 연결을 직접 확인/);
 });
 
 test('router website shortcut is available after ACK and restoration on both real result screens',async()=>{
@@ -105,12 +105,12 @@ test('initial online setup guidance is limited to real SmartSafeHub installation
  const start=ui.indexOf('{state.step===5&&!stock&&');
  assert.ok(start>=0);
  const finish=ui.slice(start,ui.indexOf('</main>',start));
- const real=finish.slice(finish.indexOf('<h1>실물 설치 확인을 완료했습니다'));
- for(const text of ['WAN 연결 후 인터넷 연결과 시스템 시간 동기화','몇 분간 기다리세요','업데이트 확인을 다시 실행','SafeShield 보호 상태','PC에서 인터넷이 되더라도','차단 목록 설치가 일시적으로 실패','펌웨어를 다시 설치할 필요는 없습니다','오류가 계속되면 공유기 웹사이트의 진단 기능']){
+ const real=finish.slice(finish.indexOf('<h1>설치 확인 완료'));
+ for(const text of ['WAN 연결 후 인터넷과 시간 설정','몇 분간 기다리세요','업데이트와','SafeShield 보호 상태','인터넷이 연결되어도','차단 목록 설치가 실패','재설치하지 말고','오류가 계속되면 공유기 웹사이트의 진단 기능']){
   assert.ok(real.includes(text),text);
   assert.equal(ui.split(text).length,2,text);
  }
- assert.ok(finish.indexOf('미리보기를 완료했습니다')<finish.indexOf('<h1>실물 설치 확인을 완료했습니다'));
+ assert.ok(finish.indexOf('미리보기를 완료했습니다')<finish.indexOf('<h1>설치 확인 완료'));
  assert.doesNotMatch(real,/invoke\(|setTimeout\(|setInterval\(/);
  const mock=read('tests/layout-qa.py');
  const guide=real.slice(real.indexOf('<div class="info finish-next"><strong>인터넷 연결 및 초기 설정'),real.indexOf('<div class="website-actions finish-actions">')).replace(/}$/,'');

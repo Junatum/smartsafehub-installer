@@ -27,7 +27,7 @@ test('package versions are consistent',()=>{
 
 test('설치 동의와 실제 설치/시뮬레이션 구분을 유지한다',()=>{
  const ui=read('src/main.tsx');
- assert.match(ui,/초기 설치 시 기존 공유기 설정이 초기화될 수 있음을 확인했습니다/);
+ assert.match(ui,/기존 설정이 초기화될 수 있음을 확인했고, 필요한 설정은 백업했습니다/);
  assert.match(ui,/펌웨어 설치 위험을 이해하고 동의합니다/);
  assert.match(ui,/공유기의 전원을 끄거나 RESET을 누르지 마세요/);
  assert.match(ui,/설치 중 공유기 설정이 초기화되거나 인터넷 연결이 일시적으로 끊길 수 있습니다/);

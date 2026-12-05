@@ -5,7 +5,7 @@ import {pilotStageLabel} from '../src/recovery-pilot.ts';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 test('pilot progress messages are strictly bounded',()=>{
  assert.equal(pilotStageLabel('security_check'),'공유기 보안 연결 확인 중…');
- assert.equal(pilotStageLabel('ready'),'자동 복구 환경 확인 완료 · 취소 요청 중…');
+ assert.equal(pilotStageLabel('ready'),'복구 모드 확인 완료 · 정상 부팅으로 복귀 요청 중…');
  for(const stage of ['__proto__','constructor','unknown'])assert.equal(pilotStageLabel(stage),'자동 복구 시험 중…');
 });
 test('pilot command is journaled, cannot issue an OEM receipt, and leaves manual route intact',()=>{
