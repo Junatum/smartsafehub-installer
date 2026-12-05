@@ -26,6 +26,6 @@ test('cancel is verified once, while destructive failures do not suggest expiry 
 });
 test('completion spacing is scoped to OEM and recovery uses automatic-first choice',()=>{
  const u=read('src/main.tsx'),c=read('src/style.css'),p=read('src/RecoveryPilot.tsx');
- assert.match(u,/\[pilotMode,setPilotMode\]=useState\(true\)/);assert.match(u,/기존 수동 WPS 진입/);assert.match(p,/개발자용 비파괴 진입 시험/);
+ assert.match(u,/\[pilotMode,setPilotMode\]=useState\(true\)/);assert.match(u,/복구 방법 선택/);assert.match(u,/자동 진입/);assert.match(u,/수동 WPS 진입/);assert.ok(u.indexOf('자동 진입')<u.indexOf('수동 WPS 진입'));assert.match(p,/개발자용 비파괴 진입 시험/);
  assert.match(u,/class="finish finish-stock"/);assert.match(c,/\.finish\.finish-stock>h1\{margin:0 0 16px/);assert.match(c,/\.finish\.finish-stock>p\{[^}]+line-height:1.65/);
 });

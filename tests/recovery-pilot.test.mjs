@@ -22,7 +22,8 @@ test('pilot command is journaled, cannot issue an OEM receipt, and leaves manual
  assert.match(run,/!pilotMode/);assert.match(run,/resetFailsafe\(\)/);
  assert.doesNotMatch(run,/setFailsafeVerified\(true\)|setStockPrepared|stock_prepare_recovery/);
  assert.match(ui,/!pilotMode&&failsafeVerified&&!stockPrepError/);
- assert.match(ui,/기존 수동 WPS 진입/);
+ assert.match(ui,/복구 방법 선택/);assert.match(ui,/자동 진입/);assert.match(ui,/수동 WPS 진입/);
+ assert.ok(ui.indexOf('자동 진입')<ui.indexOf('수동 WPS 진입'));
 });
 test('pilot uses pinned SSH, isolated source and password channel instead of argv or environment password',()=>{
  const native=read('src-tauri/src/recovery_pilot.rs'),ui=read('src/RecoveryPilot.tsx');
@@ -50,7 +51,7 @@ test('automatic LAN1 key discovery is native, credential-free and before passwor
  assert.match(mode,/reply.exact\(&support\)/);
  const commands=main.slice(main.indexOf('async fn recovery_pilot_test'),main.indexOf('async fn failsafe_window_hint'));
  assert.doesNotMatch(commands,/host_key/);assert.doesNotMatch(ui,/hostKey|Base64|공개키|UART/);assert.doesNotMatch(app,/hostKey/);
- assert.match(ui,/LAN1에 PC를 케이블로 직접 연결/);assert.match(ui,/스위치나 허브를 사용하지 마세요/);
+ assert.match(ui,/LAN1에 PC를 케이블로 직접 연결/);assert.match(ui,/스위치나 허브를 사용하지 마세요/);assert.match(app,/공유기 LAN1/);
 });
 
 test('automatic key failure categories are bounded and do not authorize a recovery receipt',async()=>{

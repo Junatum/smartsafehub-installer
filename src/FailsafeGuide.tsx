@@ -20,8 +20,8 @@ export function FailsafeGuide({busy,blocked,verified,error,verify,reset,audio}:{
  }
  function manual(){generation.current++;reset();setHint('manual');}
  return <section class="info failsafe-guide" aria-label="OpenWrt Failsafe 진입 안내">
-  <strong>1. Failsafe 모드 연결 (데이터 삭제 없음)</strong>
-  <p class="muted">지금은 WPS 버튼만 사용합니다. RESET은 다음 U-Boot 단계에서 사용합니다.</p>
+  <strong>2. 수동 WPS 진입 (대체 방법)</strong>
+  <p class="muted">자동 진입이 어렵거나 실패했을 때만 사용하세요. 지금은 WPS 버튼만 사용합니다. RESET은 다음 U-Boot 단계에서 사용합니다.</p>
   <div class="failsafe-connection" aria-label="PC와 공유기 LAN1 직결 개념도">
     <span>PC</span><span class="failsafe-wire" aria-hidden="true"/><span>LAN1</span><span class="muted">WAN 분리</span>
   </div>
