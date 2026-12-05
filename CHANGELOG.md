@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.12
+
+### Improved
+- Reuse macOS administrator authorization within manual and automatic Failsafe operations and journaled network restoration, without saving passwords.
+- Keep wizard navigation and actions accessible, compact long recovery guidance, and wrap long errors and firmware details.
+
+### Tests
+- Cover shared authorization scopes, expired idle workers, rollback recovery, and narrow-window layout.
+
 ## 1.0.11
 
 ### Improved

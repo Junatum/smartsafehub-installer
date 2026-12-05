@@ -98,8 +98,10 @@ export function RecoveryGuide({adapter,busy,ready,onReady,demo=false,onDiagnosti
     {guide.phase==='timeout'&&<div class="guide-status" role="status"><h2>유선 연결 변화를 확인하지 못했습니다</h2><p>LAN 활성화가 늦을 수 있습니다. 전원 연결을 직접 확인한 뒤 수동 카운트다운을 이용하거나 자동 감지를 다시 시작하세요.</p></div>}
     {guide.phase==='done'&&<div class="guide-status" role="status"><h2>안전 유지 시간이 지났습니다</h2><p>CPU LED가 복구 모드 상태일 때만 RESET 버튼을 놓으세요. 맞지 않으면 버튼을 유지하거나 제조사 절차를 확인하세요.</p></div>}
     {soundFailed&&<p class="muted" role="status">알림음을 재생할 수 없습니다. 화면의 완료 안내를 확인하세요.</p>}
+    <div class="guide-actions">
     {guide.phase!=='buffer'&&guide.phase!=='countdown'&&guide.phase!=='done'&&<button class="subtle" disabled={busy} onClick={()=>begin(true)}>전원 연결 확인 · 수동 카운트다운</button>}
     {guide.phase!=='idle'&&<button class="subtle guide-reset" disabled={busy} onClick={()=>begin(false)}>안내 다시 시작</button>}
+    </div>
     {guide.phase==='done'&&<label class="check"><input type="checkbox" disabled={busy} checked={ready} onChange={e=>onReady(e.currentTarget.checked)}/>{demo?'가상의 CPU LED 확인을 완료했습니다.':'CPU LED의 복구 모드 상태를 직접 확인하고 RESET 버튼을 놓았습니다.'}</label>}
   </section>;
 }

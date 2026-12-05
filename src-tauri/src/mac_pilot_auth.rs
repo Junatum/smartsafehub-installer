@@ -16,7 +16,7 @@ set dirArg to quoted form of workDir
 set ownerPid to quoted form of (item 3 of argv)
 set serviceName to quoted form of (item 4 of argv)
 set seq to 1
-repeat 600 times
+repeat 1200 times
     set req to quoted form of (workDir & "/request-" & seq)
     set verb to do shell script "if ! /bin/kill -0 " & ownerPid & " 2>/dev/null || [ ! -d " & dirArg & " ]; then printf quit; elif [ -f " & req & " ]; then /bin/cat " & req & "; fi"
     if verb is "quit" then return
@@ -79,7 +79,7 @@ fn action_for(exe: &str, args: &[&str], name: &str, recovery: bool) -> Option<Ac
 }
 fn action(exe: &str, args: &[&str], name: &str) -> Option<Action> {action_for(exe,args,name,false)}
 // Only the two compiled-in addresses differ. No caller-supplied script or address.
-fn recovery_script()->String {SCRIPT.replace("192.168.1.100","192.168.0.100").replace("192.168.1.1","192.168.0.1").replace("repeat 600 times","repeat 1200 times")
+fn recovery_script()->String {SCRIPT.replace("192.168.1.100","192.168.0.100").replace("192.168.1.1","192.168.0.1")
     .replace("else if verb is \"arp\" then",r#"else if verb is "boot-add" then
             set cmd to "/sbin/ifconfig " & nic & " inet 192.168.1.100 netmask 255.255.255.0 alias"
         else if verb is "boot-remove" then
@@ -172,7 +172,7 @@ impl Drop for Broker {
 }
 
 #[derive(Default)]
-struct Scope { broker: Option<Broker>, service:String }
+struct Scope { broker: Option<Broker>, service:String, added:bool }
 thread_local! { static SESSION: RefCell<Option<Scope>> = const { RefCell::new(None) }; }
 struct SessionGuard;
 impl Drop for SessionGuard {fn drop(&mut self) {SESSION.with(|slot| {slot.borrow_mut().take();});}}
@@ -201,9 +201,16 @@ pub fn run(exe:&str,args:&[&str])->Result<String,String> {
         }
         let broker=scope.broker.as_mut().ok_or(ERROR)?;
         let action=action(exe,args,&broker.name).or_else(||service_action(exe,args,&scope.service,false)).ok_or(ERROR)?;
-        // At most one add per transaction; never use this scope for a new NIC.
-        if action==Action::Add && broker.seq!=1 && scope.service.is_empty() {return Err(ERROR.into());}
-        broker.call(action)
+        // Track alias addition independently of the worker sequence, which may
+        // reset when a known-idle worker expires. Never replay an unknown result.
+        if action==Action::Add && scope.added {return Err(ERROR.into());}
+        if !broker.recovery_reusable()? {
+            let name=broker.name.clone();
+            drop(scope.broker.take());
+            scope.broker=Some(Broker::start_service(&name,SCRIPT,&scope.service)?);
+        }
+        if action==Action::Add {scope.added=true;}
+        scope.broker.as_mut().ok_or(ERROR)?.call(action)
     })
 }
 
@@ -329,6 +336,32 @@ pub fn run_recovery(exe:&str,args:&[&str],journal_name:&str)->Result<String,Stri
         assert!(!active());
         let result:Result<(),String>=scoped(|| {assert!(active());assert!(scoped(||Ok(())).is_err());Err("test".into())});
         assert!(result.is_err());assert!(!active());
+    }
+    #[test] fn failsafe_scope_reuses_bound_worker_and_rejects_second_add() {
+        let mock=SCRIPT.replace("set answer to do shell script cmd with administrator privileges", "set answer to \"SSHUB_EXIT_0\"");
+        scoped(||{
+            let broker=Broker::start_service("en5",&mock,"USB LAN")?;
+            let pid=broker.child.as_ref().unwrap().id();
+            SESSION.with(|slot|{
+                let mut slot=slot.borrow_mut();
+                let scope=slot.as_mut().unwrap();
+                scope.service="USB LAN".into();
+                scope.broker=Some(broker);
+            });
+            assert_eq!(run("/usr/sbin/networksetup",&["-setmanual","USB LAN","192.168.1.101","255.255.255.0","0.0.0.0"])? ,"SSHUB_EXIT_0");
+            let add=["en5","inet","192.168.1.100","netmask","255.255.255.0","alias"];
+            assert_eq!(run("/sbin/ifconfig",&add)?,"SSHUB_EXIT_0");
+            assert!(run("/sbin/ifconfig",&add).is_err());
+            assert!(run("/usr/sbin/networksetup",&["-setdhcp","Wi-Fi","Empty"]).is_err());
+            assert_eq!(run("/sbin/ifconfig",&["en5","inet","192.168.1.100","-alias"])?,"SSHUB_EXIT_0");
+            assert_eq!(run("/usr/sbin/networksetup",&["-setdhcp","USB LAN","Empty"])?,"SSHUB_EXIT_0");
+            SESSION.with(|slot|{
+                let slot=slot.borrow();let broker=slot.as_ref().unwrap().broker.as_ref().unwrap();
+                assert_eq!(broker.child.as_ref().unwrap().id(),pid);assert_eq!(broker.seq,5);
+            });
+            Ok(())
+        }).unwrap();
+        assert!(!active());
     }
     #[test] fn applescript_compiles_and_reuses_one_worker_without_network_changes() {
         let mock=SCRIPT.replace("set answer to do shell script cmd with administrator privileges", "set answer to \"SSHUB_EXIT_0\"");

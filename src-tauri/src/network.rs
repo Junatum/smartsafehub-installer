@@ -160,7 +160,16 @@ fn failsafe_target(req:&Request, op:&str)->Result<(std::net::Ipv4Addr,String),St
     let mac=s.peer_mac.filter(|m|m.len()==17 && m.bytes().enumerate().all(|(i,b)|if i%3==2 {b==b'-'} else {b.is_ascii_hexdigit()})).ok_or("Failsafe 대상 MAC을 확인하지 못했습니다.")?;
     Ok((std::net::Ipv4Addr::new(192,168,1,100),mac))
 }
+// All Failsafe transactions (manual verification, manual preparation and automatic
+// recovery) share a bounded macOS authorization invocation. No authorization is
+// requested until the operation lock is held and the network journal is saved.
 pub fn with_failsafe<T>(req:&Request, work:impl FnOnce(&FailsafeSession)->Result<T,String>)->Result<T,String> {
+    #[cfg(target_os="macos")]
+    { crate::mac_pilot_auth::scoped(||with_failsafe_inner(req,work)) }
+    #[cfg(not(target_os="macos"))]
+    { with_failsafe_inner(req,work) }
+}
+fn with_failsafe_inner<T>(req:&Request, work:impl FnOnce(&FailsafeSession)->Result<T,String>)->Result<T,String> {
     if !req.valid() || req.model!=crate::oem_recovery::MODEL {return Err("지원하지 않는 복원 모델 또는 어댑터입니다.".into());}
     let _guard=OPERATION.try_lock().map_err(|_|"다른 네트워크 작업이 진행 중입니다.")?;
     if CLOSING.load(Ordering::SeqCst) {return Err("프로그램 종료 중입니다.".into());}
@@ -174,16 +183,6 @@ pub fn with_failsafe<T>(req:&Request, work:impl FnOnce(&FailsafeSession)->Result
         if backend("restore",None)?.pending {return Err("복구 기록이 남아 있습니다.".into());}
         Ok(())
     })
-}
-
-/// Only the non-destructive pilot shares the macOS authorization invocation.
-/// The worker is lazy: no prompt until with_failsafe owns the operation lock
-/// and the original network state has been journaled.
-pub fn with_failsafe_pilot<T>(req:&Request, work:impl FnOnce(&FailsafeSession)->Result<T,String>)->Result<T,String> {
-    #[cfg(target_os="macos")]
-    { crate::mac_pilot_auth::scoped(||with_failsafe(req,work)) }
-    #[cfg(not(target_os="macos"))]
-    { with_failsafe(req,work) }
 }
 
 /// Keep the same operation lock from the final native probe through post-ACK settling, restore and observation.

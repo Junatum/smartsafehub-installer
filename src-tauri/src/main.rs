@@ -109,7 +109,7 @@ async fn stock_verify_failsafe(request: network::Request, isolated: bool) -> Res
 async fn recovery_pilot_test(app: tauri::AppHandle, request: network::Request, isolated: bool, password: String) -> Result<(),String> {
     let password=recovery_pilot::Password::new(password)?;
     if !isolated || request.model!=oem_recovery::MODEL || !transfer_enabled(&request.model) {return Err("AX3000SM 시험 기기와 LAN1 직결을 확인하세요.".into());}
-    tauri::async_runtime::spawn_blocking(move || network::with_failsafe_pilot(&request,|session| {
+    tauri::async_runtime::spawn_blocking(move || network::with_failsafe(&request,|session| {
         recovery_pilot::run(session,&password,|stage| {let _=app.emit("pilot-progress",stage);})?;
         session.restore()
     })).await.map_err(|_|"자동 복구 시험이 중단되었습니다. 세션 만료 및 정상 부팅, PC 네트워크 상태를 확인하세요.".to_string())?
@@ -119,7 +119,7 @@ async fn stock_prepare_auto(window: tauri::WebviewWindow, request: network::Requ
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
     let password=recovery_pilot::Password::new(password)?;
     if !isolated || request.model!=oem_recovery::MODEL || !transfer_enabled(&request.model) {return Err("AX3000SM 시험 기기와 LAN1 직결을 확인하세요.".into());}
-    tauri::async_runtime::spawn_blocking(move || network::with_failsafe_pilot(&request,|session| {
+    tauri::async_runtime::spawn_blocking(move || network::with_failsafe(&request,|session| {
         firmware::prepare_stock_auto(&request,session,&password,|stage| {let _=window.emit("pilot-progress",stage);},|inspected| {
             Ok(window.dialog().message(format!("AX3000SM 읽기 전용 검증 완료. 자동 복구 요청 후 4분 이내에 승인과 재검증을 끝내야 합니다. OEM용 빈 볼륨 265 LEB를 준비한 뒤 확보 예정인 공간: {} LEB. 기존 설정·앱·사용자 데이터가 영구 삭제됩니다. 백업과 공식 펌웨어를 확인했으며 삭제 후에는 정상 부팅하지 않고 RESET 복구로 직접 진행하는 데 동의합니까?",inspected.available_pebs))
                 .title("공식 펌웨어 복원 · 데이터 영구 삭제")

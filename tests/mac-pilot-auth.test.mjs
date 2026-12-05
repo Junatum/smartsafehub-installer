@@ -7,17 +7,17 @@ const unix=read('src-tauri/src/unix_network.rs');
 const network=read('src-tauri/src/network.rs');
 const main=read('src-tauri/src/main.rs');
 
-test('macOS 자동 복구 시험은 별도의 단일 AppleScript 인증 세션을 유지한다',()=>{
+test('macOS 수동 및 자동 복구는 동일한 제한된 AppleScript 인증 세션을 사용한다',()=>{
  const pilot=main.slice(main.indexOf('async fn recovery_pilot_test'),main.indexOf('async fn failsafe_window_hint'));
- assert.match(pilot,/network::with_failsafe_pilot\(&request/);
+ assert.match(pilot,/network::with_failsafe\(&request/);
  const manual=main.slice(main.indexOf('async fn stock_verify_failsafe'),main.indexOf('async fn recovery_pilot_test'));
  assert.match(manual,/network::with_failsafe\(&request/);
  assert.doesNotMatch(manual,/with_failsafe_pilot/);
  const prepare=main.slice(main.indexOf('async fn stock_prepare_recovery'),main.indexOf('fn firmware_clear'));
  assert.match(prepare,/network::with_failsafe\(&request/);
- const wrapper=network.slice(network.indexOf('pub fn with_failsafe_pilot'),network.indexOf('/// Keep the same operation lock'));
- assert.match(wrapper,/crate::mac_pilot_auth::scoped\(\|\|with_failsafe\(req,work\)\)/);
- assert.match(wrapper,/#\[cfg\(not\(target_os="macos"\)\)\]\s*\{ with_failsafe\(req,work\) \}/);
+ const wrapper=network.slice(network.indexOf('pub fn with_failsafe'),network.indexOf('fn with_failsafe_inner'));
+ assert.match(wrapper,/crate::mac_pilot_auth::scoped\(\|\|with_failsafe_inner\(req,work\)\)/);
+ assert.match(wrapper,/#\[cfg\(not\(target_os="macos"\)\)\]\s*\{ with_failsafe_inner\(req,work\) \}/);
  assert.match(auth,/if scope\.broker\.is_none\(\)[\s\S]*?scope\.broker=Some\(Broker::new\(name\)\?\)/);
  assert.equal([...auth.matchAll(/Command::new\("\/usr\/bin\/osascript"\)/g)].length,1);
  assert.match(auth,/let _guard=SessionGuard;\s*work\(\)/);
@@ -27,7 +27,7 @@ test('macOS 자동 복구 시험은 별도의 단일 AppleScript 인증 세션�
 test('macOS 인증 세션은 선택한 장치의 정해진 네트워크 명령만 실행한다',()=>{
  const script=auth.split('const SCRIPT: &str = r#"')[1].split('"#;')[0];
  assert.equal([...script.matchAll(/with administrator privileges/g)].length,1);
- assert.match(script,/repeat 600 times/);
+ assert.match(script,/repeat 1200 times/);
  assert.match(script,/set nic to quoted form of/);
  assert.match(script,/set cmd to "\/sbin\/ifconfig " & nic & " inet 192\.168\.1\.100 netmask 255\.255\.255\.0 alias"/);
  assert.match(script,/set cmd to "\/sbin\/ifconfig " & nic & " inet 192\.168\.1\.100 -alias"/);
@@ -35,7 +35,7 @@ test('macOS 인증 세션은 선택한 장치의 정해진 네트워크 명령�
  assert.match(script,/else\s+return\s+end if/);
  assert.doesNotMatch(script,/set cmd to verb|do shell script verb|sudo|password|192\.168\.0\./);
  assert.match(auth,/action\(exe,args,&broker\.name\)\.or_else\(\|\|service_action\(exe,args,&scope.service,false\)\)\.ok_or\(ERROR\)/);
- assert.match(auth,/action==Action::Add && broker\.seq!=1/);
+ assert.match(auth,/action==Action::Add && scope\.added/);
  assert.match(auth,/mode\(0o700\)/);
  assert.match(auth,/mode\(0o600\)/);
  assert.match(auth,/\.take\(65\)/);
@@ -70,7 +70,21 @@ test('일반 macOS 설치는 journal과 동일한 어댑터에서 인증 세션�
  assert.match(auth,/if !broker.recovery_reusable\(\)\? \{drop\(scope.broker.take\(\)\);\}/);
  assert.match(auth,/scope.broker.is_none\(\)\{scope.broker=Some\(Broker::start_service\(&scope.name,&recovery_script\(\),&scope.service\)\?\);\}/);
  assert.match(unix,/if crate::mac_pilot_auth::recovery_active\(\)\? \{[\s\S]*?if j.failsafe \{return Err[\s\S]*?with_auth_marker\(\|\|crate::mac_pilot_auth::run_recovery\(exe,args,&j.name\)\)/);
- assert.match(unix,/let result=restore_inner\(\);[\s\S]*?mac_pilot_auth::end_recovery\(\);\s*result/);
+ assert.match(unix,/let result=restore_mac\(\);[\s\S]*?mac_pilot_auth::end_recovery\(\);\s*result/);
  assert.match(auth,/Ok\(value\) if value=="SSHUB_AUTH_UNKNOWN"=>\{drop\(scope.broker.take\(\)\);Err/);
  assert.match(auth,/ownerPid/);
+});
+
+test('journaled rollback after relaunch gets one bound scope; unknown commands never replay',()=>{
+ const restore=unix.slice(unix.indexOf('fn restore_mac()'),unix.indexOf('fn restore_inner()'));
+ assert.ok(restore.indexOf('check_auth_marker()?')<restore.indexOf('bind_service'));
+ assert.ok(restore.indexOf('n.name!=j.name')<restore.indexOf('bind_service'));
+ assert.match(restore,/if j\.failsafe[\s\S]*?scoped\(\|\|\{[\s\S]*?bind_service\(&j.name,service\)\?;[\s\S]*?restore_inner\(\)/);
+ assert.match(restore,/begin_recovery_service\(&j.name,service\)\?;/);
+ const scoped=auth.slice(auth.indexOf('pub fn run(exe:'),auth.indexOf('// Ordinary bootloader'));
+ assert.ok(scoped.indexOf('scope.added')<scoped.indexOf('broker.recovery_reusable()?'));
+ assert.match(scoped,/if !broker\.recovery_reusable\(\)\? \{/);
+ assert.match(scoped,/if action==Action::Add \{scope.added=true;\}/);
+ assert.equal([...scoped.matchAll(/\.call\(action\)/g)].length,1);
+ assert.match(unix,/bind_service\(&n.name,j.dhcp.as_ref\(\).map_or/);
 });

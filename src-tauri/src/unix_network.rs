@@ -385,10 +385,33 @@ fn check_alias_not_dhcp(n:&Nic,local:Ipv4Addr)->Result<(),String>{
     Ok(())
 }
 fn restore()->Result<(),String>{
+    #[cfg(target_os="macos")]
+    let result=restore_mac();
+    #[cfg(not(target_os="macos"))]
     let result=restore_inner();
     #[cfg(target_os="macos")]
     crate::mac_pilot_auth::end_recovery();
     result
+}
+// After a relaunch or a failed transaction, reuse one authorization invocation
+// for the exact journaled rollback instead of prompting for each mutation.
+#[cfg(target_os="macos")]
+fn restore_mac()->Result<(),String>{
+    check_auth_marker()?;
+    if crate::mac_pilot_auth::active() || crate::mac_pilot_auth::recovery_active()? {return restore_inner();}
+    let Some(j)=journal()? else{return Ok(())};
+    let all=nics()?;let n=selected(&all,&j.request)?;
+    if n.name!=j.name{return Err(err("어댑터 이름이 변경되었습니다."));}
+    let service=j.dhcp.as_ref().map_or("",|service|service.name.as_str());
+    if j.failsafe {
+        crate::mac_pilot_auth::scoped(||{
+            crate::mac_pilot_auth::bind_service(&j.name,service)?;
+            restore_inner()
+        })
+    }else{
+        crate::mac_pilot_auth::begin_recovery_service(&j.name,service)?;
+        restore_inner()
+    }
 }
 fn restore_inner()->Result<(),String>{
     check_auth_marker()?;
@@ -667,7 +690,7 @@ pub fn backend(op:&str,req:Option<&Request>)->Result<Status,String>{
                 #[cfg(target_os="macos")]
                 {
                     if !failsafe {if let Some(service)=&j.dhcp{crate::mac_pilot_auth::begin_recovery_service(&n.name,&service.name)?;}else{crate::mac_pilot_auth::begin_recovery(&n.name)?;}}
-                    else if crate::mac_pilot_auth::active(){if let Some(service)=&j.dhcp{crate::mac_pilot_auth::bind_service(&n.name,&service.name)?;}}
+                    else if crate::mac_pilot_auth::active(){crate::mac_pilot_auth::bind_service(&n.name,j.dhcp.as_ref().map_or("",|service|service.name.as_str()))?;}
                     switch_dhcp(&j,false)?;
                 }
                 Ok(())
