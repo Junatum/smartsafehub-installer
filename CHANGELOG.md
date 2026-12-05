@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.13
+
+### Improved
+- Redesign all six installer steps with guide-first layouts, clearer typography, consistent navigation, and distinct actions and safety notices.
+- Keep automatic recovery first and show physical connection instructions beside the adapter and recovery controls. Existing installation and restoration behavior is unchanged.
+
+### Tests
+- Cover guide and action panel reflow, keyboard-visible controls, and scrolling at default and minimum window sizes.
+
 ## 1.0.12
 
 ### Improved

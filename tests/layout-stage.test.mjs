@@ -13,3 +13,19 @@ test('both native and simulated progress use separate stage marker, label and st
   assert.ok(source.includes(`<small class="install-stage-status">{${progress}.completed>i?'완료'`));
  }
 });
+
+test('guide-first connection and recovery keep the existing safety controls', () => {
+ const pilot = readFileSync(new URL('../src/RecoveryPilot.tsx', import.meta.url), 'utf8');
+ const connection = source.slice(source.indexOf('{state.step===2&&'), source.indexOf('{state.step===3&&'));
+ assert.match(connection, /guide-columns connection-layout/);
+ assert.match(connection, /class="guide-panel"/);
+ assert.match(connection, /class="info action-panel"/);
+ assert.match(connection, /\{lanPortLabel\}/);
+ assert.match(connection, /checked=\{state.connected\} disabled=\{state.adapter===null\|\|busy\|\|networkBlocked\}/);
+ assert.match(pilot, /guide-columns pilot-layout/);
+ assert.match(pilot, /class="guide-panel"/);
+ assert.match(pilot, /class="info failsafe-guide pilot-panel"/);
+ assert.match(pilot, /disabled=\{busy\|\|blocked\|\|restoreBlocked\|\|!isolated\|\|!hasPassword\} onClick=\{\(\)=>void start\(true\)\}/);
+ assert.match(pilot, /disabled=\{busy\|\|blocked\|\|!isolated\|\|!hasPassword\} onClick=\{\(\)=>void start\(\)\}/);
+ assert.match(pilot, /읽기 전용 검사 후 별도 승인 창에서 동의하면 기존 데이터가 영구 삭제됩니다/);
+});
