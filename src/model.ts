@@ -40,7 +40,7 @@ export function canTransfer(s:Wizard, device:Device|undefined, status:NetworkSta
   return s.step===3 && s.consent && s.connected && active && firmwareReady && confirmed && device?.code===s.device && device.transferSupported===true && status?.pending===true && status.elevated && status.supported && /^([0-9A-Fa-f]{2}-){5}[0-9A-Fa-f]{2}$/.test(peer);
 }
 
-export type BootReport = {expectedBuildId?:string; expectedVersion:string; expectedModel:string; expectedSha256:string; peerMac:string; recoveryMac?:string; networkRestored:boolean; observation:string; detail:string; identity?:string; storage?:string;routeCheck?:string;identityCheck?:string;shellCheck?:string;overlayMetadata?:string};
+export type BootReport = {expectedBuildId?:string; actualBuildId?:string|null; expectedVersion:string; expectedModel:string; expectedSha256:string; peerMac:string; recoveryMac?:string; networkRestored:boolean; observation:string; detail:string; identity?:string; storage?:string;routeCheck?:string;identityCheck?:string;shellCheck?:string;overlayMetadata?:string};
 export function bootVerified(report:BootReport):boolean {
   return report.observation==='shell_ready' || (report.observation==='identity_ready' && report.identity==='match');
 }
@@ -139,9 +139,12 @@ export function canPrepareSysupgrade(report:BootReport|null, net:NetworkStatus|n
   return !!report && report.expectedModel==='iptime-ax3000sm' && report.networkRestored && net?.pending===false && bootVerified(report) && report.identity==='match' && report.storage==='factory_pending';
 }
 export type LocalFactoryMetadata = {buildId:string; sha256:string; sysupgradeSha256:string};
+export function canSelectLocalManifest(s:Wizard,a:ActionState,preparing:boolean):boolean {
+  return s.device==='iptime-ax3000sm' && canSelectStock(s,a,preparing);
+}
 export function canSelectLocalFactory(s:Wizard,a:ActionState,preparing:boolean,m:LocalFactoryMetadata):boolean {
-  return s.device==='iptime-ax3000sm' && canSelectStock(s,a,preparing) &&
-    /^[A-Za-z0-9._-]{1,128}$/.test(m.buildId) && m.buildId!=='.' && m.buildId!=='..' && /^[a-fA-F0-9]{64}$/.test(m.sha256) && /^[a-fA-F0-9]{64}$/.test(m.sysupgradeSha256) && m.sha256.toLowerCase()!==m.sysupgradeSha256.toLowerCase();
+  return canSelectLocalManifest(s,a,preparing) &&
+    /^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{7,40}$/.test(m.buildId) && /^[a-fA-F0-9]{64}$/.test(m.sha256) && /^[a-fA-F0-9]{64}$/.test(m.sysupgradeSha256) && m.sha256.toLowerCase()!==m.sysupgradeSha256.toLowerCase();
 }
 export function canSelectStock(s:Wizard,a:ActionState,preparing:boolean):boolean {
   return s.step===1 && canPrepareFirmware(s,a,preparing);

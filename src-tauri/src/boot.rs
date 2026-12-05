@@ -9,6 +9,7 @@ use std::{net::Ipv4Addr, sync::{Mutex, atomic::{AtomicU64,Ordering}}, time::{Dur
 pub struct Report {
     pub expected_version: String,
     pub expected_build_id: String,
+    pub actual_build_id: Option<String>,
     pub expected_model: String,
     pub expected_sha256: String,
     pub peer_mac: String,
@@ -48,7 +49,7 @@ fn remember(request: &Request, mac: &str, report: &Report, local_factory: bool) 
 pub fn complete(session: &RecoverySession<'_>, request: &Request, mac: &str,
     info: &installer_engine::firmware::FirmwareInfo, local_factory: bool,
     progress: impl Fn(&'static str, u64)) -> Report {
-    let mut report = Report { expected_version:info.version.clone(), expected_build_id:info.build_id.clone(), expected_model:request.model.clone(), expected_sha256:info.sha256.clone(), peer_mac:mac.into(), recovery_mac:mac.into(), network_restored:false, observation:"restore_failed", identity:"unavailable",storage:"unknown", detail:String::new(), route_check:"boot_route_not_checked", identity_check:"boot_http_not_checked", overlay_metadata:"unknown", shell_check:"boot_shell_not_checked" };
+    let mut report = Report { expected_version:info.version.clone(), expected_build_id:info.build_id.clone(), actual_build_id:None, expected_model:request.model.clone(), expected_sha256:info.sha256.clone(), peer_mac:mac.into(), recovery_mac:mac.into(), network_restored:false, observation:"restore_failed", identity:"unavailable",storage:"unknown", detail:String::new(), route_check:"boot_route_not_checked", identity_check:"boot_http_not_checked", overlay_metadata:"unknown", shell_check:"boot_shell_not_checked" };
     // The last ACK is not a flash-complete signal. No close, restore or new transfer
     // may occur during this conservative settling interval (network lock is held).
     settle("settling", &progress);
@@ -78,7 +79,7 @@ pub fn complete_stock(session:&RecoverySession<'_>,request:&Request,mac:&str,
     progress("restoring",0);
     let restored=session.restore();
     if let Ok(mut request_slot)=STOCK_REQUEST.lock(){*request_slot=Some(request.clone());}
-    Report { expected_version:String::new(),expected_build_id:String::new(),expected_model:request.model.clone(),
+    Report { expected_version:String::new(),expected_build_id:String::new(),actual_build_id:None,expected_model:request.model.clone(),
         expected_sha256:info.sha256.clone(),peer_mac:mac.into(),recovery_mac:mac.into(),network_restored:restored.is_ok(),
         observation:"stock_manual",identity:"unavailable",storage:"unknown",detail:restored.err().unwrap_or_default(), route_check:"boot_route_not_checked", identity_check:"boot_http_not_checked", overlay_metadata:"unknown", shell_check:"boot_shell_not_checked" }
 }
@@ -93,7 +94,7 @@ fn retained_storage(previous: &'static str, observed: &'static str) -> &'static 
 
 // Identity is independent of HTML. Both must be obtained only from the same
 // guarded source, and two consecutive observations are required for success.
-#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+#[derive(Clone,Debug,PartialEq,Eq)]
 struct Sample { source: Ipv4Addr, peer:Option<boot::Mac>, identity: boot::IdentityProbe, shell: Evidence }
 fn observe(model:&str,build:&str,source:&mut dyn FnMut()->Result<Ipv4Addr,&'static str>,
     identity:impl FnOnce(Ipv4Addr,&str,&str)->boot::IdentityProbe,
@@ -127,6 +128,7 @@ fn apply_sample(report:&mut Report,sample:Result<Sample,&'static str>,previous:&
     report.identity_check="boot_http_not_checked";
     report.shell_check="boot_shell_not_checked";
     report.overlay_metadata="unknown";
+    report.actual_build_id=None;
     let current=match sample {Ok(s)=>s,Err(code)=>{report.route_check=code;*previous=None;return false;}};
     report.route_check="boot_route_ok";
     report.identity_check=current.identity.diagnostic;
@@ -141,11 +143,12 @@ fn apply_sample(report:&mut Report,sample:Result<Sample,&'static str>,previous:&
         return stable;
     }
     let observed=current.identity.observation;
+    report.actual_build_id=current.identity.actual_build_id.clone();
     // Record a mismatch immediately; it may never silently become manual success.
     if observed.identity=="mismatch" {report.identity="mismatch";}
     let stable=previous.as_ref().is_some_and(|last| last.source==current.source && last.peer==current.peer && last.identity==current.identity &&
         (observed.identity!="unavailable" || (last.shell==Evidence::SmartSafeHubShell && current.shell==Evidence::SmartSafeHubShell)));
-    *previous=Some(current);
+    *previous=Some(current.clone());
     if !stable {return false;}
     report.identity=retained_identity(report.identity,observed.identity);
     report.storage=retained_storage(report.storage,observed.storage);
@@ -257,33 +260,33 @@ pub fn open_stock()->Result<(),String>{
 }
 #[cfg(test)]
 mod tests {
-    fn report()->Report { Report{expected_version:"test".into(),expected_build_id:"build-1".into(),expected_model:"iptime-ax3000sm".into(),expected_sha256:"a".repeat(64),peer_mac:"02-11-22-33-44-55".into(),recovery_mac:"02-11-22-33-44-55".into(),network_restored:true,observation:"no_route",identity:"unavailable",storage:"unknown",detail:String::new(),route_check:"boot_route_not_checked",identity_check:"boot_http_not_checked",overlay_metadata:"unknown", shell_check:"boot_shell_not_checked"} }
+    fn report()->Report { Report{expected_version:"test".into(),expected_build_id:"build-1".into(),actual_build_id:None,expected_model:"iptime-ax3000sm".into(),expected_sha256:"a".repeat(64),peer_mac:"02-11-22-33-44-55".into(),recovery_mac:"02-11-22-33-44-55".into(),network_restored:true,observation:"no_route",identity:"unavailable",storage:"unknown",detail:String::new(),route_check:"boot_route_not_checked",identity_check:"boot_http_not_checked",overlay_metadata:"unknown", shell_check:"boot_shell_not_checked"} }
     fn sample(identity:&'static str,storage:&'static str,shell:Evidence)->Sample {
-        Sample{source:Ipv4Addr::new(192,168,1,100),peer:None,identity:boot::IdentityProbe{observation:boot::IdentityObservation{identity,storage},overlay_metadata:"unknown",diagnostic:"boot_http_schema4"},shell}
+        Sample{source:Ipv4Addr::new(192,168,1,100),peer:None,identity:boot::IdentityProbe{observation:boot::IdentityObservation{identity,storage},overlay_metadata:"unknown",diagnostic:"boot_http_schema4",actual_build_id:None},shell}
     }
     #[test] fn exact_api_match_can_verify_without_login_html_only_after_two_samples(){
         let mut r=report();let mut previous=None;
         let s=sample("match","persistent",Evidence::OtherPage);
-        assert!(!apply_sample(&mut r,Ok(s),&mut previous));assert_ne!(r.identity,"match");
-        assert!(apply_sample(&mut r,Ok(s),&mut previous));assert_eq!(r.observation,"identity_ready");assert_eq!(r.storage,"persistent");assert_eq!(r.shell_check,"boot_shell_other");
+        assert!(!apply_sample(&mut r,Ok(s.clone()),&mut previous));assert_ne!(r.identity,"match");
+        assert!(apply_sample(&mut r,Ok(s.clone()),&mut previous));assert_eq!(r.observation,"identity_ready");assert_eq!(r.storage,"persistent");assert_eq!(r.shell_check,"boot_shell_other");
         assert!(!apply_sample(&mut r,Err("boot_route_peer_mismatch"),&mut previous));assert_eq!(r.identity,"unavailable");assert_eq!(r.storage,"unknown");assert!(previous.is_none());
     }
     #[test] fn unstable_source_or_missing_storage_cannot_complete_ax3000sm(){
         let mut r=report();let mut previous=None;
         let mut s=sample("match","persistent",Evidence::Redirect);
-        assert!(!apply_sample(&mut r,Ok(s),&mut previous));s.source=Ipv4Addr::new(192,168,1,101);
-        assert!(!apply_sample(&mut r,Ok(s),&mut previous));assert_ne!(r.identity,"match");
+        assert!(!apply_sample(&mut r,Ok(s.clone()),&mut previous));s.source=Ipv4Addr::new(192,168,1,101);
+        assert!(!apply_sample(&mut r,Ok(s.clone()),&mut previous));assert_ne!(r.identity,"match");
         let s=sample("match","unknown",Evidence::SmartSafeHubShell);
-        assert!(!apply_sample(&mut r,Ok(s),&mut previous));assert!(!apply_sample(&mut r,Ok(s),&mut previous));assert_eq!(r.storage,"unknown");
+        assert!(!apply_sample(&mut r,Ok(s.clone()),&mut previous));assert!(!apply_sample(&mut r,Ok(s.clone()),&mut previous));assert_eq!(r.storage,"unknown");
     }
     #[test] fn mismatch_is_sticky_and_factory_pending_is_not_persistent(){
         let mut r=report();let mut previous=None;
         let mismatch=sample("mismatch","unknown",Evidence::OtherPage);
         assert!(!apply_sample(&mut r,Ok(mismatch),&mut previous));assert_eq!(r.identity,"mismatch");
         let missing=sample("unavailable","unknown",Evidence::SmartSafeHubShell);
-        assert!(!apply_sample(&mut r,Ok(missing),&mut previous));assert!(apply_sample(&mut r,Ok(missing),&mut previous));assert_eq!(r.identity,"mismatch");
+        assert!(!apply_sample(&mut r,Ok(missing.clone()),&mut previous));assert!(apply_sample(&mut r,Ok(missing.clone()),&mut previous));assert_eq!(r.identity,"mismatch");
         let pending=sample("match","factory_pending",Evidence::OtherPage);
-        assert!(!apply_sample(&mut r,Ok(pending),&mut previous));assert!(apply_sample(&mut r,Ok(pending),&mut previous));assert_eq!(r.storage,"factory_pending");
+        assert!(!apply_sample(&mut r,Ok(pending.clone()),&mut previous));assert!(apply_sample(&mut r,Ok(pending.clone()),&mut previous));assert_eq!(r.storage,"factory_pending");
     }
     #[test] fn api_probe_runs_without_html_and_route_change_discards_response(){
         let first=Ipv4Addr::new(192,168,1,100);let second=Ipv4Addr::new(192,168,1,101);
@@ -307,7 +310,7 @@ mod tests {
         let rejected=Sample{source:first.source,peer:Some(first.peer),identity:boot::IdentityProbe::failed("boot_http_peer_mismatch"),shell:Evidence::NoResponse};
         assert!(apply_sample(&mut r,Ok(rejected),&mut previous));assert_ne!(r.identity,"match");assert_eq!(r.route_check,"boot_route_peer_mismatch");
         let mut good=sample("match","persistent",Evidence::OtherPage);good.peer=Some(first.peer);good.identity.overlay_metadata="stale";
-        assert!(!apply_sample(&mut r,Ok(good),&mut previous));assert!(apply_sample(&mut r,Ok(good),&mut previous));
+        assert!(!apply_sample(&mut r,Ok(good.clone()),&mut previous));assert!(apply_sample(&mut r,Ok(good.clone()),&mut previous));
         assert_eq!(r.peer_mac,"B0-38-6C-02-35-4B");assert_eq!(r.overlay_metadata,"stale");
     }
 

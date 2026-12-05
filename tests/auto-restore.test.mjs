@@ -5,7 +5,9 @@ const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 test('automatic restore requires native confirmation after session-bound inspection and never cancels after prepare',()=>{
  const p=read('src-tauri/src/recovery_pilot.rs'),main=read('src-tauri/src/main.rs');
  const mode=p.slice(p.indexOf('pub fn run_restore'),p.indexOf('fn run_mode'));
- assert.ok(mode.indexOf('inspect {id} {minimum}')<mode.indexOf('approve(&inspected)'));
+ assert.ok(mode.indexOf('inspect_with_retry(dir,session,id,minimum,&progress)')<mode.indexOf('approve(&inspected)'));
+ assert.ok(p.includes('ssh(dir,&format!("inspect {id} {minimum}"),None)'));
+ assert.ok(p.includes('if restore.is_none(){ready(&dir,session,&id)?;}'));
  assert.ok(mode.indexOf('approve(&inspected)')<mode.indexOf('mark_attempted()?'));
  assert.ok(mode.indexOf('mark_attempted()?')<mode.indexOf('prepare {id} {minimum}'));
  assert.equal((mode.match(/prepare \{id\} \{minimum\}/g)||[]).length,1);
@@ -56,3 +58,6 @@ test('macOS Failsafe verification polls only classified direct route gaps withou
  assert.ok(peer.indexOf('current_route(n,source,target)?')<peer.indexOf('let ping_result=ping(n,source,target)'));
  assert.ok(peer.lastIndexOf('current_route(n,source,target)?')>peer.indexOf('let ping_result=ping(n,source,target)'));
 });
+
+import {pilotRemaining} from '../src/recovery-pilot.ts';
+test('approval countdown expires without extending the original window',()=>{assert.equal(pilotRemaining(1000,1000,240),240);assert.equal(pilotRemaining(1000,240001,240),1);assert.equal(pilotRemaining(1000,241000,240),0);assert.equal(pilotRemaining(1000,999999,240),0);});

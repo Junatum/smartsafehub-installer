@@ -22,7 +22,7 @@ test('cancel is verified once, while destructive failures do not suggest expiry 
  const p=read('src-tauri/src/recovery_pilot.rs'),f=read('src-tauri/src/firmware.rs');
  const mode=p.slice(p.indexOf('fn run_mode'),p.indexOf('#[cfg(test)]'));
  assert.match(mode,/취소 직전 네트워크 확인/);assert.equal((mode.match(/cancel \{id\}/g)||[]).length,1);assert.match(mode,/cancel_reply_may_have_arrived/);assert.match(mode,/reply.exact\(&support\)/);
- assert.match(mode,/if destructive\(\)\{e\}else/);assert.match(f,/삭제가 시작되었을 수 있습니다/);
+ assert.match(mode,/if destructive\(\)\{return e;\}/);assert.match(f,/삭제가 시작되었을 수 있습니다/);
 });
 test('completion spacing is scoped to OEM and recovery uses automatic-first choice',()=>{
  const u=read('src/main.tsx'),c=read('src/style.css'),p=read('src/RecoveryPilot.tsx');

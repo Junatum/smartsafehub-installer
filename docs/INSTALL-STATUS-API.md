@@ -1,6 +1,6 @@
 # Installation status API (schema 5 for AX3000SM)
 
-Installer 1.0.8 requires LuCI 0.2.37-r9 or later for automatic AX3000SM verification.
+Installer 1.0.9 requires LuCI 0.2.37-r9 or later for automatic AX3000SM verification.
 
 GET http://192.168.1.1/cgi-bin/smartsafehub-install-identity?schema=5
 

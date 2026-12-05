@@ -1,29 +1,32 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { listen } from '@tauri-apps/api/event';
-import { pilotStageLabel } from './recovery-pilot.ts';
+import { pilotStageLabel, pilotRemaining } from './recovery-pilot.ts';
 
 export function RecoveryPilot({busy,blocked,run,restore,restoreBlocked}:{busy:boolean;blocked:boolean;run:(password:string,isolated:boolean)=>Promise<void>;restore:(password:string,isolated:boolean)=>Promise<boolean>;restoreBlocked:boolean}){
  const [isolated,setIsolated]=useState(false),[hasPassword,setHasPassword]=useState(false),[stage,setStage]=useState(''),[result,setResult]=useState<'idle'|'success'|'failed'>('idle'),[error,setError]=useState('');
- const password=useRef<HTMLInputElement>(null),running=useRef(false);
- useEffect(()=>{const sub=listen<string>('pilot-progress',e=>{if(running.current)setStage(pilotStageLabel(e.payload));});return ()=>{void sub.then(f=>f()).catch(()=>{});};},[]);
+ const password=useRef<HTMLInputElement>(null),running=useRef(false),armedAt=useRef<number|null>(null);
+ const [phase,setPhase]=useState(''),[remaining,setRemaining]=useState(0);
+ useEffect(()=>{if(!busy||!phase||armedAt.current===null)return;const tick=()=>setRemaining(pilotRemaining(armedAt.current??performance.now(),performance.now(),phase==='waiting_return'?330:240));tick();const timer=window.setInterval(tick,1000);return ()=>window.clearInterval(timer);},[busy,phase]);
+ useEffect(()=>{const sub=listen<string>('pilot-progress',e=>{if(running.current){if(e.payload==='reconnecting')armedAt.current=performance.now();setPhase(e.payload);setStage(pilotStageLabel(e.payload));}});return ()=>{void sub.then(f=>f()).catch(()=>{});};},[]);
  async function start(actual=false){
    if(running.current||busy||blocked||(actual&&restoreBlocked)||!isolated||!password.current?.value)return;
-   running.current=true;setResult('idle');setError('');setStage('선택한 유선 네트워크 확인 중…');
+   running.current=true;armedAt.current=null;setPhase('');setResult('idle');setError('');setStage('선택한 유선 네트워크 확인 중…');
    const secret=password.current.value;password.current.value='';setHasPassword(false);
    try{if(actual){await restore(secret,isolated);setStage('');}else{await run(secret,isolated);setStage('');setResult('success');}}
    catch(e){setStage('');setResult('failed');setIsolated(false);setError(typeof e==='string'?e:'자동 복구 결과를 확인하지 못했습니다.');}
-   finally{running.current=false;}
+   finally{running.current=false;armedAt.current=null;setPhase('');}
  }
  return <section class="info failsafe-guide pilot-panel" aria-label="자동 Failsafe 진입">
    <strong>자동 Failsafe 진입</strong>
    <p>자동 복원 기능이 활성화된 AX3000SM 펌웨어에서만 지원합니다. 관리자 인증 후 자동 복구 환경으로 진입하며, 데이터를 삭제하기 전에 별도의 승인을 요청합니다.</p>
    <label class="check"><input type="checkbox" checked={isolated} disabled={busy||blocked} onChange={e=>setIsolated(e.currentTarget.checked)}/>공유기의 LAN1에 PC를 케이블로 직접 연결했고 WAN·Wi-Fi·VPN 및 다른 네트워크를 분리했습니다. (스위치나 허브를 사용하지 마세요.)</label>
    <label>공유기 관리자 비밀번호<input ref={password} type="password" maxLength={512} autoComplete="off" disabled={busy||blocked} placeholder="공유기 관리자 비밀번호" onInput={e=>setHasPassword(e.currentTarget.value.length>0)}/></label>
-   <p class="muted">보안 연결은 자동으로 확인합니다. 비밀번호는 암호화된 연결에서만 사용하며 저장하지 않습니다. PC의 임시 IP 변경을 위한 운영체제 관리자 인증은 별도입니다.</p>
+   <p class="muted">자동 복원 전에 공유기 웹사이트에서 root 관리자 비밀번호를 실제로 설정하고 저장해야 합니다. 설정하지 않으면 보안 API가 접근을 거부합니다. 보안 연결은 자동으로 확인합니다. 비밀번호는 암호화된 연결에서만 사용하며 저장하지 않습니다. PC의 임시 IP 변경을 위한 운영체제 관리자 인증은 별도입니다.</p>
    <details class="muted"><summary>개발자용 비파괴 진입 시험</summary><button class="subtle" disabled={busy||blocked||!isolated||!hasPassword} onClick={()=>void start()}>{busy?'자동 복구 시험 중…':'자동 진입 및 정상 복귀 시험'}</button></details>
    <p class="error">공식 펌웨어 복원은 별도로 활성화된 ROM에서만 가능합니다. 읽기 전용 검사 후 별도의 확인 창에서 동의해야 기존 데이터가 영구 삭제됩니다.</p>
    <button class="primary" disabled={busy||blocked||restoreBlocked||!isolated||!hasPassword} onClick={()=>void start(true)}>자동 복구 시작</button>
    {stage&&<p role="status" aria-live="polite">{stage} 전원 및 LAN1 연결을 유지하세요.</p>}
+   {busy&&armedAt.current!==null&&['reconnecting','inspecting','inspect_retry','approval','waiting_return'].includes(phase)&&<p class="muted">{phase==='waiting_return'?'정상 부팅 API 관측 대기 한도':'Installer 삭제 승인 안전 한도'}: 약 {Math.floor(remaining/60)}분 {remaining%60}초 · 공유기의 실제 세션 시간과 다를 수 있습니다.</p>}
    {result==='success'&&<p class="failsafe-success" role="status">✓ 자동 복구 진입, 제한된 SSH 상태 확인, 취소 및 정상 부팅, PC 네트워크 복원 완료. 데이터를 삭제하지 않았습니다.</p>}
    {result==='failed'&&<p class="error" role="alert">{error} 자동 요청을 다시 보내기 전에 정상 부팅을 직접 확인하세요.</p>}
    <p class="muted">정상 부팅 확인 후 기존 수동 WPS 안내로 전환할 수 있습니다. 자동 시험 결과로 데이터 삭제 권한을 부여하지 않습니다.</p>

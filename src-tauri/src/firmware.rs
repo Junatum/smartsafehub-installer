@@ -124,7 +124,7 @@ pub fn pick_local_pair(code:&str,build:&str,factory_sha:&str,sys_sha:&str,confir
     let mut cache=CACHE.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
     let mut stock=STOCK.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
     *cache=None;*stock=None;clear_companion()?;
-    if !firmware::local_factory_metadata(code,build,factory_sha,confirmed) || sys_sha.len()!=64 || !sys_sha.bytes().all(|b|b.is_ascii_hexdigit()){return Err("동일 빌드의 Factory 및 Sysupgrade SHA-256을 입력하세요.".into());}
+    if !firmware::local_factory_metadata(code,build,factory_sha,confirmed) || !full_build_id(build) || sys_sha.len()!=64 || !sys_sha.bytes().all(|b|b.is_ascii_hexdigit()){return Err("동일 빌드의 Factory 및 Sysupgrade SHA-256을 입력하세요.".into());}
     let Some(path)=pick()? else{return Ok(None);};
     let name=path.file_name().and_then(|v|v.to_str()).ok_or("Factory 파일 이름 오류")?;
     let factory=firmware::prepare_local_factory(code,name,read_stock_file(&path)?,build,factory_sha,confirmed).map_err(|e|e.message().to_string())?;
@@ -132,6 +132,78 @@ pub fn pick_local_pair(code:&str,build:&str,factory_sha:&str,sys_sha:&str,confir
     let name=path.file_name().and_then(|v|v.to_str()).ok_or("Sysupgrade 파일 이름 오류")?;
     let info=factory.info();
     let companion=firmware::local_companion(&info,name,read_stock_file(&path)?,sys_sha).map_err(|e|e.message().to_string())?;
+    factory.bytes_for(code).map_err(|e|e.message().to_string())?;
+    *COMPANION.try_lock().map_err(|_|"2단계 파일 작업 진행 중")?=Some(companion);
+    *cache=Some(InstallImage::Local(factory));Ok(Some(info))
+}
+// This is the local build pipeline manifest, NOT the Hub's signed/online
+// release protocol. Trust is explicitly granted by the developer selecting it.
+const LOCAL_MANIFEST_MAX:u64=1024*1024;
+#[derive(serde::Deserialize)]
+struct LocalBuildManifest {
+    artifact_type:String, build_status:String, channel:String, branch:String,
+    device_code:String, build_id:String, openwrt_git_sha:String, openwrt_git_short_sha:String,
+    files:Vec<LocalBuildFile>,
+}
+#[derive(serde::Deserialize)]
+struct LocalBuildFile {file_type:String, filename:String, size_bytes:u64, sha256:String}
+fn full_build_id(id:&str)->bool {
+    let Some((stamp,sha))=id.split_once('-') else{return false;};
+    let b=stamp.as_bytes();
+    b.len()==16 && b[8]==b'T' && b[15]==b'Z' && b.iter().enumerate().all(|(i,c)|i==8||i==15||c.is_ascii_digit()) &&
+        (7..=40).contains(&sha.len()) && sha.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))
+}
+fn parse_local_manifest(raw:&[u8],code:&str)->Result<(LocalBuildManifest,usize,usize),String>{
+    if raw.len() as u64>LOCAL_MANIFEST_MAX {return Err("펌웨어 manifest 크기 한도 초과".into());}
+    let m:LocalBuildManifest=serde_json::from_slice(raw).map_err(|_|"펌웨어 manifest JSON 형식 오류")?;
+    if code!=firmware::LOCAL_FACTORY_MODEL || m.device_code!=code || m.artifact_type!="firmware" || m.build_status!="success" || m.channel!="beta" || m.branch!="develop" || !full_build_id(&m.build_id) ||
+        m.openwrt_git_sha.len()!=40 || !m.openwrt_git_sha.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')) ||
+        !m.openwrt_git_sha.starts_with(m.openwrt_git_short_sha.as_str()) || m.build_id.split_once('-').map(|(_,s)|s)!=Some(m.openwrt_git_short_sha.as_str()) {
+        return Err("성공한 동일 AX3000SM Beta 빌드의 전체 ROM build_id 및 manifest를 확인하세요.".into());
+    }
+    let find=|kind:&str|->Result<usize,String>{
+        let mut matches=m.files.iter().enumerate().filter(|(_,f)|f.file_type==kind);
+        let (i,f)=matches.next().ok_or("manifest에 Factory 또는 Sysupgrade가 없습니다.")?;
+        if matches.next().is_some() || f.filename.len()>200 || !f.filename.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b)) || !f.filename.ends_with(format!("iptime_ax3000sm-squashfs-{kind}.bin").as_str()) || f.filename.contains("initramfs") || f.size_bytes==0 || f.size_bytes>installer_engine::tftp::MAX_IMAGE as u64 || f.sha256.len()!=64 || !f.sha256.bytes().all(|b|b.is_ascii_hexdigit()) || m.files.iter().filter(|other|other.filename.eq_ignore_ascii_case(&f.filename)).count()!=1 {
+            return Err("manifest 펌웨어 종류·파일명·크기 또는 SHA-256 오류".into());
+        }
+        Ok(i)
+    };
+    let f=find("factory")?;let u=find("sysupgrade")?;
+    if m.files[f].sha256.eq_ignore_ascii_case(&m.files[u].sha256){return Err("Factory와 Sysupgrade는 서로 다른 이미지여야 합니다.".into());}
+    Ok((m,f,u))
+}
+fn read_local_manifest(path:&Path)->Result<Vec<u8>,String>{
+    if path.file_name().and_then(|s|s.to_str())!=Some("firmware-manifest.json") {return Err("firmware-manifest.json을 선택하세요.".into());}
+    let meta=std::fs::symlink_metadata(path).map_err(|_|"manifest에 접근할 수 없습니다.")?;
+    if !meta.is_file() || meta.len()==0 || meta.len()>LOCAL_MANIFEST_MAX{return Err("일반 manifest 파일을 선택하세요.".into());}
+    let file=File::open(path).map_err(|_|"manifest 열기 실패")?;
+    let mut raw=Vec::new();file.take(LOCAL_MANIFEST_MAX+1).read_to_end(&mut raw).map_err(|_|"manifest 읽기 실패")?;
+    if raw.len() as u64!=meta.len(){return Err("manifest 크기가 변경되었습니다.".into());}
+    Ok(raw)
+}
+fn read_manifest_image(dir:&Path,entry:&LocalBuildFile)->Result<Vec<u8>,String>{
+    // Only the validated basename, never the manifest relative_path or a URL.
+    let path=dir.join(&entry.filename);
+    let meta=std::fs::symlink_metadata(&path).map_err(|_|"manifest와 동일한 폴더에 펌웨어 파일이 없습니다.")?;
+    if !meta.is_file() || meta.len()!=entry.size_bytes{return Err("펌웨어 파일 종류 또는 manifest 크기 불일치".into());}
+    let bytes=read_stock_file(&path)?;
+    if bytes.len() as u64!=entry.size_bytes{return Err("펌웨어 크기 불일치".into());}
+    Ok(bytes)
+}
+pub fn pick_local_manifest(code:&str,confirmed:bool,pick:impl FnOnce()->Result<Option<PathBuf>,String>)->Result<Option<FirmwareInfo>,String>{
+    let mut cache=CACHE.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
+    let mut stock=STOCK.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
+    *cache=None;*stock=None;clear_companion()?;
+    if !confirmed || code!=firmware::LOCAL_FACTORY_MODEL{return Err("시험 기기와 로컬 빌드 사용 동의를 확인하세요.".into());}
+    let Some(path)=pick()? else{return Ok(None);};
+    let raw=read_local_manifest(&path)?;
+    let (m,f,u)=parse_local_manifest(&raw,code)?;
+    let dir=path.parent().ok_or("manifest 폴더 확인 실패")?;
+    let (f,u)=(&m.files[f],&m.files[u]);
+    let factory=firmware::prepare_local_factory(code,&f.filename,read_manifest_image(dir,f)?,&m.build_id,&f.sha256,confirmed).map_err(|e|e.message().to_string())?;
+    let info=factory.info();
+    let companion=firmware::local_companion(&info,&u.filename,read_manifest_image(dir,u)?,&u.sha256).map_err(|e|e.message().to_string())?;
     factory.bytes_for(code).map_err(|e|e.message().to_string())?;
     *COMPANION.try_lock().map_err(|_|"2단계 파일 작업 진행 중")?=Some(companion);
     *cache=Some(InstallImage::Local(factory));Ok(Some(info))
@@ -206,6 +278,37 @@ pub fn take_stock(req:&crate::network::Request, peer:&str, direct_boot:bool)->Re
         }
     }
     static PICKER_TEST: Mutex<()> = Mutex::new(());
+    fn manifest_fixture()->serde_json::Value {
+        serde_json::json!({"artifact_type":"firmware","build_status":"success","channel":"beta","branch":"develop","device_code":"iptime-ax3000sm","build_id":"20261205T010914Z-252b729f6060","openwrt_git_sha":format!("252b729f6060{}","a".repeat(28)),"openwrt_git_short_sha":"252b729f6060","files":[{"file_type":"factory","filename":"iptime_ax3000sm-squashfs-factory.bin","size_bytes":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},{"file_type":"sysupgrade","filename":"iptime_ax3000sm-squashfs-sysupgrade.bin","size_bytes":3,"sha256":"cb8379ac2098aa165029e3938a51da0bcecfc008fd6795f401178647f96c5b34"}]})
+    }
+    #[test] fn manifest_rejects_malformed_identity_and_unsafe_files(){
+        let valid=manifest_fixture();
+        let parse=|v:&serde_json::Value|parse_local_manifest(&serde_json::to_vec(v).unwrap(),firmware::LOCAL_FACTORY_MODEL);
+        assert!(parse(&valid).is_ok());
+        for (key,value) in [("channel","stable"),("branch","main"),("build_status","failed"),("device_code","iptime-ax3000se"),("build_id","20261205T010914"),("openwrt_git_short_sha","000000000000")] {
+            let mut v=valid.clone();v[key]=serde_json::json!(value);assert!(parse(&v).is_err(),"{key}");
+        }
+        for (key,value) in [("filename",serde_json::json!("../iptime_ax3000sm-squashfs-factory.bin")),("sha256",serde_json::json!("bad")),("size_bytes",serde_json::json!(0))] {
+            let mut v=valid.clone();v["files"][0][key]=value;assert!(parse(&v).is_err(),"{key}");
+        }
+        let mut v=valid.clone();v["files"].as_array_mut().unwrap().push(valid["files"][0].clone());assert!(parse(&v).is_err());
+    }
+    #[test] fn manifest_picker_verifies_both_files_and_clears_on_failure(){
+        let _guard=PICKER_TEST.lock().unwrap();
+        let root=std::env::temp_dir().join(format!("ssh-manifest-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&root).unwrap();
+        let path=root.join("firmware-manifest.json");
+        let factory=root.join("iptime_ax3000sm-squashfs-factory.bin");let sys=root.join("iptime_ax3000sm-squashfs-sysupgrade.bin");
+        std::fs::write(&path,serde_json::to_vec(&manifest_fixture()).unwrap()).unwrap();std::fs::write(&factory,b"abc").unwrap();std::fs::write(&sys,b"def").unwrap();
+        let code=firmware::LOCAL_FACTORY_MODEL;
+        let pick=||pick_local_manifest(code,true,||Ok(Some(path.clone())));
+        assert!(pick().unwrap().is_some());assert!(COMPANION.lock().unwrap().is_some());
+        std::fs::write(&sys,b"bad").unwrap();assert!(pick().is_err());assert!(CACHE.lock().unwrap().is_none());assert!(COMPANION.lock().unwrap().is_none());
+        std::fs::write(&sys,b"longer").unwrap();assert!(pick().is_err());
+        std::fs::write(&sys,b"def").unwrap();assert!(pick().unwrap().is_some());
+        assert!(pick_local_manifest(code,true,||Ok(None)).unwrap().is_none());assert!(CACHE.lock().unwrap().is_none());assert!(COMPANION.lock().unwrap().is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test] fn local_pair_cache_is_single_use_and_cancel_clears_both_images() {
         let _guard=PICKER_TEST.lock().unwrap();
         let root=std::env::temp_dir().join(format!("ssh-local-pair-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
@@ -216,13 +319,13 @@ pub fn take_stock(req:&crate::network::Request, peer:&str, direct_boot:bool)->Re
         let code=firmware::LOCAL_FACTORY_MODEL;
         let hash="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         let sys_hash="cb8379ac2098aa165029e3938a51da0bcecfc008fd6795f401178647f96c5b34";
-        let prepare=||pick_local_pair(code,"build-1",hash,sys_hash,true,||Ok(Some(path.clone())),||Ok(Some(sys.clone()))).unwrap().unwrap();
+        let prepare=||pick_local_pair(code,"20261205T010914Z-252b729f6060",hash,sys_hash,true,||Ok(Some(path.clone())),||Ok(Some(sys.clone()))).unwrap().unwrap();
         let info=prepare();assert_eq!(info.filename,"iptime_ax3000sm-squashfs-factory.bin");
         assert!(take_for_transfer(code,false).is_err());assert!(take_for_transfer(code,true).is_err());
         prepare();assert!(matches!(take_for_transfer(code,true).unwrap(),InstallImage::Local(_)));assert!(take_for_transfer(code,true).is_err());
-        prepare();assert!(pick_local_pair(code,"build-1",hash,sys_hash,true,||Ok(Some(path.clone())),||Ok(None)).unwrap().is_none());
+        prepare();assert!(pick_local_pair(code,"20261205T010914Z-252b729f6060",hash,sys_hash,true,||Ok(Some(path.clone())),||Ok(None)).unwrap().is_none());
         assert!(CACHE.lock().unwrap().is_none());assert!(COMPANION.lock().unwrap().is_none());
-        assert!(pick_local_pair(code,"build-1",hash,&"0".repeat(64),true,||Ok(Some(path.clone())),||Ok(Some(sys.clone()))).is_err());
+        assert!(pick_local_pair(code,"20261205T010914Z-252b729f6060",hash,&"0".repeat(64),true,||Ok(Some(path.clone())),||Ok(Some(sys.clone()))).is_err());
         assert!(CACHE.lock().unwrap().is_none());assert!(COMPANION.lock().unwrap().is_none());
         prepare();pick_stock(code,true,||Ok(Some(path.clone()))).unwrap().unwrap();assert!(COMPANION.lock().unwrap().is_none());assert!(CACHE.lock().unwrap().is_none());
         clear().unwrap();std::fs::remove_dir_all(root).unwrap();

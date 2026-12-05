@@ -10,20 +10,26 @@ const WAIT: Duration = Duration::from_secs(90);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 const INSPECT_TIMEOUT: Duration = Duration::from_secs(30);
 const INSPECT_TRACE_LIMIT: u64 = 16_384;
+const INSPECT_ATTEMPTS: usize = 3;
+// Local conservative approval deadline; the ROM independently enforces its own TTL.
+const APPROVAL_WINDOW: Duration = Duration::from_secs(240);
+const RETURN_WINDOW: Duration = Duration::from_secs(330);
 
 // Only fixed categories leave the native process. SSH debug lines may contain
 // addresses, keys and command arguments and must never enter the report.
 fn inspect_stage(line: &[u8]) -> u8 {
     let line=String::from_utf8_lossy(line);
-    if line.starts_with("debug1: Sending command:") {3}
-    else if line.starts_with("Authenticated to ") || line.starts_with("debug1: Authenticated to ") || line.starts_with("debug1: Authentication succeeded") {2}
+    if line.starts_with("debug1: Sending command:") {4}
+    else if line.starts_with("Authenticated to ") || line.starts_with("debug1: Authenticated to ") || line.starts_with("debug1: Authentication succeeded") {3}
+    else if line.starts_with("debug1: SSH2_MSG_NEWKEYS received") || line.starts_with("debug1: Offering public key:") || line.starts_with("debug1: Server accepts key:") || line.starts_with("debug1: Authentications that can continue:") {2}
     else if line.starts_with("debug1: Connection established.") {1}
     else {0}
 }
 fn inspect_timeout(stage:u8)->String {
     match stage {
         0=>error("[RECOVERY_INSPECT_CONNECT] 복원 공간 검사 SSH 연결 시간 초과"),
-        1=>error("[RECOVERY_INSPECT_AUTH] 복원 공간 검사 SSH 보안 연결 또는 인증 시간 초과"),
+        1=>error("[RECOVERY_INSPECT_KEX] 복원 공간 검사 SSH 키 교환 시간 초과"),
+        2=>error("[RECOVERY_INSPECT_AUTH] 복원 공간 검사 SSH 공개키 인증 시간 초과"),
         _=>error("[RECOVERY_INSPECT_COMMAND] 복원 공간 검사 SSH 명령 응답 시간 초과"),
     }
 }
@@ -154,6 +160,51 @@ impl Reply {
         error("자동 복구 SSH 응답을 검증하지 못했습니다.")
     }
 }
+// Only explicit pre-command transport failures may repeat the one-use inspection.
+// A successful authentication, sent command, remote reply or security rejection is fatal.
+fn inspect_retryable(reply:&Reply)->bool {
+    if reply.status.success() || !reply.out.is_empty() {return false;}
+    let detail=String::from_utf8_lossy(&reply.err);
+    if ["Host key verification failed", "REMOTE HOST IDENTIFICATION HAS CHANGED", "Permission denied", "RECOVERY_INSPECT_ERROR", "RECOVERY_ERROR"].iter().any(|s|detail.contains(*s)){return false;}
+    let stage=detail.lines().map(|line|inspect_stage(line.as_bytes())).max().unwrap_or(0);
+    if stage>=2 {return false;}
+    if stage==0 {return detail.lines().any(|line|line.starts_with("ssh: connect to host ")) && ["Connection refused", "Network is unreachable", "No route to host", "Connection timed out", "Operation timed out"].iter().any(|s|detail.contains(*s));}
+    // Only an explicitly reported key-exchange disconnect, not a generic closed socket.
+    detail.contains("kex_exchange_identification:") && reply.transient()
+}
+fn inspect_with_retry(dir:&WorkDir,session:&FailsafeSession,id:&str,minimum:u32,progress:&impl Fn(&'static str))->Result<Reply,String>{
+    let deadline=Instant::now()+WAIT;
+    for attempt in 0..INSPECT_ATTEMPTS {
+        wait_peer(session,deadline)?;
+        if Instant::now()>=deadline {return Err(error("[RECOVERY_INSPECT_CONNECT] 복구 연결 대기 시간 초과"));}
+        let reply=ssh(dir,&format!("inspect {id} {minimum}"),None)?;
+        if !inspect_retryable(&reply) || attempt+1==INSPECT_ATTEMPTS {return Ok(reply);}
+        progress("inspect_retry");
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    unreachable!()
+}
+// After a known non-destructive failure only, observe the normal boot API on the
+// same guarded peer. No SSH password, arm, cancel, reboot or write is sent.
+fn observe_return(session:&FailsafeSession,pin:&str,armed_at:Instant,progress:&impl Fn(&'static str))->bool {
+    progress("waiting_return");
+    while armed_at.elapsed()<RETURN_WINDOW {
+        match session.pilot_peer() {
+            Ok(true)=>match installer_engine::boot::recovery_key(session.source) {
+                Ok(key) if key==pin=>{
+                    if session.verify().is_ok(){progress("normal_api_returned");return true;}
+                    return false;
+                },
+                Ok(_)=>return false,
+                Err(_)=>{},
+            },
+            Ok(false)=>{},
+            Err(_)=>return false,
+        }
+        std::thread::sleep(Duration::from_secs(5));
+    }
+    false
+}
 fn execute(cmd: Command, password: Option<&Password>, timeout: Duration) -> Result<Reply,String> {
     execute_inner(cmd,password,timeout,false)
 }
@@ -228,16 +279,16 @@ fn ready(dir: &WorkDir, session: &FailsafeSession, id: &str) -> Result<(),String
     Err(error("자동 복구 환경 재접속 시간 초과"))
 }
 pub fn run(session: &FailsafeSession, password: &Password, progress: impl Fn(&'static str)) -> Result<(),String> {
-    run_mode(session,password,progress,None,||false,|_,_,_|Ok(None)).map(|_|())
+    run_mode(session,password,progress,None,||false,|_,_,_,_|Ok(None)).map(|_|())
 }
 
 pub fn run_restore(session: &FailsafeSession, password: &Password, minimum:u32,
     progress: impl Fn(&'static str), approve: impl FnOnce(&crate::oem_recovery::Prepared)->Result<bool,String>,
     mark_attempted: impl FnOnce()->Result<(),String>) -> Result<Option<crate::oem_recovery::Prepared>,String> {
     let destructive=std::cell::Cell::new(false);
-    run_mode(session,password,&progress,Some(minimum),||destructive.get(),|dir,id,session| {
+    run_mode(session,password,&progress,Some(minimum),||destructive.get(),|dir,id,session,armed_at| {
         progress("inspecting");
-        let reply=ssh(dir,&format!("inspect {id} {minimum}"),None)?;
+        let reply=inspect_with_retry(dir,session,id,minimum,&progress)?;
         if !reply.status.success() {
             let detail=String::from_utf8_lossy(&reply.err);
             for (code,message) in [("STATE","복구 상태"),("TOOLS","복원 도구"),("LAYOUT","UBI 구성"),("SPACE","복원 공간"),("BOOT_MAC","부트로더 MAC 조회"),("RAM","임시 검사 정보")] {
@@ -245,29 +296,37 @@ pub fn run_restore(session: &FailsafeSession, password: &Password, minimum:u32,
                     return Err(format!("[RECOVERY_INSPECT_REMOTE] {message} 검사 실패 ({code})"));
                 }
             }
+            if detail.contains("Host key verification failed") || detail.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {
+                return Err(format!("[RECOVERY_INSPECT_HOST_KEY] {}",reply.safe_error()));
+            }
+            if detail.contains("Permission denied") {
+                return Err(format!("[RECOVERY_INSPECT_KEY_REJECTED] {}",reply.safe_error()));
+            }
             if reply.transient() {
                 let stage=detail.lines().map(|line|inspect_stage(line.as_bytes())).max().unwrap_or(0);
                 return Err(match stage {
                     0=>error("[RECOVERY_INSPECT_CONNECT] 복원 공간 검사 SSH 연결 실패"),
-                    1=>error("[RECOVERY_INSPECT_AUTH] 복원 공간 검사 SSH 보안 연결 또는 인증 중 연결 종료"),
+                    1=>error("[RECOVERY_INSPECT_KEX] 복원 공간 검사 SSH 키 교환 중 연결 종료"),
+                    2=>error("[RECOVERY_INSPECT_AUTH] 복원 공간 검사 SSH 공개키 인증 중 연결 종료"),
                     _=>error("[RECOVERY_INSPECT_COMMAND] 복원 공간 검사 명령 실행 중 연결 종료"),
                 });
-            }
-            if detail.contains("Permission denied") || detail.contains("Host key verification failed") || detail.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {
-                return Err(format!("[RECOVERY_INSPECT_AUTH] {}",reply.safe_error()));
             }
             return Err(format!("[RECOVERY_INSPECT_COMMAND] {}",reply.safe_error()));
         }
         let prefix=format!("RECOVERY_RESTORE_READY session={id} ");
         let expected=reply.out.strip_prefix(prefix.as_bytes()).ok_or_else(||error("[RECOVERY_INSPECT_COMMAND] 복원 공간 검사 응답 형식 오류"))?;
         let inspected=crate::oem_recovery::parse_prepared(expected,minimum).map_err(|_|error("[RECOVERY_INSPECT_COMMAND] 복원 공간 검사 응답을 검증하지 못했습니다."))?;
+        session.verify()?;
+        if armed_at.elapsed()>=APPROVAL_WINDOW {return Err(error("[RECOVERY_APPROVAL_EXPIRED] 복원 승인 유효 시간이 지났습니다. 삭제 명령을 보내지 않습니다."));}
         progress("approval");
         if !approve(&inspected)? {return Ok(None);}
+        if armed_at.elapsed()>=APPROVAL_WINDOW {return Err(error("[RECOVERY_APPROVAL_EXPIRED] 복원 승인 유효 시간이 지났습니다. 삭제 명령을 보내지 않습니다."));}
         // Same pinned host, session key, peer and ROM mode after user approval.
         session.verify().map_err(|e|format!("삭제 승인 직후 네트워크 확인: {e}"))?;
         let status=ssh(dir,&format!("status {id}"),None)?;
         if !status.exact(&format!("RECOVERY_PILOT_READY schema=1 model=iptime,ax3000sm session={id} root=ro-squashfs overlay=unmounted\n")) {return Err(status.safe_error());}
         session.verify().map_err(|e|format!("삭제 명령 직전 네트워크 확인: {e}"))?;
+        if armed_at.elapsed()>=APPROVAL_WINDOW {return Err(error("[RECOVERY_APPROVAL_EXPIRED] 복원 승인 유효 시간이 지났습니다. 삭제 명령을 보내지 않습니다."));}
         mark_attempted()?;
         destructive.set(true);
         progress("preparing");
@@ -282,14 +341,14 @@ pub fn run_restore(session: &FailsafeSession, password: &Password, minimum:u32,
 }
 
 fn run_mode(session: &FailsafeSession, password: &Password, progress: impl Fn(&'static str),
-    restore:Option<u32>, destructive:impl Fn()->bool, on_ready:impl FnOnce(&WorkDir,&str,&FailsafeSession)->Result<Option<crate::oem_recovery::Prepared>,String>) -> Result<Option<crate::oem_recovery::Prepared>,String> {
+    restore:Option<u32>, destructive:impl Fn()->bool, on_ready:impl FnOnce(&WorkDir,&str,&FailsafeSession,Instant)->Result<Option<crate::oem_recovery::Prepared>,String>) -> Result<Option<crate::oem_recovery::Prepared>,String> {
     progress("security_check");
     session.verify()?;
     let pin=installer_engine::boot::recovery_key(session.source).map_err(|e| {
         use installer_engine::boot::RecoveryKeyError::*;
         let message=match e {
             Missing=>"공유기에 자동 보안 연결 API가 없습니다. 지원 펌웨어(LuCI r8 이상 및 복구 ROM 표식)를 확인하세요.",
-            Forbidden=>"공유기가 자동 보안 연결 API 접근을 거부했습니다. LAN1 직결 및 지원 ROM 여부를 확인하세요.",
+            Forbidden=>"공유기가 자동 보안 연결 API 접근을 거부했습니다. LAN1 직결, 지원 ROM 및 공유기 관리자 비밀번호가 실제로 설정되어 있는지 확인하세요.",
             Redirect=>"자동 보안 연결 API가 다른 페이지로 이동하도록 응답했습니다. 지원 펌웨어와 HTTP 설정을 확인하세요.",
             Invalid=>"자동 보안 연결 API 응답 형식 또는 모델이 일치하지 않습니다.",
             Transport=>"자동 보안 연결 API에 접속하지 못했거나 응답 시간이 초과되었습니다. 공유기 웹 서버와 유선 연결을 확인하세요.",
@@ -323,14 +382,19 @@ fn run_mode(session: &FailsafeSession, password: &Password, progress: impl Fn(&'
     progress("arming");
     // From here on, an ambiguous error may mean a durable arm request exists.
     // Never retry arm or fall back to an unauthenticated session automatically.
+    let mut armed_at=None;
     let outcome=(|| {
         let reply=ssh(&dir,&format!("{CONTROL} {arm_command} {id} {client} {pin}"),Some(password))?;
         if !reply.exact(&format!("RECOVERY_PILOT_ARMED session={id}\n")) {return Err(reply.safe_error());}
+        let armed=Instant::now();
+        armed_at=Some(armed);
         progress("reconnecting");
         // Avoid treating the previous normal SSH service as the recovery server.
         std::thread::sleep(Duration::from_secs(15));
-        ready(&dir,session,&id)?;
-        if let Some(prepared)=on_ready(&dir,&id,session)? {return Ok(Some(prepared));}
+        // Restore inspect independently verifies the ROM, session and unmounted overlay.
+        // Keep status for the non-destructive pilot only.
+        if restore.is_none(){ready(&dir,session,&id)?;}
+        if let Some(prepared)=on_ready(&dir,&id,session,armed)? {return Ok(Some(prepared));}
         progress("ready");
         session.verify().map_err(|e|format!("취소 직전 네트워크 확인: {e}"))?;
         let reply=ssh(&dir,&format!("cancel {id}"),None)?;
@@ -350,7 +414,15 @@ fn run_mode(session: &FailsafeSession, password: &Password, progress: impl Fn(&'
         }
         Ok(None)
     })();
-    outcome.map_err(|e|if destructive(){e}else{format!("{e} 자동 복구 요청 이후의 오류입니다. 전원을 유지하고 최대 5분의 세션 만료 및 정상 부팅을 직접 확인하세요. 자동 요청을 반복하지 마세요.")})
+    outcome.map_err(|e| {
+        if destructive(){return e;}
+        // Never wait/reconnect after a host-key or explicit key rejection, nor if
+        // arm was ambiguous. Only a confirmed arm and a classified inspection
+        // failure can trigger a read-only normal-boot observation.
+        let observed=restore.is_some() && ["[RECOVERY_INSPECT_CONNECT]","[RECOVERY_INSPECT_KEX]","[RECOVERY_INSPECT_AUTH]","[RECOVERY_INSPECT_COMMAND]","[RECOVERY_INSPECT_REMOTE]","[RECOVERY_APPROVAL_EXPIRED]"].iter().any(|prefix|e.starts_with(prefix)) && armed_at.is_some_and(|armed|observe_return(session,&pin,armed,&progress));
+        if observed {format!("{e} 정상 부팅 API와 기존 Host Key 일치를 확인했습니다. 삭제를 시작하지 않았습니다. 웹사이트에서 정상 부팅을 직접 확인하세요. 자동 요청을 반복하지 않습니다.")}
+        else {format!("{e} 자동 복구 요청 이후의 오류입니다. 전원을 유지하고 최대 5분의 세션 만료 및 정상 부팅을 직접 확인하세요. 자동 요청을 반복하지 마세요.")}
+    })
 }
 
 #[cfg(test)] mod tests {
@@ -359,22 +431,34 @@ fn run_mode(session: &FailsafeSession, password: &Password, progress: impl Fn(&'
         assert_eq!(INSPECT_TIMEOUT,Duration::from_secs(30));
         assert_eq!(COMMAND_TIMEOUT,Duration::from_secs(15));
         assert_eq!(inspect_stage(b"debug1: Connection established.\n"),1);
-        assert_eq!(inspect_stage(b"Authenticated to private-host using publickey."),2);
-        assert_eq!(inspect_stage(b"debug1: Sending command: inspect secret 180"),3);
+        assert_eq!(inspect_stage(b"Authenticated to private-host using publickey."),3);
+        assert_eq!(inspect_stage(b"debug1: SSH2_MSG_NEWKEYS received"),2);
+        assert_eq!(inspect_stage(b"debug1: Sending command: inspect secret 180"),4);
         assert_eq!(inspect_stage(b"private-data"),0);
-        for (stage,code) in [(0,"CONNECT"),(1,"AUTH"),(2,"COMMAND"),(3,"COMMAND")] {
+        for (stage,code) in [(0,"CONNECT"),(1,"KEX"),(2,"AUTH"),(3,"COMMAND"),(4,"COMMAND")] {
             assert!(inspect_timeout(stage).starts_with(&format!("[RECOVERY_INSPECT_{code}]")));
         }
     }
     #[cfg(unix)]
     #[test] fn inspect_timeout_reports_observed_stage_without_private_trace() {
-        for (trace,category) in [("private-data","CONNECT"),("debug1: Connection established.","AUTH"),("debug1: Sending command: inspect secret 180","COMMAND")] {
+        for (trace,category) in [("private-data","CONNECT"),("debug1: Connection established.","KEX"),("debug1: Sending command: inspect secret 180","COMMAND")] {
             let mut command=Command::new("/bin/sh");
             command.args(["-c","printf '%s\\n' \"$1\" >&2; exec sleep 5","test",trace]);
             let failure=execute_inner(command,None,Duration::from_millis(500),true).err().expect("synthetic command must time out");
             assert!(failure.starts_with(&format!("[RECOVERY_INSPECT_{category}]")));
             assert!(!failure.contains("private-data") && !failure.contains("secret"));
         }
+    }
+    #[cfg(unix)]
+    #[test] fn inspection_retries_only_unambiguous_pre_command_transport() {
+        use std::os::unix::process::ExitStatusExt;
+        let reply=|out:&str,err:&str|Reply{status:ExitStatus::from_raw(255<<8),out:out.as_bytes().to_vec(),err:err.as_bytes().to_vec()};
+        assert!(inspect_retryable(&reply("","ssh: connect to host private port 22: Connection refused")));
+        assert!(inspect_retryable(&reply("","debug1: Connection established.\nkex_exchange_identification: Connection closed by remote host")));
+        for trace in ["Connection closed by remote host","debug1: Connection established.\nConnection reset by peer","debug1: SSH2_MSG_NEWKEYS received\nkex_exchange_identification: Connection closed by remote host","debug1: Offering public key: private\nConnection reset by peer","Authenticated to private\nConnection reset by peer","debug1: Sending command: inspect secret 180\nConnection reset by peer","Host key verification failed.","Permission denied (publickey).","RECOVERY_INSPECT_ERROR RAM"] {
+            assert!(!inspect_retryable(&reply("",trace)),"{trace}");
+        }
+        assert!(!inspect_retryable(&reply("partial","ssh: connect to host private port 22: Connection refused")));
     }
     #[cfg(unix)]
     #[test] fn exact_protocol_rejects_extra_output_and_failed_exit() {

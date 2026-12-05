@@ -60,6 +60,20 @@ async fn local_factory_prepare(window: tauri::WebviewWindow, code: String, build
         })
     }).await.map_err(|_|"펌웨어 파일 선택 작업이 중단되었습니다.".to_string())?
 }
+// Native-only manifest selection; renderer cannot supply a path or URL.
+#[tauri::command]
+async fn local_manifest_prepare(window:tauri::WebviewWindow,code:String,confirmed:bool)->Result<Option<installer_engine::firmware::FirmwareInfo>,String>{
+    use tauri_plugin_dialog::DialogExt;
+    if !transfer_enabled(&code){return Err("지원하지 않는 설치 환경입니다.".into());}
+    tauri::async_runtime::spawn_blocking(move || {
+        boot::clear()?;
+        firmware::pick_local_manifest(&code,confirmed,|| {
+            window.dialog().file().set_title("신뢰할 수 있는 Beta firmware-manifest.json 선택").set_parent(&window)
+                .add_filter("Firmware manifest", &["json"]).blocking_pick_file()
+                .map(|file|file.into_path().map_err(|_|"로컬 manifest를 선택하세요.".to_string())).transpose()
+        })
+    }).await.map_err(|_|"manifest 준비 작업 중단".to_string())?
+}
 // Native dialog only: IPC accepts model and consent, never a caller-supplied path or bytes.
 #[tauri::command]
 async fn stock_prepare(window: tauri::WebviewWindow, code: String, confirmed: bool) -> Result<Option<installer_engine::firmware::FirmwareInfo>,String> {
@@ -107,7 +121,7 @@ async fn stock_prepare_auto(window: tauri::WebviewWindow, request: network::Requ
     if !isolated || request.model!=oem_recovery::MODEL || !transfer_enabled(&request.model) {return Err("AX3000SM 시험 기기와 LAN1 직결을 확인하세요.".into());}
     tauri::async_runtime::spawn_blocking(move || network::with_failsafe_pilot(&request,|session| {
         firmware::prepare_stock_auto(&request,session,&password,|stage| {let _=window.emit("pilot-progress",stage);},|inspected| {
-            Ok(window.dialog().message(format!("AX3000SM 읽기 전용 검증 완료. 확보 예정 공간: {} LEB. 기존 설정·앱·사용자 데이터가 영구 삭제됩니다. 백업과 공식 펌웨어를 확인했으며 삭제 후에는 정상 부팅하지 않고 RESET 복구로 직접 진행하는 데 동의합니까?",inspected.available_pebs))
+            Ok(window.dialog().message(format!("AX3000SM 읽기 전용 검증 완료. 자동 복구 요청 후 4분 이내에 승인과 재검증을 끝내야 합니다. 확보 예정 공간: {} LEB. 기존 설정·앱·사용자 데이터가 영구 삭제됩니다. 백업과 공식 펌웨어를 확인했으며 삭제 후에는 정상 부팅하지 않고 RESET 복구로 직접 진행하는 데 동의합니까?",inspected.available_pebs))
                 .title("공식 펌웨어 복원 · 데이터 영구 삭제")
                 .kind(MessageDialogKind::Warning).buttons(MessageDialogButtons::OkCancelCustom("데이터 영구 삭제".into(),"취소".into())).parent(&window).blocking_show())
         })
@@ -275,7 +289,7 @@ fn main() {
     let _instance = network::instance_lock().expect("Another installer is running or the recovery directory is inaccessible");
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, stock_boot_open, boot_recheck, sysupgrade_export, diagnostics_save, local_factory_prepare, recovery_pilot_test, stock_prepare_auto])
+        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, stock_boot_open, boot_recheck, sysupgrade_export, diagnostics_save, local_factory_prepare, local_manifest_prepare, recovery_pilot_test, stock_prepare_auto])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]

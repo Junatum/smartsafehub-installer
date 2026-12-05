@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.9
+
+### Fixed
+- Inspect the recovery ROM directly after reboot instead of opening an additional status SSH session. Retry only explicitly classified pre-command connection failures; never repeat an ambiguous inspection or deletion.
+- Distinguish key exchange, host-key rejection, public-key rejection and command failures.
+
+### Improved
+- Select a trusted local Beta firmware manifest and verify both matching images automatically; show expected and observed Build IDs.
+- Explain the administrator password prerequisite and show a conservative local approval deadline. Observe the original normal-boot API after eligible non-destructive failures without issuing a new recovery request.
+
+### Tests
+- Add manifest, path, size, digest, SSH retry, expiry and diagnostic redaction regression cases.
+
 ## 1.0.8
 
 ### Fixed

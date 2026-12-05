@@ -79,11 +79,12 @@ fn identity_observation(body: &[u8], model: &str, build_id: &str) -> IdentityObs
     let identity = if info.device_code == model && info.build_id == build_id { "match" } else { "mismatch" };
     IdentityObservation { identity, storage: if identity=="match" {storage} else {"unknown"} }
 }
-/// Bounded diagnostic categories, never raw URLs, response bodies or addresses.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct IdentityProbe { pub observation: IdentityObservation, pub overlay_metadata: &'static str, pub diagnostic: &'static str }
+/// Bounded diagnostic categories and validated build ID for local UI only.
+/// The build ID must never be included in exported diagnostics.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IdentityProbe { pub observation: IdentityObservation, pub overlay_metadata: &'static str, pub diagnostic: &'static str, pub actual_build_id: Option<String> }
 impl IdentityProbe {
-    pub fn failed(diagnostic: &'static str) -> Self { Self { observation: IdentityObservation::UNAVAILABLE, overlay_metadata:"unknown", diagnostic } }
+    pub fn failed(diagnostic: &'static str) -> Self { Self { observation: IdentityObservation::UNAVAILABLE, overlay_metadata:"unknown", diagnostic, actual_build_id:None } }
 }
 pub fn probe_identity(source: Ipv4Addr, model: &str, build_id: &str) -> IdentityProbe {
     if source == TARGET || source.octets()[..3] != TARGET.octets()[..3] || matches!(source.octets()[3], 0 | 255) { return IdentityProbe::failed("boot_http_source"); }
@@ -114,7 +115,7 @@ fn peer_identity(body:&[u8], model:&str, build_id:&str, expected:Mac, peer:Mac)-
     let (Some(boot),Some(lan))=(parse_mac(&info.bootloader_mac),parse_mac(&info.lan_mac)) else{return IdentityProbe::failed("boot_http_json");};
     if boot!=expected || lan!=peer {return IdentityProbe::failed("boot_http_peer_mismatch");}
     let identity=if info.device_code==model && info.build_id==build_id {"match"}else{"mismatch"};
-    IdentityProbe{observation:IdentityObservation{identity,storage:if identity=="match"{info.storage.code()}else{"unknown"}},overlay_metadata:if identity=="match"{overlay_metadata}else{"unknown"},diagnostic:"boot_http_schema5"}
+    IdentityProbe{observation:IdentityObservation{identity,storage:if identity=="match"{info.storage.code()}else{"unknown"}},overlay_metadata:if identity=="match"{overlay_metadata}else{"unknown"},diagnostic:"boot_http_schema5",actual_build_id:Some(info.build_id)}
 }
 pub fn probe_peer_identity(source:Ipv4Addr,model:&str,build_id:&str,expected:Mac,peer:Mac)->IdentityProbe{
     if source==TARGET || source.octets()[..3]!=TARGET.octets()[..3] || matches!(source.octets()[3],0|255){return IdentityProbe::failed("boot_http_source");}
@@ -156,7 +157,10 @@ fn probe_identity_request(client: &Client, url: &str, model: &str, build_id: &st
             Some(4)=>"boot_http_schema4", Some(3)=>"boot_http_schema3", _=>"boot_http_schema2",
         }
     };
-    IdentityProbe { observation, overlay_metadata:"unknown", diagnostic }
+    let actual_build_id=if observation.identity!="unavailable" {
+        serde_json::from_slice::<serde_json::Value>(&body).ok().and_then(|v|v.get("build_id").and_then(|s|s.as_str()).map(str::to_owned))
+    } else {None};
+    IdentityProbe { observation, overlay_metadata:"unknown", diagnostic, actual_build_id }
 }
 // The HTTP response is an isolated-LAN bootstrap observation, not attestation.
 // Credentials are never sent here. The caller pins the key before SSH password auth.
@@ -222,9 +226,12 @@ mod tests {
         let data=r#"{"schema":5,"device_code":"iptime-ax3000sm","build_id":"build-1","storage":"persistent","bootloader_mac":"b0:38:6c:02:35:48","lan_mac":"b0:38:6c:02:35:4b","overlay_metadata":"stale"}"#;
         let probe=peer_identity(data.as_bytes(),"iptime-ax3000sm","build-1",boot,lan);
         assert_eq!(probe.observation.storage,"persistent");assert_eq!(probe.overlay_metadata,"stale");
+        assert_eq!(probe.actual_build_id.as_deref(),Some("build-1"));
         assert_eq!(peer_identity(data.as_bytes(),"iptime-ax3000sm","build-1",lan,lan).diagnostic,"boot_http_peer_mismatch");
         assert_eq!(peer_identity(data.as_bytes(),"iptime-ax3000sm","build-1",boot,boot).diagnostic,"boot_http_peer_mismatch");
-        assert_eq!(peer_identity(data.as_bytes(),"iptime-ax3000sm","wrong",boot,lan).observation.identity,"mismatch");
+        let mismatch=peer_identity(data.as_bytes(),"iptime-ax3000sm","wrong",boot,lan);
+        assert_eq!(mismatch.observation.identity,"mismatch");assert_eq!(mismatch.actual_build_id.as_deref(),Some("build-1"));
+        assert!(peer_identity(data.as_bytes(),"iptime-ax3000sm","build-1",boot,boot).actual_build_id.is_none());
         for mac in ["00:00:00:00:00:00","ff:ff:ff:ff:ff:ff","b0:38-6c:02:35:48","invalid"]{assert!(parse_mac(mac).is_none());}
         let (url,worker)=http_fixture(vec![("/cgi-bin/probe?schema=5",200,data.into())]);
         assert_eq!(probe_identity_request(&fixture_client(),&url,"iptime-ax3000sm","build-1",Some((boot,lan))),probe);worker.join().unwrap();
