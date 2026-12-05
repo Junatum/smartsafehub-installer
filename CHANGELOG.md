@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.14
+
+### Improved
+- Shorten device-selection and recovery wording so the main guidance fits more naturally and is easier for general users to understand.
+- Restore the bidirectional PC ↔ router connection arrows in the connection and manual recovery diagrams.
+- Replace technical ACK phrasing with simpler response wording during firmware transfer and progress reporting.
+
+### Tests
+- Update UI copy and layout fixtures for the shorter wording and the simplified transfer-progress messages.
+
 ## 1.0.13
 
 ### Improved

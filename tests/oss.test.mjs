@@ -55,7 +55,7 @@ test('local router illustrations are distinct transparent PNGs with correct mode
  }
  assert.notDeepEqual(assets[0],assets[1]);
  assert.match(app,/<img src=\{images\[d\.code\]\} alt=\{d\.model\}\/>/);
- assert.match(app,/제품 일러스트는 참고용입니다. 공유기 하단의 모델명을 확인해 주세요/);
+ assert.match(app,/그림은 참고용입니다. 바닥면 모델명을 확인해 주세요/);
  assert.match(app,/<strong>\{d\.model\}<\/strong>/);
  assert.doesNotMatch(app,/제품 사진: ipTIME/);
 });

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 const source = readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf8');
+const style = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
 
 test('both native and simulated progress use separate stage marker, label and status elements', () => {
  for (const name of ['install-stage-marker', 'install-stage-label', 'install-stage-status']) {
@@ -22,6 +23,10 @@ test('guide-first connection and recovery keep the existing safety controls', ()
  assert.match(connection, /class="info action-panel"/);
  assert.match(connection, /\{lanPortLabel\}/);
  assert.match(connection, /checked=\{state.connected\} disabled=\{state.adapter===null\|\|busy\|\|networkBlocked\}/);
+
+ assert.match(source, /그림은 참고용입니다\. 바닥면 모델명을 확인해 주세요\./);
+ assert.match(source, /마지막 응답 수신\. 설치 마무리 대기/);
+ assert.match(style, /\.connection i::before, \.connection i::after, \.failsafe-wire::before, \.failsafe-wire::after/);
  assert.match(pilot, /guide-columns pilot-layout/);
  assert.match(pilot, /class="guide-panel"/);
  assert.match(pilot, /class="info failsafe-guide pilot-panel"/);

@@ -52,7 +52,7 @@ test('transfer rechecks peer under network lock and consumes image; final ACK is
  assert.match(block,/check_session\(req\)\?/);assert.match(n,/OPERATION\.try_lock\(\)/);
  assert.match(m,/if !confirmed \|\| !transfer_enabled/);assert.match(m,/network::with_recovery/);
  assert.match(f,/cache.take\(\)/);assert.match(m,/recovery-progress/);
- assert.match(ui,/플래시 및 재부팅 성공은 아직 확인되지 않았습니다/);
+ assert.match(ui,/펌웨어 전송 응답을 받았습니다\. 설치와 재부팅이 끝났는지는 아직 확인되지 않았습니다\./);
  assert.match(ui,/자동 재전송하지 않습니다/);
 });
 
