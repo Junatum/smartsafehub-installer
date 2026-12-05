@@ -3,6 +3,7 @@
 use std::{fs, io::{Read, Write}, net::Ipv4Addr, path::PathBuf, process::{Command, Stdio}, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 use serde::Serialize;
 
+pub const OEM_RESERVED_PEBS: u32 = 265;
 pub const MODEL: &str = "iptime-ax3000sm";
 const SCRIPT: &str = include_str!("recovery/prepare.sh");
 const MAX_REPLY: u64 = 4096;
@@ -10,7 +11,7 @@ const DEADLINE: Duration = Duration::from_secs(90);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all="camelCase")]
-pub struct Prepared { pub available_pebs: u32, pub released_pebs: u32, #[serde(skip_serializing)] pub boot_mac: String }
+pub struct Prepared { pub available_pebs: u32, pub released_pebs: u32, pub oem_reserved_pebs: u32, #[serde(skip_serializing)] pub boot_mac: String }
 
 pub fn required_pebs(bytes: usize) -> u32 {
     // Conservative transport-space check only, not OEM format or compatibility validation.
@@ -23,9 +24,19 @@ pub(crate) fn parse_prepared(stdout: &[u8], minimum: u32) -> Result<Prepared,Str
     if fields.next() != Some("PREPARED") { return Err(unknown()); }
     let available_pebs: u32 = fields.next().and_then(|s|s.strip_prefix("available_pebs=")).and_then(|s|s.parse().ok()).ok_or_else(unknown)?;
     let released_pebs: u32 = fields.next().and_then(|s|s.strip_prefix("released_pebs=")).and_then(|s|s.parse().ok()).ok_or_else(unknown)?;
-    let boot_mac = fields.next().and_then(|s|s.strip_prefix("boot_mac=")).filter(|s|valid_mac(s)).ok_or_else(unknown)?.to_ascii_uppercase();
-    if fields.next().is_some() || available_pebs < minimum || available_pebs > 880 || released_pebs == 0 || released_pebs > available_pebs { return Err(unknown()); }
-    Ok(Prepared { available_pebs, released_pebs, boot_mac })
+    let next = fields.next().ok_or_else(unknown)?;
+    let (oem_reserved_pebs, mac_field) = if let Some(value) = next.strip_prefix("oem_reserved_pebs=") {
+        if value != "265" { return Err(unknown()); }
+        (OEM_RESERVED_PEBS, fields.next().ok_or_else(unknown)?)
+    } else { (0, next) };
+    let boot_mac = Some(mac_field).and_then(|s|s.strip_prefix("boot_mac=")).filter(|s|valid_mac(s)).ok_or_else(unknown)?.to_ascii_uppercase();
+    if fields.next().is_some() || available_pebs < minimum || available_pebs > 880 || released_pebs == 0 || released_pebs > available_pebs + oem_reserved_pebs || available_pebs + oem_reserved_pebs > 880 { return Err(unknown()); }
+    Ok(Prepared { available_pebs, released_pebs, oem_reserved_pebs, boot_mac })
+}
+pub(crate) fn parse_oem_prepared(stdout: &[u8], minimum: u32) -> Result<Prepared,String> {
+    let prepared = parse_prepared(stdout, minimum)?;
+    if prepared.oem_reserved_pebs != OEM_RESERVED_PEBS { return Err(unknown()); }
+    Ok(prepared)
 }
 fn valid_mac(s:&str)->bool {
     s.len()==17 && s.bytes().enumerate().all(|(i,b)|if i%3==2 {b==b'-'} else {b.is_ascii_hexdigit()}) &&
@@ -55,7 +66,9 @@ impl Drop for TempDir { fn drop(&mut self) { let _=fs::remove_dir_all(&self.0); 
 pub fn prepare(source: Ipv4Addr, size: usize) -> Result<Prepared,String> {
     let minimum=required_pebs(size);
     let stdout=run_ssh(source, Some(minimum))?;
-    parse_prepared(&stdout,minimum)
+    let result = parse_prepared(&stdout,minimum)?;
+    if result.oem_reserved_pebs != 0 { return Err(unknown()); }
+    Ok(result)
 }
 
 pub fn verify_failsafe(source: Ipv4Addr) -> Result<(),String> {
@@ -126,6 +139,16 @@ fn run_ssh(source: Ipv4Addr, minimum: Option<u32>) -> Result<Vec<u8>,String> {
 
 #[cfg(test)] mod tests {
     use super::*;
+    #[test] fn oem_receipt_requires_exact_reserve_and_net_capacity() {
+        let valid=b"PREPARED available_pebs=439 released_pebs=704 oem_reserved_pebs=265 boot_mac=B0-38-6C-02-35-48\n";
+        assert_eq!(parse_oem_prepared(valid,177).unwrap().oem_reserved_pebs,265);
+        assert!(parse_oem_prepared(valid,440).is_err());
+        for bad in [
+            "PREPARED available_pebs=439 released_pebs=265 boot_mac=B0-38-6C-02-35-48",
+            "PREPARED available_pebs=439 released_pebs=265 oem_reserved_pebs=264 boot_mac=B0-38-6C-02-35-48",
+            "PREPARED available_pebs=616 released_pebs=265 oem_reserved_pebs=265 boot_mac=B0-38-6C-02-35-48",
+        ] { assert!(parse_oem_prepared(bad.as_bytes(),177).is_err()); }
+    }
     #[test] fn receipt_requires_exact_success_and_sufficient_space() {
         assert_eq!(parse_prepared(b"PREPARED available_pebs=767 released_pebs=707 boot_mac=B0-38-6C-02-35-48\n",180).unwrap().available_pebs,767);
         for s in ["PREPARED available_pebs=60 released_pebs=40 boot_mac=B0-38-6C-02-35-48","PREPARED available_pebs=900 released_pebs=707 boot_mac=B0-38-6C-02-35-48","PREPARED available_pebs=767 released_pebs=0 boot_mac=B0-38-6C-02-35-48","PREPARED available_pebs=767 released_pebs=707 boot_mac=01-38-6C-02-35-48","PREPARED available_pebs=767 released_pebs=707","PREPARED available_pebs=767 released_pebs=707 boot_mac=B0-38-6C-02-35-48\nnoise","ERROR: REMOVE_FAILED"] {

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.11
+
+### Improved
+- Verify the AX3000SM approved Beta ROM's OEM volume preparation receipt and omit physical factory reset only when settings persistence is confirmed.
+- Preserve the mandatory factory reset confirmation for the legacy manual Failsafe path.
+
+### Tests
+- Cover the new restore receipt and persistence completion gates.
+
 ## 1.0.10
 
 ### Fixed

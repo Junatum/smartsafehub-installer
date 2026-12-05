@@ -315,7 +315,7 @@ pub fn run_restore(session: &FailsafeSession, password: &Password, minimum:u32,
         }
         let prefix=format!("RECOVERY_RESTORE_READY session={id} ");
         let expected=reply.out.strip_prefix(prefix.as_bytes()).ok_or_else(||error("[RECOVERY_INSPECT_COMMAND] 복원 공간 검사 응답 형식 오류"))?;
-        let inspected=crate::oem_recovery::parse_prepared(expected,minimum).map_err(|_|error("[RECOVERY_INSPECT_COMMAND] 복원 공간 검사 응답을 검증하지 못했습니다."))?;
+        let inspected=crate::oem_recovery::parse_oem_prepared(expected,minimum).map_err(|_|error("[RECOVERY_INSPECT_COMMAND] 복원 공간 검사 응답을 검증하지 못했습니다."))?;
         session.verify()?;
         if armed_at.elapsed()>=APPROVAL_WINDOW {return Err(error("[RECOVERY_APPROVAL_EXPIRED] 복원 승인 유효 시간이 지났습니다. 삭제 명령을 보내지 않습니다."));}
         progress("approval");
@@ -333,8 +333,8 @@ pub fn run_restore(session: &FailsafeSession, password: &Password, minimum:u32,
         // Exactly one destructive request; never retry or send cancel afterwards.
         let reply=ssh(dir,&format!("prepare {id} {minimum}"),None)?;
         if !reply.status.success() {return Err(reply.safe_error());}
-        let prepared=crate::oem_recovery::parse_prepared(&reply.out,minimum)?;
-        if prepared.boot_mac!=inspected.boot_mac || prepared.released_pebs!=inspected.released_pebs || prepared.available_pebs<inspected.available_pebs {return Err(error("복원 준비 결과가 사전 검사와 다릅니다."));}
+        let prepared=crate::oem_recovery::parse_oem_prepared(&reply.out,minimum)?;
+        if prepared.boot_mac!=inspected.boot_mac || prepared.released_pebs!=inspected.released_pebs || prepared.oem_reserved_pebs!=inspected.oem_reserved_pebs || prepared.available_pebs<inspected.available_pebs {return Err(error("복원 준비 결과가 사전 검사와 다릅니다."));}
         session.verify().map_err(|e|format!("삭제 결과 수신 후 네트워크 확인: {e}"))?;
         Ok(Some(prepared))
     })
@@ -371,13 +371,13 @@ fn run_mode(session: &FailsafeSession, password: &Password, progress: impl Fn(&'
     let client=fields.next().filter(|k|valid_key(k)).ok_or("임시 키 형식 오류")?;
     let (support_command,arm_command,support)=if let Some(minimum)=restore {
         if !(1..=880).contains(&minimum) {return Err(error("복원 공간 한도 오류"));}
-        ("restore-support","arm-restore",format!("RECOVERY_RESTORE_SUPPORTED schema=1 model=iptime,ax3000sm host=ssh-ed25519 {pin}\n"))
+        ("restore-support","arm-restore",format!("RECOVERY_RESTORE_SUPPORTED schema=2 model=iptime,ax3000sm host=ssh-ed25519 {pin}\n"))
     } else {("support","arm",format!("{SUPPORT}{pin}\n"))};
     progress(match session.address_mode(){"dhcp"=>"network_dhcp","manual"=>"network_manual",_=>"network_unknown"});
     progress("support");
     session.verify()?;
     let reply=ssh(&dir,&format!("{CONTROL} {support_command}"),Some(password))?;
-    if !reply.exact(&support) {return Err(reply.safe_error());}
+    if !reply.exact(&support) {return Err(if restore.is_some() && reply.status.success() { error("OEM 저장공간 복원 계약 2를 지원하는 승인된 Beta ROM이 필요합니다. 자동 복구 요청을 보내지 않았습니다.") } else { reply.safe_error() });}
     session.verify()?;
     progress("arming");
     // From here on, an ambiguous error may mean a durable arm request exists.

@@ -31,3 +31,15 @@ test('OEM reset and persistence confirmation remain mandatory and pending networ
  assert.equal(installationProgress({acknowledged:1,total:1},{stage:'settling',remaining:0},'acked',r,{pending:true}).percent,99);
  const ui=read('src/main.tsx');assert.match(ui,/검증 완료 · 기존 PC 설정 복원/);assert.match(ui,/설정을 저장하고 재부팅한 뒤 변경 사항이 유지/);
 });
+
+test('OEM volume receipt may replace reset confirmation, never persistence or network restoration',()=>{
+ const r={observation:'stock_manual',expectedModel:'iptime-ax3000sm'};
+ for(const pending of [false,true])for(const observed of [false,true])for(const reset of [false,true])for(const saved of [false,true])for(const reserve of [0,264,265,266]){
+   assert.equal(canConfirmStock(r,{pending},r.expectedModel,observed,reset,saved,reserve),!pending&&observed&&(reset||reserve===265)&&saved);
+ }
+ const p=read('src-tauri/src/recovery_pilot.rs'),ui=read('src/main.tsx');
+ assert.match(p,/RECOVERY_RESTORE_SUPPORTED schema=2/);
+ assert.equal((p.match(/parse_oem_prepared\(/g)||[]).length,2);
+ assert.match(ui,/stock_oem_volume_prepared/);
+ assert.match(ui,/RESET을 누르지 말고 먼저/);
+});

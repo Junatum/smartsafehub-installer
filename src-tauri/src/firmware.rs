@@ -215,6 +215,7 @@ pub fn prepare_stock_recovery(req:&crate::network::Request, session:&crate::netw
     let entry=stock.as_mut().ok_or("공식 펌웨어 파일을 먼저 선택하세요.")?;
     if entry.receipt.is_some() || entry.attempted {return Err("이미 복원 준비를 시도했습니다. 일반 부팅하지 말고 상태를 점검하세요.".into());}
     let size=entry.image.bytes_for(&req.model)?.len();
+    entry.attempted=true; // A lost reply must never allow another destructive request.
     let prepared=crate::oem_recovery::prepare(session.source,size)?;
     session.verify()?;
     session.restore()?;
