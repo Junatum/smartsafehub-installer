@@ -22,12 +22,12 @@ test('exact final native counters reach UI and opt-in export before safety wait,
 });
 
 test('boot diagnostics export only bounded native categories and explain stage two',()=>{
- const r={expectedModel:'iptime-ax3000sm',identity:'match',storage:'persistent',observation:'identity_ready',routeCheck:'boot_route_ok',identityCheck:'boot_http_schema4',shellCheck:'boot_shell_other'};
- assert.deepEqual(bootDiagnosticCodes(r),['boot_route_ok','boot_http_schema4','boot_shell_other','stage_two_not_required']);
+ const r={expectedModel:'iptime-ax3000sm',identity:'match',storage:'persistent',observation:'identity_ready',routeCheck:'boot_route_ok',identityCheck:'boot_http_schema5',shellCheck:'boot_shell_other'};
+ assert.deepEqual(bootDiagnosticCodes(r),['boot_route_ok','boot_http_schema5','boot_shell_other','stage_two_not_required']);
  assert.deepEqual(bootDiagnosticCodes({...r,routeCheck:'192.168.1.100',identityCheck:'private body',shellCheck:'raw error',identity:'unavailable'}),['stage_two_unverified']);
  assert.equal(bootDiagnosticCodes({...r,storage:'factory_pending'}).at(-1),'stage_two_required');
  const native=read('src-tauri/src/diagnostics.rs');
- for(const code of diagnosticCodes.filter(c=>/^(boot_(route|http|shell|local_peer)_|stage_two_)/.test(c))){
+ for(const code of diagnosticCodes.filter(c=>/^(boot_(route|http|shell|local_peer)_|stage_two_|overlay_metadata_)/.test(c))){
   const variant=code.split('_').map(part=>part[0].toUpperCase()+part.slice(1)).join('');assert.ok(native.includes(variant),code);
  }
 });

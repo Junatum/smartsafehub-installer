@@ -40,7 +40,7 @@ export function canTransfer(s:Wizard, device:Device|undefined, status:NetworkSta
   return s.step===3 && s.consent && s.connected && active && firmwareReady && confirmed && device?.code===s.device && device.transferSupported===true && status?.pending===true && status.elevated && status.supported && /^([0-9A-Fa-f]{2}-){5}[0-9A-Fa-f]{2}$/.test(peer);
 }
 
-export type BootReport = {expectedBuildId?:string; expectedVersion:string; expectedModel:string; expectedSha256:string; peerMac:string; networkRestored:boolean; observation:string; detail:string; identity?:string; storage?:string;routeCheck?:string;identityCheck?:string;shellCheck?:string};
+export type BootReport = {expectedBuildId?:string; expectedVersion:string; expectedModel:string; expectedSha256:string; peerMac:string; recoveryMac?:string; networkRestored:boolean; observation:string; detail:string; identity?:string; storage?:string;routeCheck?:string;identityCheck?:string;shellCheck?:string;overlayMetadata?:string};
 export function bootVerified(report:BootReport):boolean {
   return report.observation==='shell_ready' || (report.observation==='identity_ready' && report.identity==='match');
 }
@@ -73,6 +73,7 @@ export function installationProgress(bytes:{acknowledged:number;total:number},bo
     if(net?.pending!==false)return {percent:80,completed:2,current:2,label:'네트워크 복원 확인 필요'};
     if(report?.observation==='stock_manual')return {percent:99,completed:3,current:3,label:'공식 펌웨어 직접 확인 필요'};
     if(report?.identity==='mismatch')return {percent:99,completed:3,current:3,label:'모델 또는 펌웨어 불일치'};
+    if(report?.expectedModel==='iptime-ax3000sm'&&report.identity!=='match')return {percent:99,completed:3,current:3,label:'공유기 장비 식별 확인 필요'};
     if(report && !storageReady(report))return {percent:99,completed:3,current:3,label:report.storage==='factory_pending'?'2단계 Sysupgrade 필요':'영구 저장공간 확인 필요'};
     if(report && bootVerified(report))return {percent:100,completed:4,current:-1,label:report.identity==='match'?'자동 설치 확인 완료':'자동 처리 완료 · 실물 확인 필요'};
     return {percent:report?.observation==='restore_failed'?90:99,completed:3,current:3,label:'웹사이트 직접 확인 필요'};

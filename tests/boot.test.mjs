@@ -44,7 +44,7 @@ test('웹 확인은 고정된 두 경로만 사용하고 재확인은 펌웨어�
  const engine=read('engine/src/boot.rs'), boot=read('src-tauri/src/boot.rs'), main=read('src-tauri/src/main.rs');
  assert.match(engine,/probe_url\(&client, SHELL_URL\)/);assert.match(engine,/probe_url\(&client, URL\)/);
  assert.match(engine,/Policy::none\(\)/);
- const retry=boot.slice(boot.indexOf('fn recheck_context('),boot.indexOf('fn valid_runtime_mac('));
+ const retry=boot.slice(boot.indexOf('fn recheck_context('),boot.indexOf('pub fn stage_two_report('));
  assert.match(retry,/network::with_boot_source/);assert.match(retry,/for attempt in 0\.\.2/);assert.match(retry,/observe\(/);
  assert.doesNotMatch(retry,/session\.restore|network::apply|recovery::transfer|firmware::/);
  assert.match(main,/async fn boot_recheck\(\)/);
@@ -88,7 +88,7 @@ test('router website shortcut is available after ACK and restoration on both rea
 test('manual browser navigation preserves strict automatic verification and fixed native URL',()=>{
  const boot=read('src-tauri/src/boot.rs'), n=read('src-tauri/src/network.rs'), main=read('src-tauri/src/main.rs');
  const open=boot.slice(boot.indexOf('pub fn open()'),boot.indexOf('#[cfg(test)]'));
- assert.match(open,/matches!\(context.report.observation,"shell_ready"\|"identity_ready"\)[\s\S]*network::check_boot_target\(&context.request,&context.mac\)\?[\s\S]*network::check_manual_browser_target\(&context.request\)\?/);
+ assert.match(open,/matches!\(context.report.observation,"shell_ready"\|"identity_ready"\)[\s\S]*network::check_boot_target\(&context.request,&context.report.peer_mac\)\?[\s\S]*network::check_manual_browser_target\(&context.request\)\?/);
  assert.match(open,/if !safe/);assert.equal((open.match(/\.arg\(boot::URL\)/g)||[]).length,2);
  assert.doesNotMatch(open,/remember\(|report\.identity\s*=|network::apply|recovery::transfer|firmware::/);
  assert.match(main,/async fn boot_open\(\)/);

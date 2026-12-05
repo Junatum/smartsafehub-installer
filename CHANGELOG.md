@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.8
+
+### Fixed
+- Verify AX3000SM using schema 5 with the original recovery MAC and the observed LAN MAC. No manual MAC override or legacy fallback for this model.
+- Separate identity failures from storage failures and stop promptly on explicit MAC mismatch.
+
+### Improved
+- Report stale active firmware metadata without erasing user settings. Preserve existing macOS authorization reuse and conditional manual Sysupgrade.
+
+### Tests
+- Cover distinct MACs, mismatched peers, route changes and schema 5 HTTP validation.
+
 ## 1.0.7
 
 ### Fixed

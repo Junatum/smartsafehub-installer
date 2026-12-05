@@ -33,7 +33,7 @@ test('자동 설치 결과는 정확히 일치하고 복원된 경우만 인정�
  assert.equal(canConfirmInstallation({...report,identity:'unavailable'},net,report.expectedModel,report.expectedVersion,true),false);
  assert.ok(installationProgress({acknowledged:100,total:100},{stage:'checking',remaining:0},'acked',{...report,identity:'mismatch'},net).percent<100);
  const network=read('src-tauri/src/network.rs');
- assert.match(network,/checked_boot_source\(&s,expected_mac\)/);assert.match(read('src-tauri/src/boot.rs'),/if source\(\)\?!=first/);
+ assert.match(network,/checked_boot_source\(&boot_status\(req\)\?,expected_mac\)/);assert.match(read('src-tauri/src/boot.rs'),/if source\(\)\?!=first/);
 });
 test('진단 정보는 고정 이벤트와 제한된 상대 시간만 저장한다',()=>{
  let events=[];events=addDiagnostic(events,'firmware_start',1.5);events=addDiagnostic(events,'firmware_start',2);
@@ -77,4 +77,13 @@ test('AX3000SM storage evidence cannot be bypassed by manual confirmation',()=>{
   assert.ok(installationProgress({acknowledged:1,total:1},{stage:'checking',remaining:0},'acked',bad,net).percent<100);
  }
  assert.equal(canConfirmInstallation({...report,storage:'persistent'},net,'','',false),true);
+});
+
+test('장비 식별 실패는 저장공간 오류와 분리하고 MAC 수동 우회를 제공하지 않는다',()=>{
+ const net={pending:false,elevated:true,supported:true};
+ const report={expectedModel:'iptime-ax3000sm',identity:'unavailable',storage:'unknown',networkRestored:true,observation:'no_http',routeCheck:'boot_route_peer_mismatch'};
+ assert.equal(installationProgress({acknowledged:100,total:100},{stage:'checking',remaining:0},'acked',report,net).label,'공유기 장비 식별 확인 필요');
+ assert.equal(canConfirmInstallation(report,net,'iptime-ax3000sm','',true),false);
+ assert.doesNotMatch(read('src-tauri/src/main.rs'),/boot_recheck_local_peer/);
+ assert.match(read('src/main.tsx'),/overlayMetadata==='stale'/);
 });

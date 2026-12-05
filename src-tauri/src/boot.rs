@@ -12,6 +12,7 @@ pub struct Report {
     pub expected_model: String,
     pub expected_sha256: String,
     pub peer_mac: String,
+    pub recovery_mac: String,
     pub network_restored: bool,
     pub observation: &'static str,
     pub identity: &'static str,
@@ -19,6 +20,7 @@ pub struct Report {
     pub detail: String,
     pub route_check: &'static str,
     pub identity_check: &'static str,
+    pub overlay_metadata: &'static str,
     pub shell_check: &'static str,
 }
 #[derive(Clone)]
@@ -46,7 +48,7 @@ fn remember(request: &Request, mac: &str, report: &Report, local_factory: bool) 
 pub fn complete(session: &RecoverySession<'_>, request: &Request, mac: &str,
     info: &installer_engine::firmware::FirmwareInfo, local_factory: bool,
     progress: impl Fn(&'static str, u64)) -> Report {
-    let mut report = Report { expected_version:info.version.clone(), expected_build_id:info.build_id.clone(), expected_model:request.model.clone(), expected_sha256:info.sha256.clone(), peer_mac:mac.into(), network_restored:false, observation:"restore_failed", identity:"unavailable",storage:"unknown", detail:String::new(), route_check:"boot_route_not_checked", identity_check:"boot_http_not_checked", shell_check:"boot_shell_not_checked" };
+    let mut report = Report { expected_version:info.version.clone(), expected_build_id:info.build_id.clone(), expected_model:request.model.clone(), expected_sha256:info.sha256.clone(), peer_mac:mac.into(), recovery_mac:mac.into(), network_restored:false, observation:"restore_failed", identity:"unavailable",storage:"unknown", detail:String::new(), route_check:"boot_route_not_checked", identity_check:"boot_http_not_checked", overlay_metadata:"unknown", shell_check:"boot_shell_not_checked" };
     // The last ACK is not a flash-complete signal. No close, restore or new transfer
     // may occur during this conservative settling interval (network lock is held).
     settle("settling", &progress);
@@ -58,7 +60,9 @@ pub fn complete(session: &RecoverySession<'_>, request: &Request, mac: &str,
     let mut previous = None;
     while start.elapsed() < boot::POLL {
         progress("checking",boot::POLL.saturating_sub(start.elapsed()).as_secs());
-        let sample=observe(&request.model,&info.build_id,&mut ||session.boot_source(mac),boot::probe_identity,boot::probe);
+        let sample=if request.model=="iptime-ax3000sm"{
+            observe_ax(&info.build_id,mac,&mut ||session.boot_route(),boot::probe_peer_identity,boot::probe)
+        }else{observe(&request.model,&info.build_id,&mut ||session.boot_source(mac),boot::probe_identity,boot::probe)};
         if apply_sample(&mut report,sample,&mut previous) {break;}
         std::thread::sleep(Duration::from_secs(3));
     }
@@ -75,8 +79,8 @@ pub fn complete_stock(session:&RecoverySession<'_>,request:&Request,mac:&str,
     let restored=session.restore();
     if let Ok(mut request_slot)=STOCK_REQUEST.lock(){*request_slot=Some(request.clone());}
     Report { expected_version:String::new(),expected_build_id:String::new(),expected_model:request.model.clone(),
-        expected_sha256:info.sha256.clone(),peer_mac:mac.into(),network_restored:restored.is_ok(),
-        observation:"stock_manual",identity:"unavailable",storage:"unknown",detail:restored.err().unwrap_or_default(), route_check:"boot_route_not_checked", identity_check:"boot_http_not_checked", shell_check:"boot_shell_not_checked" }
+        expected_sha256:info.sha256.clone(),peer_mac:mac.into(),recovery_mac:mac.into(),network_restored:restored.is_ok(),
+        observation:"stock_manual",identity:"unavailable",storage:"unknown",detail:restored.err().unwrap_or_default(), route_check:"boot_route_not_checked", identity_check:"boot_http_not_checked", overlay_metadata:"unknown", shell_check:"boot_shell_not_checked" }
 }
 
 fn retained_identity(previous: &'static str, observed: &'static str) -> &'static str {
@@ -90,7 +94,7 @@ fn retained_storage(previous: &'static str, observed: &'static str) -> &'static 
 // Identity is independent of HTML. Both must be obtained only from the same
 // guarded source, and two consecutive observations are required for success.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-struct Sample { source: Ipv4Addr, identity: boot::IdentityProbe, shell: Evidence }
+struct Sample { source: Ipv4Addr, peer:Option<boot::Mac>, identity: boot::IdentityProbe, shell: Evidence }
 fn observe(model:&str,build:&str,source:&mut dyn FnMut()->Result<Ipv4Addr,&'static str>,
     identity:impl FnOnce(Ipv4Addr,&str,&str)->boot::IdentityProbe,
     shell:impl FnOnce(Ipv4Addr)->Evidence)->Result<Sample,&'static str>{
@@ -98,7 +102,21 @@ fn observe(model:&str,build:&str,source:&mut dyn FnMut()->Result<Ipv4Addr,&'stat
     let identity=identity(first,model,build);
     let shell=shell(first);
     if source()?!=first {return Err("boot_route_changed");}
-    Ok(Sample{source:first,identity,shell})
+    Ok(Sample{source:first,peer:None,identity,shell})
+}
+// On AX3000SM, query only a guarded direct route. A different neighbor is
+// not trusted until its reported boot MAC matches the original TFTP peer and
+// its LAN MAC matches the observed neighbor, before and after the HTTP probe.
+fn observe_ax(build:&str,original:&str,route:&mut dyn FnMut()->Result<network::BootRoute,&'static str>,
+    identity:impl FnOnce(Ipv4Addr,&str,&str,boot::Mac,boot::Mac)->boot::IdentityProbe,
+    shell:impl FnOnce(Ipv4Addr)->Evidence)->Result<Sample,&'static str>{
+    let expected=boot::parse_mac(original).ok_or("boot_route_peer_mismatch")?;
+    let first=route()?;
+    let identity=identity(first.source,"iptime-ax3000sm",build,expected,first.peer);
+    // No HTML probe of an unverified different peer; no credentials or writes.
+    let shell=if identity.observation.identity=="match"{shell(first.source)}else{Evidence::NoResponse};
+    if route()?!=first{return Err("boot_route_changed");}
+    Ok(Sample{source:first.source,peer:Some(first.peer),identity,shell})
 }
 fn apply_sample(report:&mut Report,sample:Result<Sample,&'static str>,previous:&mut Option<Sample>)->bool {
     report.detail.clear();
@@ -108,20 +126,33 @@ fn apply_sample(report:&mut Report,sample:Result<Sample,&'static str>,previous:&
     report.observation="no_route";
     report.identity_check="boot_http_not_checked";
     report.shell_check="boot_shell_not_checked";
+    report.overlay_metadata="unknown";
     let current=match sample {Ok(s)=>s,Err(code)=>{report.route_check=code;*previous=None;return false;}};
     report.route_check="boot_route_ok";
     report.identity_check=current.identity.diagnostic;
-    report.shell_check=match current.shell {Evidence::SmartSafeHubShell=>"boot_shell_ready",Evidence::NoResponse=>"boot_shell_no_http",Evidence::Redirect=>"boot_shell_redirect",Evidence::OtherPage=>"boot_shell_other"};
+    report.shell_check=if current.peer.is_some() && current.identity.observation.identity!="match" {"boot_shell_not_checked"}else{match current.shell {Evidence::SmartSafeHubShell=>"boot_shell_ready",Evidence::NoResponse=>"boot_shell_no_http",Evidence::Redirect=>"boot_shell_redirect",Evidence::OtherPage=>"boot_shell_other"}};
     report.observation=match current.shell {Evidence::NoResponse=>"no_http",Evidence::Redirect=>"redirect",_=>"other_page"};
+    if current.identity.diagnostic=="boot_http_peer_mismatch" {
+        report.route_check="boot_route_peer_mismatch";*previous=None;return true;
+    }
+    if current.identity.diagnostic=="boot_http_schema5_unsupported" {
+        let stable=previous.as_ref().is_some_and(|last|last.source==current.source && last.peer==current.peer && last.identity==current.identity);
+        *previous=Some(current);
+        return stable;
+    }
     let observed=current.identity.observation;
     // Record a mismatch immediately; it may never silently become manual success.
     if observed.identity=="mismatch" {report.identity="mismatch";}
-    let stable=previous.as_ref().is_some_and(|last| last.source==current.source && last.identity.observation==observed &&
+    let stable=previous.as_ref().is_some_and(|last| last.source==current.source && last.peer==current.peer && last.identity==current.identity &&
         (observed.identity!="unavailable" || (last.shell==Evidence::SmartSafeHubShell && current.shell==Evidence::SmartSafeHubShell)));
     *previous=Some(current);
     if !stable {return false;}
     report.identity=retained_identity(report.identity,observed.identity);
     report.storage=retained_storage(report.storage,observed.storage);
+    if observed.identity=="match" {
+        report.overlay_metadata=current.identity.overlay_metadata;
+        if let Some(peer)=current.peer {report.peer_mac=boot::format_mac(peer);}
+    }
     if current.shell==Evidence::SmartSafeHubShell {report.observation="shell_ready";}
     else if observed.identity=="match" {report.observation="identity_ready";}
     if report.identity=="mismatch" {return true;}
@@ -134,14 +165,23 @@ fn apply_sample(report:&mut Report,sample:Result<Sample,&'static str>,previous:&
 /// Retry only read-only verification; no network configuration or firmware write.
 fn recheck_context(context:&Context, mac:&str)->Result<Report,String>{
     let mut report=context.report.clone();
-    network::with_boot_source(&context.request,mac,|source|{
+    if context.request.model=="iptime-ax3000sm" {
+        network::with_boot_route(&context.request,|route|{
+            let mut previous=None;
+            for attempt in 0..2 {
+                let sample=observe_ax(&report.expected_build_id,mac,route,boot::probe_peer_identity,boot::probe);
+                if apply_sample(&mut report,sample,&mut previous){break;}
+                if attempt==0{std::thread::sleep(Duration::from_secs(1));}
+            }
+        })?;
+    } else {network::with_boot_source(&context.request,mac,|source|{
         let mut previous=None;
         for attempt in 0..2 {
             let sample=observe(&context.request.model,&report.expected_build_id,source,boot::probe_identity,boot::probe);
             if apply_sample(&mut report,sample,&mut previous) {break;}
             if attempt==0 {std::thread::sleep(Duration::from_secs(1));}
         }
-    })?;
+    })?;}
     // A successful direct-route check implies the backend has no pending journal.
     if report.route_check=="boot_route_ok" {report.network_restored=true;}
     Ok(report)
@@ -156,33 +196,6 @@ pub fn recheck() -> Result<Report,String> {
     let context = CONTEXT.lock().map_err(|_| "설치 확인 상태 오류")?.clone().ok_or("확인할 설치 결과가 없습니다.")?;
     let report=recheck_context(&context,&context.mac)?;
     update_context(&context,&context.mac,&report)?;
-    Ok(report)
-}
-
-// Only a local developer installation may explicitly bind the booted LAN MAC.
-// This is a read-only observation, not a TFTP or OEM authorization. The native
-// caller requires a separate operator confirmation after checking the actual LAN MAC.
-fn valid_runtime_mac(mac:&str)->bool {
-    let b=mac.as_bytes();
-    b.len()==17 && b.iter().enumerate().all(|(i,v)|if i%3==2 {*v==b'-'}else{v.is_ascii_hexdigit()}) &&
-        u8::from_str_radix(&mac[..2],16).is_ok_and(|n|n&1==0) && mac!="00-00-00-00-00-00"
-}
-fn local_peer_allowed(local:bool,model:&str,restored:bool,route:&str,current_mac:&str,new_mac:&str)->bool {
-    local && model=="iptime-ax3000sm" && restored && route=="boot_route_peer_mismatch" && valid_runtime_mac(new_mac) && !new_mac.eq_ignore_ascii_case(current_mac)
-}
-pub fn recheck_local_peer(mac:&str,confirm:impl FnOnce(&str)->bool)->Result<Report,String>{
-    let context=CONTEXT.lock().map_err(|_|"설치 확인 상태 오류")?.clone().ok_or("확인할 설치 결과가 없습니다.")?;
-    let normalized=mac.replace(':',"-").to_ascii_uppercase();
-    if !local_peer_allowed(context.local_factory,&context.request.model,context.report.network_restored,context.report.route_check,&context.mac,&normalized) {
-        return Err("시험 설치의 LAN MAC 불일치 상태에서만 실제 LAN MAC을 다시 확인할 수 있습니다.".into());
-    }
-    if !confirm(&normalized){return Err("LAN MAC 재확인을 취소했습니다.".into());}
-    let mut report=recheck_context(&context,&normalized)?;
-    if report.identity!="match" || !matches!(report.observation,"shell_ready"|"identity_ready") || !matches!(report.storage,"persistent"|"factory_pending") {
-        return Err("입력한 LAN MAC에서 동일 모델·빌드 및 저장공간을 두 번 확인하지 못했습니다. 기존 복구 대상을 유지합니다.".into());
-    }
-    report.peer_mac=normalized.clone();
-    update_context(&context,&normalized,&report)?;
     Ok(report)
 }
 
@@ -201,7 +214,7 @@ pub fn open() -> Result<(),String> {
     // unconfirmed result, the explicit manual-inspection button may open the
     // fixed candidate address without claiming any identity or changing CONTEXT.
     let safe=if matches!(context.report.observation,"shell_ready"|"identity_ready") {
-        network::check_boot_target(&context.request,&context.mac)?
+        network::check_boot_target(&context.request,&context.report.peer_mac)?
     } else {
         network::check_manual_browser_target(&context.request)?
     };
@@ -244,9 +257,9 @@ pub fn open_stock()->Result<(),String>{
 }
 #[cfg(test)]
 mod tests {
-    fn report()->Report { Report{expected_version:"test".into(),expected_build_id:"build-1".into(),expected_model:"iptime-ax3000sm".into(),expected_sha256:"a".repeat(64),peer_mac:"02-11-22-33-44-55".into(),network_restored:true,observation:"no_route",identity:"unavailable",storage:"unknown",detail:String::new(),route_check:"boot_route_not_checked",identity_check:"boot_http_not_checked",shell_check:"boot_shell_not_checked"} }
+    fn report()->Report { Report{expected_version:"test".into(),expected_build_id:"build-1".into(),expected_model:"iptime-ax3000sm".into(),expected_sha256:"a".repeat(64),peer_mac:"02-11-22-33-44-55".into(),recovery_mac:"02-11-22-33-44-55".into(),network_restored:true,observation:"no_route",identity:"unavailable",storage:"unknown",detail:String::new(),route_check:"boot_route_not_checked",identity_check:"boot_http_not_checked",overlay_metadata:"unknown", shell_check:"boot_shell_not_checked"} }
     fn sample(identity:&'static str,storage:&'static str,shell:Evidence)->Sample {
-        Sample{source:Ipv4Addr::new(192,168,1,100),identity:boot::IdentityProbe{observation:boot::IdentityObservation{identity,storage},diagnostic:"boot_http_schema4"},shell}
+        Sample{source:Ipv4Addr::new(192,168,1,100),peer:None,identity:boot::IdentityProbe{observation:boot::IdentityObservation{identity,storage},overlay_metadata:"unknown",diagnostic:"boot_http_schema4"},shell}
     }
     #[test] fn exact_api_match_can_verify_without_login_html_only_after_two_samples(){
         let mut r=report();let mut previous=None;
@@ -280,14 +293,22 @@ mod tests {
         let result=observe("iptime-ax3000sm","build-1",&mut||Err("boot_route_peer_mismatch"),|_,_,_|panic!("must not probe wrong peer"),|_|panic!("must not probe wrong peer"));
         assert_eq!(result,Err("boot_route_peer_mismatch"));
     }
-    #[test] fn local_peer_confirmation_is_not_available_to_stable_or_wrong_model(){
-        let old="02-11-22-33-44-55";let new="02-11-22-33-44-56";let route="boot_route_peer_mismatch";
-        assert!(local_peer_allowed(true,"iptime-ax3000sm",true,route,old,new));
-        assert!(!local_peer_allowed(false,"iptime-ax3000sm",true,route,old,new));
-        assert!(!local_peer_allowed(true,"iptime-ax3000se",true,route,old,new));
-        assert!(!local_peer_allowed(true,"iptime-ax3000sm",false,route,old,new));
-        assert!(!local_peer_allowed(true,"iptime-ax3000sm",true,"boot_route_missing",old,new));
-        for invalid in [old,"00-00-00-00-00-00","FF-FF-FF-FF-FF-FF","01-11-22-33-44-55","arbitrary string"] {assert!(!local_peer_allowed(true,"iptime-ax3000sm",true,route,old,invalid));}
+    #[test] fn ax_route_change_or_unmatched_boot_mac_never_verifies(){
+        let original="B0-38-6C-02-35-48";
+        let first=network::BootRoute{source:Ipv4Addr::new(192,168,1,100),peer:boot::parse_mac("B0-38-6C-02-35-4B").unwrap()};
+        let second=network::BootRoute{peer:boot::parse_mac("B0-38-6C-02-35-4C").unwrap(),..first};
+        let mut routes=[Ok(first),Ok(second)].into_iter();
+        let result=observe_ax("build-1",original,&mut||routes.next().unwrap(),|_,_,_,boot_mac,lan_mac|{
+            assert_eq!(boot_mac,boot::parse_mac(original).unwrap());assert_eq!(lan_mac,first.peer);
+            sample("match","persistent",Evidence::OtherPage).identity
+        },|_|Evidence::OtherPage);
+        assert_eq!(result,Err("boot_route_changed"));
+        let mut r=report();let mut previous=None;
+        let rejected=Sample{source:first.source,peer:Some(first.peer),identity:boot::IdentityProbe::failed("boot_http_peer_mismatch"),shell:Evidence::NoResponse};
+        assert!(apply_sample(&mut r,Ok(rejected),&mut previous));assert_ne!(r.identity,"match");assert_eq!(r.route_check,"boot_route_peer_mismatch");
+        let mut good=sample("match","persistent",Evidence::OtherPage);good.peer=Some(first.peer);good.identity.overlay_metadata="stale";
+        assert!(!apply_sample(&mut r,Ok(good),&mut previous));assert!(apply_sample(&mut r,Ok(good),&mut previous));
+        assert_eq!(r.peer_mac,"B0-38-6C-02-35-4B");assert_eq!(r.overlay_metadata,"stale");
     }
 
     use super::*;

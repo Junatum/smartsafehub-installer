@@ -251,23 +251,30 @@ impl RecoverySession<'_> {
         *ACTIVE.lock().map_err(|_| "설치 세션 잠금 오류".to_string())? = None;
         Ok(())
     }
+    pub fn boot_route(&self)->Result<BootRoute,&'static str>{boot_route(self.request)}
     pub fn boot_source(&self, expected_mac: &str) -> Result<std::net::Ipv4Addr,&'static str> {
         boot_source(self.request,expected_mac)
     }
 }
 // The caller holds OPERATION. Never trust a source without the same physical
 // adapter, restored settings, direct route and the expected neighbor MAC.
-fn checked_boot_source(s: &Status, expected_mac: &str) -> Result<std::net::Ipv4Addr,&'static str> {
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct BootRoute {pub source:std::net::Ipv4Addr,pub peer:installer_engine::boot::Mac}
+fn checked_boot_route(s:&Status)->Result<BootRoute,&'static str>{
     if s.pending { return Err("boot_route_pending"); }
     if !s.supported || !s.elevated { return Err("boot_route_unavailable"); }
     let source: std::net::Ipv4Addr = s.boot_source.as_deref().and_then(|ip| ip.parse().ok()).ok_or("boot_route_missing")?;
     if source.octets()[..3] != [192,168,1] || matches!(source.octets()[3],0|1|255) {return Err("boot_route_missing");}
-    let peer=s.peer_mac.as_deref().ok_or("boot_route_missing")?;
-    if !peer.eq_ignore_ascii_case(expected_mac) {return Err("boot_route_peer_mismatch");}
-    Ok(source)
+    let peer=s.peer_mac.as_deref().and_then(installer_engine::boot::parse_mac).ok_or("boot_route_missing")?;
+    Ok(BootRoute{source,peer})
 }
-fn boot_source(req: &Request, expected_mac: &str) -> Result<std::net::Ipv4Addr,&'static str> {
-    let s = backend("boot",Some(req)).map_err(|_error|{
+fn checked_boot_source(s:&Status,expected_mac:&str)->Result<std::net::Ipv4Addr,&'static str>{
+    let route=checked_boot_route(s)?;
+    if Some(route.peer)!=installer_engine::boot::parse_mac(expected_mac){return Err("boot_route_peer_mismatch");}
+    Ok(route.source)
+}
+fn boot_status(req:&Request)->Result<Status,&'static str>{
+    backend("boot",Some(req)).map_err(|_error|{
         #[cfg(any(target_os="macos",target_os="linux"))]
         match crate::unix_network::diagnostic_code(&_error) {
             Some("probe_local_network_denied")=>return "boot_route_permission",
@@ -276,8 +283,14 @@ fn boot_source(req: &Request, expected_mac: &str) -> Result<std::net::Ipv4Addr,&
             _=>{},
         }
         "boot_route_error"
-    })?;
-    checked_boot_source(&s,expected_mac)
+    })
+}
+fn boot_route(req:&Request)->Result<BootRoute,&'static str>{checked_boot_route(&boot_status(req)?)}
+fn boot_source(req:&Request,expected_mac:&str)->Result<std::net::Ipv4Addr,&'static str>{checked_boot_source(&boot_status(req)?,expected_mac)}
+pub fn with_boot_route<T>(req:&Request,check:impl FnOnce(&mut dyn FnMut()->Result<BootRoute,&'static str>)->T)->Result<T,String>{
+    let _guard=OPERATION.try_lock().map_err(|_|"다른 네트워크 작업이 진행 중입니다.".to_string())?;
+    if CLOSING.load(Ordering::SeqCst){return Err("프로그램 종료 중입니다.".into());}
+    Ok(check(&mut ||boot_route(req)))
 }
 /// Keep the same adapter/route/peer checks across the entire read-only probe.
 pub fn with_boot_source<T>(req: &Request, mac: &str, check: impl FnOnce(&mut dyn FnMut()->Result<std::net::Ipv4Addr,&'static str>)->T) -> Result<T,String> {

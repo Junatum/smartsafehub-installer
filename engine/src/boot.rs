@@ -48,6 +48,7 @@ fn probe_url(client: &Client, url: &str) -> Evidence {
 }
 // Optional, versioned router-side API. A response is local observation, not attestation.
 const IDENTITY_URL: &str = "http://192.168.1.1/cgi-bin/smartsafehub-install-status";
+const PEER_IDENTITY_URL: &str = "http://192.168.1.1/cgi-bin/smartsafehub-install-identity";
 const MAX_IDENTITY: usize = 2048;
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -80,9 +81,9 @@ fn identity_observation(body: &[u8], model: &str, build_id: &str) -> IdentityObs
 }
 /// Bounded diagnostic categories, never raw URLs, response bodies or addresses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct IdentityProbe { pub observation: IdentityObservation, pub diagnostic: &'static str }
+pub struct IdentityProbe { pub observation: IdentityObservation, pub overlay_metadata: &'static str, pub diagnostic: &'static str }
 impl IdentityProbe {
-    pub fn failed(diagnostic: &'static str) -> Self { Self { observation: IdentityObservation::UNAVAILABLE, diagnostic } }
+    pub fn failed(diagnostic: &'static str) -> Self { Self { observation: IdentityObservation::UNAVAILABLE, overlay_metadata:"unknown", diagnostic } }
 }
 pub fn probe_identity(source: Ipv4Addr, model: &str, build_id: &str) -> IdentityProbe {
     if source == TARGET || source.octets()[..3] != TARGET.octets()[..3] || matches!(source.octets()[3], 0 | 255) { return IdentityProbe::failed("boot_http_source"); }
@@ -93,22 +94,53 @@ pub fn probe_identity(source: Ipv4Addr, model: &str, build_id: &str) -> Identity
 fn transport_failure(error: reqwest::Error) -> IdentityProbe {
     IdentityProbe::failed(if error.is_timeout() { "boot_http_timeout" } else if error.is_connect() { "boot_http_connect" } else { "boot_http_transport" })
 }
-fn probe_identity_http(client: &Client, url: &str, model: &str, build_id: &str) -> IdentityProbe {
+pub type Mac = [u8;6];
+pub fn parse_mac(value:&str)->Option<Mac>{
+    let bytes=value.as_bytes();
+    if bytes.len()!=17 || !bytes.iter().enumerate().all(|(i,b)|if i%3==2 {*b==bytes[2] && matches!(*b,b':'|b'-')}else{b.is_ascii_hexdigit()}) {return None;}
+    let mut mac=[0;6];
+    for (i, octet) in mac.iter_mut().enumerate(){*octet=u8::from_str_radix(&value[i*3..i*3+2],16).ok()?;}
+    if mac==[0;6] || mac[0]&1!=0 {return None;}
+    Some(mac)
+}
+pub fn format_mac(mac:Mac)->String{mac.iter().map(|b|format!("{b:02X}")).collect::<Vec<_>>().join("-")}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IdentityV5 {schema:u8, device_code:String, build_id:String, storage:Storage, bootloader_mac:String, lan_mac:String, overlay_metadata:String}
+fn peer_identity(body:&[u8], model:&str, build_id:&str, expected:Mac, peer:Mac)->IdentityProbe{
+    let Ok(info)=serde_json::from_slice::<IdentityV5>(body) else{return IdentityProbe::failed("boot_http_json");};
+    if body.len()>MAX_IDENTITY || info.schema!=5 || model!="iptime-ax3000sm" || info.build_id.is_empty() || info.build_id.len()>128 || matches!(info.build_id.as_str(),"."|"..") || !info.build_id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b)) {return IdentityProbe::failed("boot_http_json");}
+    let overlay_metadata=match info.overlay_metadata.as_str(){"matches"=>"matches","stale"=>"stale","unknown"=>"unknown",_=>return IdentityProbe::failed("boot_http_json")};
+    let (Some(boot),Some(lan))=(parse_mac(&info.bootloader_mac),parse_mac(&info.lan_mac)) else{return IdentityProbe::failed("boot_http_json");};
+    if boot!=expected || lan!=peer {return IdentityProbe::failed("boot_http_peer_mismatch");}
+    let identity=if info.device_code==model && info.build_id==build_id {"match"}else{"mismatch"};
+    IdentityProbe{observation:IdentityObservation{identity,storage:if identity=="match"{info.storage.code()}else{"unknown"}},overlay_metadata:if identity=="match"{overlay_metadata}else{"unknown"},diagnostic:"boot_http_schema5"}
+}
+pub fn probe_peer_identity(source:Ipv4Addr,model:&str,build_id:&str,expected:Mac,peer:Mac)->IdentityProbe{
+    if source==TARGET || source.octets()[..3]!=TARGET.octets()[..3] || matches!(source.octets()[3],0|255){return IdentityProbe::failed("boot_http_source");}
+    let Ok(client)=Client::builder().no_proxy().redirect(Policy::none()).local_address(std::net::IpAddr::V4(source)).connect_timeout(Duration::from_secs(2)).timeout(Duration::from_secs(5)).build() else{return IdentityProbe::failed("boot_http_client");};
+    probe_identity_request(&client,PEER_IDENTITY_URL,model,build_id,Some((expected,peer)))
+}
+fn probe_identity_http(client:&Client,url:&str,model:&str,build_id:&str)->IdentityProbe{
+    probe_identity_request(client,url,model,build_id,None)
+}
+fn probe_identity_request(client: &Client, url: &str, model: &str, build_id: &str, peers:Option<(Mac,Mac)>) -> IdentityProbe {
     // Only HTTP 400 permits legacy fallback. Never follow redirects or accept
     // arbitrary endpoints, and let reqwest decode HTTP chunk framing.
     let request = |schema: Option<&str>| {
         let request = client.get(url).header("Accept-Encoding", "identity").header("Cache-Control", "no-cache");
         match schema { Some(value) => request.query(&[("schema", value)]), None => request }.send()
     };
-    let mut response = match request(Some("4")) { Ok(r)=>r, Err(e)=>return transport_failure(e) };
-    if response.status() == reqwest::StatusCode::BAD_REQUEST {
+    let mut response = match request(Some(if peers.is_some(){"5"}else{"4"})) { Ok(r)=>r, Err(e)=>return transport_failure(e) };
+    if peers.is_none() && response.status() == reqwest::StatusCode::BAD_REQUEST {
         response = match request(Some("3")) { Ok(r)=>r, Err(e)=>return transport_failure(e) };
         if response.status() == reqwest::StatusCode::BAD_REQUEST {
             response = match request(None) { Ok(r)=>r, Err(e)=>return transport_failure(e) };
         }
     }
     match response.status().as_u16() {
-        200 => {}, 300..=399 => return IdentityProbe::failed("boot_http_redirect"),
+        200 => {}, 400|404 if peers.is_some() => return IdentityProbe::failed("boot_http_schema5_unsupported"),
+        300..=399 => return IdentityProbe::failed("boot_http_redirect"),
         401|403 => return IdentityProbe::failed("boot_http_forbidden"),
         404|410 => return IdentityProbe::failed("boot_http_missing"),
         503 => return IdentityProbe::failed("boot_http_unavailable"),
@@ -117,13 +149,14 @@ fn probe_identity_http(client: &Client, url: &str, model: &str, build_id: &str) 
     if !response.headers().get("content-type").and_then(|v|v.to_str().ok()).is_some_and(|v|v.split(';').next().is_some_and(|s|s.trim().eq_ignore_ascii_case("application/json"))) || response.headers().get("content-encoding").is_some_and(|v|v.as_bytes()!=b"identity") || response.content_length().is_some_and(|n|n>MAX_IDENTITY as u64) { return IdentityProbe::failed("boot_http_format"); }
     let mut body=Vec::new();
     if response.take(MAX_IDENTITY as u64+1).read_to_end(&mut body).is_err(){return IdentityProbe::failed("boot_http_body");}
+    if let Some((expected,peer))=peers {return peer_identity(&body,model,build_id,expected,peer);}
     let observation=identity_observation(&body,model,build_id);
     let diagnostic=if observation.identity=="unavailable" {"boot_http_json"} else {
         match serde_json::from_slice::<serde_json::Value>(&body).ok().and_then(|v|v.get("schema").and_then(|s|s.as_u64())) {
             Some(4)=>"boot_http_schema4", Some(3)=>"boot_http_schema3", _=>"boot_http_schema2",
         }
     };
-    IdentityProbe { observation, diagnostic }
+    IdentityProbe { observation, overlay_metadata:"unknown", diagnostic }
 }
 // The HTTP response is an isolated-LAN bootstrap observation, not attestation.
 // Credentials are never sent here. The caller pins the key before SSH password auth.
@@ -184,6 +217,20 @@ fn recovery_key_http(client: &Client, url: &str) -> Result<String, RecoveryKeyEr
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn schema_five_requires_both_observed_macs_and_exact_identity(){
+        let boot=parse_mac("b0:38:6c:02:35:48").unwrap();let lan=parse_mac("B0-38-6C-02-35-4B").unwrap();
+        let data=r#"{"schema":5,"device_code":"iptime-ax3000sm","build_id":"build-1","storage":"persistent","bootloader_mac":"b0:38:6c:02:35:48","lan_mac":"b0:38:6c:02:35:4b","overlay_metadata":"stale"}"#;
+        let probe=peer_identity(data.as_bytes(),"iptime-ax3000sm","build-1",boot,lan);
+        assert_eq!(probe.observation.storage,"persistent");assert_eq!(probe.overlay_metadata,"stale");
+        assert_eq!(peer_identity(data.as_bytes(),"iptime-ax3000sm","build-1",lan,lan).diagnostic,"boot_http_peer_mismatch");
+        assert_eq!(peer_identity(data.as_bytes(),"iptime-ax3000sm","build-1",boot,boot).diagnostic,"boot_http_peer_mismatch");
+        assert_eq!(peer_identity(data.as_bytes(),"iptime-ax3000sm","wrong",boot,lan).observation.identity,"mismatch");
+        for mac in ["00:00:00:00:00:00","ff:ff:ff:ff:ff:ff","b0:38-6c:02:35:48","invalid"]{assert!(parse_mac(mac).is_none());}
+        let (url,worker)=http_fixture(vec![("/cgi-bin/probe?schema=5",200,data.into())]);
+        assert_eq!(probe_identity_request(&fixture_client(),&url,"iptime-ax3000sm","build-1",Some((boot,lan))),probe);worker.join().unwrap();
+        let (url,worker)=http_fixture(vec![("/cgi-bin/probe?schema=5",400,"{}".into())]);
+        assert_eq!(probe_identity_request(&fixture_client(),&url,"iptime-ax3000sm","build-1",Some((boot,lan))).diagnostic,"boot_http_schema5_unsupported");worker.join().unwrap();
+    }
     fn identity_response(body: &[u8], model: &str, build_id: &str) -> &'static str {
         identity_observation(body, model, build_id).identity
     }
