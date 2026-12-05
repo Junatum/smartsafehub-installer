@@ -6,9 +6,9 @@ test('OEM browser navigation uses a separate native context and fixed address, n
  const b=read('src-tauri/src/boot.rs'),n=read('src-tauri/src/network.rs'),u=read('src-tauri/src/unix_network.rs'),ui=read('src/main.tsx');
  const open=b.slice(b.indexOf('pub fn open_stock()'),b.indexOf('#[cfg(test)]'));
  assert.match(open,/STOCK_REQUEST.lock/);assert.match(open,/check_stock_browser_target/);assert.match(open,/http:\/\/192\.168\.0\.1\//);assert.doesNotMatch(open,/network::apply|firmware::|remember\(/);
- const guard=n.slice(n.indexOf('pub fn check_stock_browser_target'),n.indexOf('pub fn check_boot_identity'));
- assert.match(guard,/OPERATION.try_lock/);assert.match(guard,/!s.pending/);assert.match(guard,/backend\("stock_boot",Some\(req\)\)/);
- assert.match(u,/op!="stock_boot"\|\|a.prefix==24/);assert.match(ui,/bootReport\?\.observation!=='stock_manual'/);assert.match(ui,/canConfirmStock/);
+ const guard=n.slice(n.indexOf('fn stock_route('),n.indexOf('pub fn close()'));
+ assert.match(guard,/OPERATION.try_lock/);assert.match(guard,/s.pending!=pending/);assert.match(guard,/backend\(if pending\{"stock_pending"\}else\{"stock_boot"\},Some\(req\)\)/);assert.match(guard,/stock_route\(req\)\?==Some\(first\)/);
+ assert.match(u,/!matches!\(op,"stock_boot"\|"stock_pending"\)\|\|a.prefix==24/);assert.match(ui,/bootReport\?\.observation!=='stock_manual'/);assert.match(ui,/canConfirmStock/);
 });
 test('macOS rechecks adapter, alias and DHCP ownership and leaves alias missing fatal',()=>{
  const u=read('src-tauri/src/unix_network.rs'),n=read('src-tauri/src/network.rs');

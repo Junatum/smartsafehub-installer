@@ -1,4 +1,4 @@
-//! macOS/Linux network backend. Only runtime IPv4 aliases are modified; GUI stays unprivileged.
+//! macOS/Linux network backend. Journaled IPv4 aliases; AX3000SM macOS can temporarily switch plain DHCP to manual. GUI stays unprivileged.
 use crate::{network::{Request, Status}, platform::Adapter};
 use serde::{Deserialize, Serialize};
 use std::{fs::{self, File, OpenOptions}, io::{self, Write}, net::Ipv4Addr, os::unix::{fs::{OpenOptionsExt, PermissionsExt, MetadataExt, DirBuilderExt}, io::AsRawFd}, path::{Path, PathBuf}, process::{Command, Output}};
@@ -142,6 +142,7 @@ fn with_auth_marker<T>(work:impl FnOnce()->Result<T,String>)->Result<T,String>{
     // worker failure leaves the marker for review.
     fs::remove_file(p).map_err(|_|err("인증 기록 정리 실패"))?;Ok(result)
 }
+#[cfg(target_os="linux")]
 fn auth_command(exe:&str,args:&[&str])->Result<Output,String>{
     with_auth_marker(||command(exe,args))
 }
@@ -174,9 +175,16 @@ fn mac_auth_result(success:bool, stdout:&str)->Result<(),String> {
 fn privileged(exe:&str,args:&[&str])->Result<(),String> {
     if unsafe { libc::geteuid() }==0 { return Err(err("GUI를 root로 실행하지 마세요.")); }
     #[cfg(target_os="macos")] {
-        if ![IFCONFIG,ARP].contains(&exe) || !args.iter().all(|a|!a.is_empty()&&a.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'.'|b'_'|b'-'|b'/'))) { return Err(err("허용되지 않은 네트워크 명령")); }
+        if exe!="/usr/sbin/networksetup" && (![IFCONFIG,ARP].contains(&exe) || !args.iter().all(|a|!a.is_empty()&&a.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'.'|b'_'|b'-'|b'/')))) { return Err(err("허용되지 않은 네트워크 명령")); }
+        if exe=="/usr/sbin/networksetup" {
+            let j=journal()?.ok_or("DHCP 복구 기록 없음")?;
+            let service=j.dhcp.as_ref().ok_or("DHCP 복구 기록 없음")?;
+            let ip=manual_ip(j.local()).to_string();
+            if args!=["-setmanual",service.name.as_str(),ip.as_str(),"255.255.255.0","0.0.0.0"] && args!=["-setdhcp",service.name.as_str(),"Empty"] {return Err(err("허용되지 않은 DHCP 명령"));}
+            validate_mac_service(&j,service)?;
+        }
         if crate::mac_pilot_auth::active() {
-            let result=with_auth_marker(||crate::mac_pilot_auth::run(exe,args))?;
+            let result=with_auth_marker(||{let result=crate::mac_pilot_auth::run(exe,args)?;if result=="SSHUB_AUTH_UNKNOWN"{return Err(err(AUTH_UNKNOWN));}Ok(result)})?;
             return mac_auth_result(true,&result);
         }
         if crate::mac_pilot_auth::recovery_active()? {
@@ -202,8 +210,12 @@ return "SSHUB_AUTH_UNKNOWN"
 end try
 end run"#;
         let mut argv=vec!["-e",SCRIPT,"--",exe]; argv.extend_from_slice(args);
-        let o=auth_command("/usr/bin/osascript",&argv)?;
-        mac_auth_result(o.status.success(),&String::from_utf8_lossy(&o.stdout))
+        with_auth_marker(||{
+            let o=command("/usr/bin/osascript",&argv)?;
+            let result=mac_auth_result(o.status.success(),&String::from_utf8_lossy(&o.stdout));
+            if result.as_ref().is_err_and(|e|e==AUTH_UNKNOWN){return Err(err(AUTH_UNKNOWN));}
+            Ok(result)
+        })?
     }
     #[cfg(target_os="linux")] {
         if !IP_PATHS.contains(&exe) {return Err(err("허용되지 않은 네트워크 명령"));}
@@ -234,14 +246,21 @@ pub fn instance_lock()->io::Result<File> {
 }
 #[derive(Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Journal { schema:u8, request:Request, name:String, original:Vec<Address>, #[serde(default)] failsafe:bool }
+struct Journal { schema:u8, request:Request, name:String, original:Vec<Address>, #[serde(default)] failsafe:bool,
+    #[serde(default)] dhcp:Option<MacDhcp>, #[serde(default)] boot_alias:bool, #[serde(default)] stock_access:bool }
+#[derive(Clone,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MacDhcp { name:String, location:String }
+#[cfg(any(target_os="macos",test))]
+fn manual_ip(local:Ipv4Addr)->Ipv4Addr {let [a,b,c,_]=local.octets();Ipv4Addr::new(a,b,c,101)}
 impl Journal {fn local(&self)->Ipv4Addr {if self.failsafe {FAILSAFE_LOCAL} else {LOCAL}}}
 fn journal_path()->Result<PathBuf,String>{Ok(directory().map_err(|_|err("복구 디렉터리 접근 오류"))?.join("network-recovery.json"))}
 fn journal()->Result<Option<Journal>,String>{
     let p=journal_path()?;
     match fs::symlink_metadata(&p) {Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(None),Ok(m) if m.is_file()&&m.len()<65536=>{},_=>return Err(err("복구 기록 형식 오류"))}
     let j:Journal=serde_json::from_slice(&fs::read(p).map_err(|_|err("복구 기록 읽기 오류"))?).map_err(|_|err("복구 기록 형식 오류"))?;
-    if j.schema!=1||!j.request.valid()||!safe_name(&j.name)||(j.failsafe&&j.request.model!=crate::oem_recovery::MODEL)||j.original.iter().any(|a|!original_safe_for(a,cfg!(target_os="macos"),j.local())){return Err(err("복구 기록 검증 실패"));} Ok(Some(j))
+    if !matches!(j.schema,1|2)||!j.request.valid()||!safe_name(&j.name)||(j.failsafe&&j.request.model!=crate::oem_recovery::MODEL)||j.original.iter().any(|a|!original_safe_for(a,cfg!(target_os="macos"),j.local())){return Err(err("복구 기록 검증 실패"));}
+    if (j.dhcp.is_some()||j.boot_alias||j.stock_access) && (j.schema!=2||!cfg!(target_os="macos")||j.request.model!=crate::oem_recovery::MODEL||j.stock_access&&j.failsafe||j.boot_alias&&(j.failsafe||j.original.iter().any(|a|a.ip==FAILSAFE_LOCAL))){return Err(err("확장 복구 기록 검증 실패"));} Ok(Some(j))
 }
 fn save(j:&Journal)->Result<(),String>{
     let path=journal_path()?;
@@ -251,6 +270,14 @@ fn save(j:&Journal)->Result<(),String>{
     let mut f=OpenOptions::new().create_new(true).write(true).mode(0o600).open(&tmp).map_err(|_|err("복구 임시 기록이 이미 있거나 생성에 실패했습니다."))?;
     let result=(||->io::Result<()>{f.write_all(&bytes)?;f.sync_all()?;fs::hard_link(&tmp,&path)?;sync_dir(path.parent().unwrap())?;Ok(())})();
     let _=fs::remove_file(tmp);result.map_err(|_|err("복구 기록 저장 실패"))
+}
+#[cfg(target_os="macos")]
+fn update_journal(j:&Journal)->Result<(),String>{
+    let path=journal_path()?;let tmp=path.with_extension("update");
+    let mut f=OpenOptions::new().create_new(true).write(true).mode(0o600).open(&tmp).map_err(|_|err("복구 기록 갱신 실패"))?;
+    let data=serde_json::to_vec(j).map_err(|_|err("복구 기록 생성 오류"))?;
+    let result=(||->io::Result<()>{f.write_all(&data)?;f.sync_all()?;fs::rename(&tmp,&path)?;sync_dir(path.parent().unwrap())})();
+    let _=fs::remove_file(tmp);result.map_err(|_|err("복구 기록 갱신 실패"))
 }
 fn local_alias_for(n:&Nic,local:Ipv4Addr)->Result<bool,String>{
     let a:Vec<_>=n.addresses.iter().filter(|a|a.ip==local).collect();
@@ -278,9 +305,64 @@ fn mac_service_for_device(text:&str,name:&str)->Option<String>{
 fn mac_config_mode(info:&str)->&'static str{
     match info.lines().next().map(str::trim){Some("DHCP Configuration")=>"dhcp",Some("Manual Configuration")=>"manual",_=>"unknown"}
 }
+#[cfg(any(target_os="macos",test))]
+fn plain_dhcp(info:&str)->bool{
+    mac_config_mode(info)=="dhcp" && info.lines().any(|l|l.trim()=="Client ID:")
+}
+#[cfg(target_os="macos")]
+fn mac_service_info(name:&str)->Result<(MacDhcp,String),String>{
+    let order=read("/usr/sbin/networksetup",&["-listnetworkserviceorder"])?;
+    let service=mac_service_for_device(&order,name).ok_or("유선 네트워크 서비스 확인 실패")?;
+    let location=read("/usr/sbin/networksetup",&["-getcurrentlocation"])?.trim().to_owned();
+    if service.starts_with('-')||service.chars().any(char::is_control)||location.is_empty(){return Err(err("유선 서비스 식별 실패"));}
+    let info=read("/usr/sbin/networksetup",&["-getinfo",&service])?;
+    Ok((MacDhcp{name:service,location},info))
+}
+#[cfg(target_os="macos")]
+fn validate_mac_service(j:&Journal,expected:&MacDhcp)->Result<String,String>{
+    let all=nics()?;let n=selected(&all,&j.request)?;
+    if n.name!=j.name{return Err(err("유선 어댑터 변경"));}
+    let (service,info)=mac_service_info(&n.name)?;
+    if service.name!=expected.name||service.location!=expected.location{return Err(err("네트워크 서비스 또는 위치가 변경되었습니다. 자동 복원을 중단합니다."));}
+    Ok(info)
+}
+#[cfg(any(target_os="macos",test))]
+fn temporary_manual(info:&str,local:Ipv4Addr)->bool{
+    mac_config_mode(info)=="manual" && info.lines().any(|l|l.trim()==format!("IP address: {}",manual_ip(local))) && info.lines().any(|l|l.trim()=="Subnet mask: 255.255.255.0") && info.lines().any(|l|matches!(l.trim(),"Router:"|"Router: 0.0.0.0"|"Router: none"|"Router: (null)"))
+}
+#[cfg(target_os="macos")]
+fn switch_dhcp(j:&Journal,restore:bool)->Result<(),String>{
+    let Some(service)=&j.dhcp else{return Ok(())};
+    let info=validate_mac_service(j,service)?;
+    if restore {
+        if !plain_dhcp(&info){
+            if !temporary_manual(&info,j.local()){return Err(err("임시 수동 설정이 변경되었습니다. 직접 기존 DHCP 설정을 복원하세요."));}
+            privileged("/usr/sbin/networksetup",&["-setdhcp",&service.name,"Empty"])?;
+        }
+        if !plain_dhcp(&validate_mac_service(j,service)?){return Err(err("DHCP 설정 복원을 확인하지 못했습니다."));}
+        // A new lease is not required, but the installer's fixed IP must no longer
+        // be active unless the DHCP server actually assigned that address.
+        for _ in 0..20 {
+            let all=nics()?;let n=selected(&all,&j.request)?;
+            if !n.addresses.iter().any(|a|a.ip==manual_ip(j.local())){return Ok(());}
+            let lease=command("/usr/sbin/ipconfig",&["getpacket",&n.name])?;
+            if lease.status.success()&&mac_lease_address(&String::from_utf8_lossy(&lease.stdout))==Some(manual_ip(j.local())){return Ok(());}
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        return Err(err("임시 고정 IP 제거를 확인하지 못했습니다. DHCP 설정 및 복구 기록을 확인하세요."));
+    } else {
+        if !plain_dhcp(&info){return Err(err("기존 DHCP 설정이 변경되었습니다."));}
+        privileged("/usr/sbin/networksetup",&["-setmanual",&service.name,&manual_ip(j.local()).to_string(),"255.255.255.0","0.0.0.0"])?;
+        if !temporary_manual(&validate_mac_service(j,service)?,j.local()){return Err(err("임시 고정 IP 설정을 확인하지 못했습니다."));}
+        // configd applies the service asynchronously.
+        for _ in 0..20 {let all=nics()?;let n=selected(&all,&j.request)?;if n.addresses.iter().any(|a|a.ip==manual_ip(j.local())&&a.prefix==PREFIX){return Ok(());}std::thread::sleep(std::time::Duration::from_millis(250));}
+        Err(err("임시 고정 IP가 활성화되지 않았습니다."))
+    }
+}
 #[cfg(target_os="macos")]
 pub(crate) fn address_mode(req:&Request)->&'static str{
     let result=(||->Result<&'static str,String>{
+        if journal()?.is_some_and(|j|j.request==*req&&j.dhcp.is_some()){return Ok("dhcp");}
         let all=nics()?;let n=selected(&all,req)?;
         let order=read("/usr/sbin/networksetup",&["-listnetworkserviceorder"])?;
         let service=mac_service_for_device(&order,&n.name).ok_or("유선 네트워크 서비스 확인 실패")?;
@@ -314,6 +396,11 @@ fn restore_inner()->Result<(),String>{
     let all=nics()?; let n=selected(&all,&j.request)?;
     if n.name!=j.name{return Err(err("어댑터 이름이 변경되었습니다."));}
     let local=j.local();
+    #[cfg(target_os="macos")]
+    {
+        if let Some(service)=&j.dhcp {let info=validate_mac_service(&j,service)?;if !plain_dhcp(&info)&&!temporary_manual(&info,local){return Err(err("기존 네트워크 설정이 변경되었습니다. 복구 기록을 유지합니다."));}}
+        if j.boot_alias&&local_alias_for(n,FAILSAFE_LOCAL)? {check_alias_not_dhcp(n,FAILSAFE_LOCAL)?;alias(&n.name,false,FAILSAFE_LOCAL)?;}
+    }
     if local_alias_for(n,local)? {
         #[cfg(target_os="macos")]
         check_alias_not_dhcp(n,local)?;
@@ -323,6 +410,8 @@ fn restore_inner()->Result<(),String>{
     }
     let all=nics()?;let n=selected(&all,&j.request)?;
     if local_alias_for(n,local)? {return Err(err("임시 IP 제거를 확인하지 못했습니다."));}
+    #[cfg(target_os="macos")]
+    {if j.boot_alias&&local_alias_for(n,FAILSAFE_LOCAL)?{return Err(err("부팅 확인용 IP 제거 실패"));}switch_dhcp(&j,true)?;}
     fs::remove_file(journal_path()?).map_err(|_|err("복구 기록을 정리하지 못했습니다."))?; Ok(())
 }
 // Parse either direct route lookup. SSH callers use the ordinary route; only
@@ -492,7 +581,7 @@ fn peer(n:&Nic,source:Ipv4Addr,target:Ipv4Addr,fresh:bool,require_route:bool)->R
 // Called only by the LED-confirmed discovery command, not final transfer or SSH.
 #[cfg(any(target_os="macos",test))]
 fn recovery_alias_missing(n:&Nic,all:&[Nic],j:&Journal,r:&Request)->Result<bool,String>{
-    if j.failsafe || j.request!=*r || j.name!=n.name || j.original.iter().any(|a|a.ip==LOCAL) || !n.up {
+    if j.failsafe || j.stock_access || j.request!=*r || j.name!=n.name || j.original.iter().any(|a|a.ip==LOCAL) || !n.up {
         return Err(err("기존 복구 세션 또는 유선 연결을 확인하세요."));
     }
     if n.addresses.iter().filter(|a|a.ip!=LOCAL).any(|a|!original_safe_for(a,true,LOCAL)) || all.iter().filter(|a|a.name!=n.name).any(|a|a.addresses.iter().any(|addr|overlaps(addr,LOCAL))) {
@@ -506,6 +595,7 @@ pub(crate) fn verify_mac_transfer_interface(r:&Request)->Result<(),String>{
     check_auth_marker()?;
     let j=journal()?.ok_or("임시 IP를 먼저 적용하세요.")?;
     let all=nics()?;let n=selected(&all,r)?;
+    if let Some(service)=&j.dhcp{if !temporary_manual(&validate_mac_service(&j,service)?,j.local()){return Err(err("전송 전 임시 고정 IP 설정이 변경되었습니다."));}}
     if recovery_alias_missing(n,&all,&j,r)? {return Err(err("전송 전 임시 IP가 유실되었습니다."));}
     check_alias_not_dhcp(n,LOCAL)?;
     if !route_ok(n,LOCAL,REMOTE)? {return Err(err("전송 전 유선 경로를 확인하지 못했습니다."));}
@@ -546,6 +636,8 @@ pub fn backend(op:&str,req:Option<&Request>)->Result<Status,String>{
         if op=="failsafe_verify" {return Err(err(crate::network::FAILSAFE_LINK_DOWN));}
         return Err(err("유선 연결을 확인하세요."));
     }
+    #[cfg(target_os="macos")]
+    if let Some(j)=journal()?{if let Some(service)=&j.dhcp{if j.request!=*r||!temporary_manual(&validate_mac_service(&j,service)?,j.local()){return Err(err("임시 고정 IP 설정이 변경되었습니다."));}}}
     match op {
         #[cfg(target_os="macos")]
         "probe_prepare"=>{
@@ -559,10 +651,25 @@ pub fn backend(op:&str,req:Option<&Request>)->Result<Status,String>{
             if s.pending{return Err(err("이전 복구 기록을 먼저 복원하세요."));}preflight_for(&all,&n.name,local)?;
             #[cfg(target_os="macos")]
             check_alias_not_dhcp(n,local)?;
-            save(&Journal{schema:1,request:r.clone(),name:n.name.clone(),original:n.addresses.clone(),failsafe})?;
+            #[cfg(target_os="macos")]
+            let dhcp=if r.model==crate::oem_recovery::MODEL {
+                let (service,info)=mac_service_info(&n.name)?;
+                match mac_config_mode(&info){
+                    "manual"=>None,
+                    "dhcp" if plain_dhcp(&info)=>{preflight_for(&all,&n.name,manual_ip(local))?;if n.addresses.iter().any(|a|a.ip==manual_ip(local))||n.addresses.len()>1{return Err(err("기존 DHCP 주소 또는 추가 IPv4 주소를 안전하게 보존할 수 없습니다. 수동 IP로 설정하세요."));}Some(service)},
+                    _=>return Err(err("IPv4 설정 또는 DHCP Client ID를 안전하게 복원할 수 없습니다. 수동 IP로 설정하세요.")),
+                }
+            }else{None};
+            #[cfg(not(target_os="macos"))] let dhcp=None;
+            let j=Journal{schema:2,request:r.clone(),name:n.name.clone(),original:n.addresses.clone(),failsafe,dhcp,boot_alias:false,stock_access:false};
+            save(&j)?;
             let start=(||->Result<(),String>{
                 #[cfg(target_os="macos")]
-                if !failsafe {crate::mac_pilot_auth::begin_recovery(&n.name)?;}
+                {
+                    if !failsafe {if let Some(service)=&j.dhcp{crate::mac_pilot_auth::begin_recovery_service(&n.name,&service.name)?;}else{crate::mac_pilot_auth::begin_recovery(&n.name)?;}}
+                    else if crate::mac_pilot_auth::active(){if let Some(service)=&j.dhcp{crate::mac_pilot_auth::bind_service(&n.name,&service.name)?;}}
+                    switch_dhcp(&j,false)?;
+                }
                 Ok(())
             })();
             let changed=start.and_then(|_|alias(&n.name,true,local)).and_then(|_|{let all=nics()?;let n=selected(&all,r)?;if !local_alias_for(n,local)?||all.iter().filter(|x|x.name!=n.name).any(|x|x.addresses.iter().any(|a|overlaps(a,local)))||!route_ok(n,local,remote)?{return Err(err("임시 IP 또는 경로 검증 실패"));}Ok(())});
@@ -572,18 +679,45 @@ pub fn backend(op:&str,req:Option<&Request>)->Result<Status,String>{
             let failsafe=matches!(op,"failsafe_probe"|"failsafe_verify");
             let (local,remote)=if failsafe {(FAILSAFE_LOCAL,BOOT)} else {(LOCAL,REMOTE)};
             let j=journal()?.ok_or("임시 IP를 먼저 적용하세요.")?;
-            if j.failsafe!=failsafe||j.request!=*r||j.name!=n.name||n.addresses.iter().filter(|a|a.ip!=local).any(|a|!original_safe_for(a,cfg!(target_os="macos"),local))||all.iter().filter(|x|x.name!=n.name).any(|x|x.addresses.iter().any(|a|overlaps(a,local))){return Err(err("복구 대상 주소 또는 어댑터가 변경되었습니다. Wi-Fi/VPN 등 충돌 연결을 확인하세요."));}
+            if j.stock_access||j.failsafe!=failsafe||j.request!=*r||j.name!=n.name||n.addresses.iter().filter(|a|a.ip!=local).any(|a|!original_safe_for(a,cfg!(target_os="macos"),local))||all.iter().filter(|x|x.name!=n.name).any(|x|x.addresses.iter().any(|a|overlaps(a,local))){return Err(err("복구 대상 주소 또는 어댑터가 변경되었습니다. Wi-Fi/VPN 등 충돌 연결을 확인하세요."));}
             if !local_alias_for(n,local)?{return Err(err("전원 재연결 후 임시 IP를 찾지 못했습니다. 기존 PC 설정 복원 후 임시 IP를 다시 적용하세요."));}
             s.peer_mac=peer(n,local,remote,matches!(op,"probe"|"failsafe_probe"),op=="failsafe_verify")?;
             if failsafe&&s.peer_mac.is_some(){s.boot_source=Some(local.to_string());}
         },
-        "boot"|"stock_boot"=>{
-            if s.pending{return Ok(s);}
-            let target=if op=="stock_boot" {if r.model!=crate::oem_recovery::MODEL{return Err(err("지원하지 않는 복원 모델"));} REMOTE} else {BOOT};
-            let sources:Vec<_>=n.addresses.iter().filter(|a|a.ip!=target&&contains(a,target)&&a.ip.octets()[..3]==target.octets()[..3]&&(op!="stock_boot"||a.prefix==24)).collect();
+        #[cfg(target_os="macos")]
+        "boot_prepare"=>{
+            let mut j=journal()?.ok_or("부팅 확인용 복구 기록 없음")?;
+            if j.failsafe||j.request!=*r||j.name!=n.name||r.model!=crate::oem_recovery::MODEL{return Err(err("부팅 확인 세션 불일치"));}
+            let sources:Vec<_>=n.addresses.iter().filter(|a|a.ip!=BOOT&&a.ip.octets()[..3]==BOOT.octets()[..3]&&contains(a,BOOT)).collect();
+            if sources.len()>1{return Err(err("부팅 확인용 주소 충돌"));}
+            if sources.is_empty(){
+                preflight_for(&all,&n.name,FAILSAFE_LOCAL)?;
+                if j.original.iter().any(|a|a.ip==FAILSAFE_LOCAL)||j.boot_alias{return Err(err("부팅 확인용 주소가 변경되었습니다."));}
+                j.boot_alias=true;update_journal(&j)?;
+                alias(&n.name,true,FAILSAFE_LOCAL)?;
+            }
+        },
+        #[cfg(target_os="macos")]
+        "stock_handoff"=>{
+            let mut j=journal()?.ok_or("복원 확인 기록 없음")?;
+            if j.failsafe||j.request!=*r||j.name!=n.name||r.model!=crate::oem_recovery::MODEL{return Err(err("복원 확인 세션 불일치"));}
+            j.stock_access=true;update_journal(&j)?;
+        },
+        "boot"|"stock_boot"|"boot_pending"|"stock_pending"=>{
+            let pending=matches!(op,"boot_pending"|"stock_pending");
+            if pending {
+                if !cfg!(target_os="macos")||r.model!=crate::oem_recovery::MODEL{return Ok(s);}
+                let j=journal()?.ok_or("부팅 확인 세션 없음")?;
+                if j.failsafe||j.request!=*r||j.name!=n.name||j.stock_access!=(op=="stock_pending"){return Err(err("부팅 확인 세션 불일치"));}
+            }else if s.pending{return Ok(s);}
+            let target=if matches!(op,"stock_boot"|"stock_pending") {if r.model!=crate::oem_recovery::MODEL{return Err(err("지원하지 않는 복원 모델"));} REMOTE} else {BOOT};
+            let sources:Vec<_>=n.addresses.iter().filter(|a|a.ip!=target&&contains(a,target)&&a.ip.octets()[..3]==target.octets()[..3]&&(!matches!(op,"stock_boot"|"stock_pending")||a.prefix==24)).collect();
+            // The manual DHCP replacement has an additional .100 alias. Prefer the
+            // fixed journaled source for stock while holding the original transaction.
+            let sources:Vec<_>=if op=="stock_pending" {sources.into_iter().filter(|a|a.ip==LOCAL).collect()}else{sources};
             if sources.len()!=1||all.iter().filter(|x|x.name!=n.name).any(|x|x.addresses.iter().any(|a|overlaps(a,target))){return Ok(s);}
             let source=sources[0].ip;
-            if op=="stock_boot" {
+            if matches!(op,"stock_boot"|"stock_pending") {
                 if !route_ok(n,source,target)? {return Ok(s);}
                 #[cfg(target_os="macos")]
                 {
@@ -598,6 +732,15 @@ pub fn backend(op:&str,req:Option<&Request>)->Result<Status,String>{
 }
 #[cfg(test)]
 mod tests {
+    #[test] fn dhcp_mode_and_temporary_manual_match_are_exact(){
+        assert!(plain_dhcp("DHCP Configuration\nIP address: 192.168.0.2\nClient ID: "));
+        for info in ["DHCP Configuration\nClient ID: custom", "DHCP Configuration", "Manual Configuration\nClient ID:"]{assert!(!plain_dhcp(info));}
+        let info="Manual Configuration\nIP address: 192.168.1.101\nSubnet mask: 255.255.255.0\nRouter: 0.0.0.0";
+        assert!(temporary_manual(info,FAILSAFE_LOCAL));assert!(!temporary_manual(info,LOCAL));
+        assert!(!temporary_manual(&info.replace("Router: 0.0.0.0","Router: 192.168.1.1"),FAILSAFE_LOCAL));
+        assert!(!temporary_manual(&info.replace("255.255.255.0","255.255.0.0"),FAILSAFE_LOCAL));
+    }
+
     use super::*;
     #[test] fn mac_adapters_and_addresses(){let ports=mac_ports("Hardware Port: Wi-Fi\nDevice: en0\nEthernet Address: 00:11:22:33:44:55\n\nHardware Port: USB 10/100/1000 LAN\nDevice: en5\nEthernet Address: 02:11:22:33:44:55\n");assert_eq!(ports,vec!["en5"]);let n=mac_ifconfig("en0: flags=1\n\tether 00:11:22:33:44:55\n\tinet 192.168.0.4 netmask 0xffffff00 broadcast 192.168.0.255\n\tstatus: active\nen5: flags=1\n\tether 02:11:22:33:44:55\n\tstatus: active\n",&ports,|s|if s=="en5"{5}else{1}).unwrap();assert!(!eligible(&n[0]));assert!(eligible(&n[1]));assert!(preflight(&n,"en5").is_err());}
     #[test] fn linux_physical_only(){let n=linux_ifconfig(r#"[{"ifname":"eth0","ifindex":2,"link_type":"ether","operstate":"UP","flags":["LOWER_UP"],"address":"02:11:22:33:44:55","addr_info":[{"family":"inet","local":"10.0.0.3","prefixlen":24}]},{"ifname":"wlan0","ifindex":3,"link_type":"ether","address":"02:11:22:33:44:56"}]"#,|s|s=="eth0").unwrap();assert!(eligible(&n[0]));assert!(!eligible(&n[1]));assert!(preflight(&n,"eth0").is_ok());}
@@ -633,7 +776,7 @@ mod tests {
         let nic=|name:&str,index:u32,addresses:Vec<Address>|Nic{name:name.into(),index,mac:"02-11-22-33-44-55".into(),up:true,ethernet:true,addresses};
         let original=Address{ip:"169.254.137.182".parse().unwrap(),prefix:16};
         let request:Request=serde_json::from_value(serde_json::json!({"model":"iptime-ax3000sm","index":5,"guid":identity(5,"02-11-22-33-44-55"),"mac":"02-11-22-33-44-55"})).unwrap();
-        let mut j=Journal{schema:1,request:request.clone(),name:"en5".into(),original:vec![original.clone()],failsafe:false};
+        let mut j=Journal{schema:1,request:request.clone(),name:"en5".into(),original:vec![original.clone()],failsafe:false,dhcp:None,boot_alias:false,stock_access:false};
         let mut all=vec![nic("en5",5,vec![original])];
         assert_eq!(recovery_alias_missing(&all[0],&all,&j,&request),Ok(true));
         all[0].addresses.push(Address{ip:LOCAL,prefix:24});

@@ -251,7 +251,30 @@ impl RecoverySession<'_> {
         *ACTIVE.lock().map_err(|_| "설치 세션 잠금 오류".to_string())? = None;
         Ok(())
     }
-    pub fn boot_route(&self)->Result<BootRoute,&'static str>{boot_route(self.request)}
+    pub fn prepare_boot_access(&self)->Result<bool,String>{
+        #[cfg(target_os="macos")]
+        if self.request.model==crate::oem_recovery::MODEL {backend("boot_prepare",Some(self.request))?;return Ok(true);}
+        Ok(false)
+    }
+    pub fn boot_route(&self)->Result<BootRoute,&'static str>{
+        #[cfg(target_os="macos")]
+        if self.request.model==crate::oem_recovery::MODEL && backend("status",None).map_err(|_|"boot_route_error")?.pending {
+            let mut s=backend("boot_pending",Some(self.request)).map_err(|_|"boot_route_error")?;
+            // Only this lock-held, journal-bound read-only observation can use an active transaction.
+            s.pending=false;return checked_boot_route(&s);
+        }
+        boot_route(self.request)
+    }
+    pub fn handoff_stock(&self)->Result<bool,String>{
+        #[cfg(target_os="macos")]
+        if self.request.model==crate::oem_recovery::MODEL {
+            backend("stock_handoff",Some(self.request))?;
+            *ACTIVE.lock().map_err(|_|"설치 세션 잠금 오류")?=None;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+    pub fn stock_page(&self)->bool {stock_page(self.request).unwrap_or(false)}
     pub fn boot_source(&self, expected_mac: &str) -> Result<std::net::Ipv4Addr,&'static str> {
         boot_source(self.request,expected_mac)
     }
@@ -316,11 +339,23 @@ pub fn check_manual_browser_target(req: &Request) -> Result<bool,String> {
 }
 
 /// OEM browser navigation is manual inspection, not an identity assertion.
+fn stock_route(req:&Request)->Result<Option<(std::net::Ipv4Addr,String)>,String>{
+    let pending=backend("status",None)?.pending;
+    #[cfg(not(target_os="macos"))]
+    if pending{return Ok(None);}
+    let s=backend(if pending{"stock_pending"}else{"stock_boot"},Some(req))?;
+    if s.pending!=pending||!s.supported||!s.elevated{return Ok(None);}
+    Ok(s.boot_source.and_then(|ip|ip.parse().ok()).zip(s.peer_mac))
+}
+fn stock_page(req:&Request)->Result<bool,String>{
+    let Some(first)=stock_route(req)? else{return Ok(false);};
+    let seen=installer_engine::boot::probe_stock_page(first.0);
+    Ok(seen && stock_route(req)?==Some(first))
+}
 pub fn check_stock_browser_target(req:&Request)->Result<bool,String>{
     let _guard=OPERATION.try_lock().map_err(|_|"다른 네트워크 작업이 진행 중입니다.")?;
     if CLOSING.load(Ordering::SeqCst)||req.model!=crate::oem_recovery::MODEL{return Ok(false);}
-    let s=backend("stock_boot",Some(req))?;
-    Ok(!s.pending&&s.supported&&s.elevated&&s.peer_mac.is_some()&&s.boot_source.as_deref().and_then(|ip|ip.parse::<std::net::Ipv4Addr>().ok()).is_some())
+    stock_page(req)
 }
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub fn close() -> Result<(),String> {

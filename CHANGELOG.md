@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.10
+
+### Fixed
+- AX3000SM macOS: journal the original DHCP mode, keep a temporary fixed IPv4 configuration through recovery, and verify the new firmware before restoring the original network.
+- Require OEM factory reset and a reboot persistence check before manual completion. Keep the temporary OEM management connection available and detect its HTTP response without asserting firmware identity.
+
+### Tests
+- Cover fixed service commands, journal cleanup and manual OEM confirmation gates.
+
 ## 1.0.9
 
 ### Fixed

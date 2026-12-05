@@ -14,6 +14,7 @@ set workDir to item 1 of argv
 set nic to quoted form of (item 2 of argv)
 set dirArg to quoted form of workDir
 set ownerPid to quoted form of (item 3 of argv)
+set serviceName to quoted form of (item 4 of argv)
 set seq to 1
 repeat 600 times
     set req to quoted form of (workDir & "/request-" & seq)
@@ -24,6 +25,10 @@ repeat 600 times
             set cmd to "/sbin/ifconfig " & nic & " inet 192.168.1.100 netmask 255.255.255.0 alias"
         else if verb is "remove" then
             set cmd to "/sbin/ifconfig " & nic & " inet 192.168.1.100 -alias"
+        else if verb is "manual" then
+            set cmd to "/usr/sbin/networksetup -setmanual " & serviceName & " 192.168.1.101 255.255.255.0 0.0.0.0"
+        else if verb is "dhcp" then
+            set cmd to "/usr/sbin/networksetup -setdhcp " & serviceName & " Empty"
         else if verb is "arp" then
             set cmd to "/usr/sbin/arp -d 192.168.1.1"
         else if verb is "arp-scoped" then
@@ -54,9 +59,9 @@ end repeat
 end run"#;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Action { Add, Remove, Arp, ArpScoped }
+enum Action { Add, Remove, Arp, ArpScoped, Manual, Dhcp, BootAdd, BootRemove }
 impl Action {
-    fn verb(self) -> &'static str { match self { Self::Add=>"add",Self::Remove=>"remove",Self::Arp=>"arp",Self::ArpScoped=>"arp-scoped" } }
+    fn verb(self) -> &'static str { match self { Self::Add=>"add",Self::Remove=>"remove",Self::Arp=>"arp",Self::ArpScoped=>"arp-scoped",Self::Manual=>"manual",Self::Dhcp=>"dhcp",Self::BootAdd=>"boot-add",Self::BootRemove=>"boot-remove" } }
 }
 fn valid_interface(name: &str) -> bool {
     name.len()<16 && name.strip_prefix("en").is_some_and(|n|!n.is_empty() && n.bytes().all(|b|b.is_ascii_digit()))
@@ -74,20 +79,43 @@ fn action_for(exe: &str, args: &[&str], name: &str, recovery: bool) -> Option<Ac
 }
 fn action(exe: &str, args: &[&str], name: &str) -> Option<Action> {action_for(exe,args,name,false)}
 // Only the two compiled-in addresses differ. No caller-supplied script or address.
-fn recovery_script()->String {SCRIPT.replace("192.168.1.100","192.168.0.100").replace("192.168.1.1","192.168.0.1").replace("repeat 600 times","repeat 1200 times")}
+fn recovery_script()->String {SCRIPT.replace("192.168.1.100","192.168.0.100").replace("192.168.1.1","192.168.0.1").replace("repeat 600 times","repeat 1200 times")
+    .replace("else if verb is \"arp\" then",r#"else if verb is "boot-add" then
+            set cmd to "/sbin/ifconfig " & nic & " inet 192.168.1.100 netmask 255.255.255.0 alias"
+        else if verb is "boot-remove" then
+            set cmd to "/sbin/ifconfig " & nic & " inet 192.168.1.100 -alias"
+        else if verb is "arp" then"#)}
+fn service_action(exe:&str,args:&[&str],service:&str,recovery:bool)->Option<Action>{
+    if service.is_empty(){return None;}
+    let ip=if recovery{"192.168.0.101"}else{"192.168.1.101"};
+    match (exe,args){
+        ("/usr/sbin/networksetup",["-setmanual",name,address,"255.255.255.0","0.0.0.0"]) if *name==service && *address==ip=>Some(Action::Manual),
+        ("/usr/sbin/networksetup",["-setdhcp",name,"Empty"]) if *name==service=>Some(Action::Dhcp),
+        _=>None,
+    }
+}
+fn boot_action(exe:&str,args:&[&str],name:&str)->Option<Action>{
+    if !valid_interface(name){return None;}
+    match (exe,args){
+        ("/sbin/ifconfig",[n,"inet","192.168.1.100","netmask","255.255.255.0","alias"]) if *n==name=>Some(Action::BootAdd),
+        ("/sbin/ifconfig",[n,"inet","192.168.1.100","-alias"]) if *n==name=>Some(Action::BootRemove),
+        _=>None,
+    }
+}
 
 struct Broker { dir: PathBuf, child: Option<Child>, name: String, seq: u32, in_flight: bool, started: Instant }
 impl Broker {
     fn new(name: &str) -> Result<Self,String> {Self::start(name,SCRIPT)}
     // The production caller always supplies the compiled-in script. Tests can
     // substitute a nonprivileged reply at the authorization boundary.
-    fn start(name: &str, script: &str) -> Result<Self,String> {
+    fn start(name: &str, script: &str) -> Result<Self,String> {Self::start_service(name,script,"")}
+    fn start_service(name: &str, script: &str, service:&str) -> Result<Self,String> {
         if !valid_interface(name) {return Err(ERROR.into());}
         let mut random=[0u8;16]; getrandom::fill(&mut random).map_err(|_|ERROR.to_string())?;
         let suffix=random.iter().map(|b|format!("{b:02x}")).collect::<Vec<_>>().join("");
         let dir=std::env::temp_dir().join(format!("ssh-pilot-auth-{suffix}"));
         fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|_|ERROR.to_string())?;
-        let child=Command::new("/usr/bin/osascript").args(["-e",script,"--"]).arg(&dir).arg(name).arg(std::process::id().to_string())
+        let child=Command::new("/usr/bin/osascript").args(["-e",script,"--"]).arg(&dir).arg(name).arg(std::process::id().to_string()).arg(service)
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
             .env("LC_ALL","C").env_remove("LD_PRELOAD").env_remove("DYLD_INSERT_LIBRARIES").spawn();
         match child {
@@ -144,7 +172,7 @@ impl Drop for Broker {
 }
 
 #[derive(Default)]
-struct Scope { broker: Option<Broker> }
+struct Scope { broker: Option<Broker>, service:String }
 thread_local! { static SESSION: RefCell<Option<Scope>> = const { RefCell::new(None) }; }
 struct SessionGuard;
 impl Drop for SessionGuard {fn drop(&mut self) {SESSION.with(|slot| {slot.borrow_mut().take();});}}
@@ -158,20 +186,23 @@ pub fn scoped<T>(work: impl FnOnce()->Result<T,String>) -> Result<T,String> {
     let _guard=SessionGuard;
     work()
 }
+pub fn bind_service(name:&str,service:&str)->Result<(),String>{
+    SESSION.with(|slot|{let mut slot=slot.borrow_mut();let scope=slot.as_mut().ok_or(ERROR)?;if scope.broker.is_some(){return Err(ERROR.into());}scope.service=service.into();scope.broker=Some(Broker::start_service(name,SCRIPT,service)?);Ok(())})
+}
 pub fn active()->bool {SESSION.with(|slot|slot.borrow().is_some())}
 // Caller holds OPERATION and the durable per-command authorization marker.
 pub fn run(exe:&str,args:&[&str])->Result<String,String> {
     SESSION.with(|slot| {
         let mut slot=slot.borrow_mut();let scope=slot.as_mut().ok_or(ERROR)?;
         if scope.broker.is_none() {
-            let name=args.first().copied().ok_or(ERROR)?;
+            let name=if exe=="/usr/sbin/networksetup" {return Err(ERROR.into());}else{args.first().copied().ok_or(ERROR)?};
             if action(exe,args,name)!=Some(Action::Add) {return Err(ERROR.into());}
             scope.broker=Some(Broker::new(name)?);
         }
         let broker=scope.broker.as_mut().ok_or(ERROR)?;
-        let action=action(exe,args,&broker.name).ok_or(ERROR)?;
+        let action=action(exe,args,&broker.name).or_else(||service_action(exe,args,&scope.service,false)).ok_or(ERROR)?;
         // At most one add per transaction; never use this scope for a new NIC.
-        if action==Action::Add && broker.seq!=1 {return Err(ERROR.into());}
+        if action==Action::Add && broker.seq!=1 && scope.service.is_empty() {return Err(ERROR.into());}
         broker.call(action)
     })
 }
@@ -179,13 +210,14 @@ pub fn run(exe:&str,args:&[&str])->Result<String,String> {
 // Ordinary bootloader setup, discovery, transfer and restoration arrive on
 // different spawn_blocking threads. The existing OPERATION lock serializes them;
 // this process-wide slot is owned by one journaled adapter, not a thread or the UI.
-struct RecoveryScope { name: String, broker: Option<Broker> }
+struct RecoveryScope { name: String, broker: Option<Broker>, service:String }
 static RECOVERY: Mutex<Option<RecoveryScope>> = Mutex::new(None);
-pub fn begin_recovery(name:&str)->Result<(),String>{
+pub fn begin_recovery(name:&str)->Result<(),String>{begin_recovery_service(name,"")}
+pub fn begin_recovery_service(name:&str,service:&str)->Result<(),String>{
     if !valid_interface(name) {return Err(ERROR.into());}
     let mut slot=RECOVERY.lock().map_err(|_|ERROR.to_string())?;
     if slot.is_some() {return Err(ERROR.into());}
-    *slot=Some(RecoveryScope{name:name.into(),broker:None});
+    *slot=Some(RecoveryScope{name:name.into(),broker:None,service:service.into()});
     Ok(())
 }
 pub fn recovery_active()->Result<bool,String>{Ok(RECOVERY.lock().map_err(|_|ERROR.to_string())?.is_some())}
@@ -198,14 +230,14 @@ pub fn run_recovery(exe:&str,args:&[&str],journal_name:&str)->Result<String,Stri
     let mut slot=RECOVERY.lock().map_err(|_|ERROR.to_string())?;
     let scope=slot.as_mut().ok_or(ERROR)?;
     if scope.name!=journal_name {return Err(ERROR.into());}
-    let action=action_for(exe,args,&scope.name,true).ok_or(ERROR)?;
+    let action=action_for(exe,args,&scope.name,true).or_else(||boot_action(exe,args,&scope.name)).or_else(||service_action(exe,args,&scope.service,true)).ok_or(ERROR)?;
     // A missing alias may be re-added only by the existing validated probe path.
     // Replacing an idle, expired worker may require fresh macOS authentication;
     // a command with an unknown result is NEVER replayed.
     if let Some(broker)=scope.broker.as_mut(){
         if !broker.recovery_reusable()? {drop(scope.broker.take());}
     }
-    if scope.broker.is_none(){scope.broker=Some(Broker::start(&scope.name,&recovery_script())?);}
+    if scope.broker.is_none(){scope.broker=Some(Broker::start_service(&scope.name,&recovery_script(),&scope.service)?);}
     let result=scope.broker.as_mut().ok_or(ERROR)?.call(action);
     match result {
         Ok(value) if value=="SSHUB_AUTH_UNKNOWN"=>{drop(scope.broker.take());Err(ERROR.into())},
@@ -217,6 +249,16 @@ pub fn run_recovery(exe:&str,args:&[&str],journal_name:&str)->Result<String,Stri
 
 #[cfg(test)] mod tests {
     use super::*;
+    #[test] fn service_and_boot_actions_are_fixed_and_bound(){
+        let service="USB 10/100/1000 LAN";
+        assert_eq!(service_action("/usr/sbin/networksetup",&["-setmanual",service,"192.168.1.101","255.255.255.0","0.0.0.0"],service,false),Some(Action::Manual));
+        assert_eq!(service_action("/usr/sbin/networksetup",&["-setmanual",service,"192.168.0.101","255.255.255.0","0.0.0.0"],service,true),Some(Action::Manual));
+        assert_eq!(service_action("/usr/sbin/networksetup",&["-setdhcp",service,"Empty"],service,true),Some(Action::Dhcp));
+        for args in [&["-setdhcp","Wi-Fi","Empty"][..],&["-setdhcp",service,"other"][..],&["-setmanual",service,"192.168.2.101","255.255.255.0","0.0.0.0"][..],&["-setdnsservers",service,"1.1.1.1"][..]] {assert_eq!(service_action("/usr/sbin/networksetup",args,service,true),None);}
+        assert_eq!(boot_action("/sbin/ifconfig",&["en5","inet","192.168.1.100","-alias"],"en5"),Some(Action::BootRemove));
+        assert_eq!(boot_action("/sbin/ifconfig",&["en6","inet","192.168.1.100","-alias"],"en5"),None);
+        assert!(recovery_script().contains("192.168.0.101 255.255.255.0 0.0.0.0"));
+    }
     #[test] fn scope_allows_only_fixed_pilot_address_and_interface() {
         assert_eq!(action("/sbin/ifconfig",&["en5","inet","192.168.1.100","netmask","255.255.255.0","alias"],"en5"),Some(Action::Add));
         assert_eq!(action("/sbin/ifconfig",&["en5","inet","192.168.1.100","-alias"],"en5"),Some(Action::Remove));
@@ -238,7 +280,7 @@ pub fn run_recovery(exe:&str,args:&[&str],journal_name:&str)->Result<String,Stri
         assert_eq!(check("/usr/sbin/arp",&["-d","192.168.1.1"]),None);
         assert_eq!(check("/bin/sh",&["-c","id"]),None);
         let script=recovery_script();
-        assert!(!script.contains("192.168.1."));
+        assert!(script.contains("boot-add"));
         assert!(script.contains("192.168.0.100 netmask 255.255.255.0 alias"));
         assert!(script.contains("arp -d 192.168.0.1 ifscope"));
     }

@@ -53,19 +53,31 @@ pub fn complete(session: &RecoverySession<'_>, request: &Request, mac: &str,
     // The last ACK is not a flash-complete signal. No close, restore or new transfer
     // may occur during this conservative settling interval (network lock is held).
     settle("settling", &progress);
-    progress("restoring",0);
-    if let Err(error) = session.restore() { report.detail=error; remember(request,mac,&report,local_factory); return report; }
-    report.network_restored = true;
+    // macOS AX3000SM: verify on the journaled temporary LAN before restoring the old subnet.
+    let temporary=match session.prepare_boot_access(){Ok(value)=>value,Err(error)=>{
+        report.detail=error;progress("restoring",0);
+        match session.restore(){Ok(())=>report.network_restored=true,Err(e)=>report.detail=format!("{} · {e}",report.detail)}
+        remember(request,mac,&report,local_factory);return report;
+    }};
+    if !temporary {
+        progress("restoring",0);
+        if let Err(error) = session.restore() { report.detail=error; remember(request,mac,&report,local_factory); return report; }
+        report.network_restored = true;
+    }
     report.observation = "no_route";
     let start = Instant::now();
     let mut previous = None;
     while start.elapsed() < boot::POLL {
-        progress("checking",boot::POLL.saturating_sub(start.elapsed()).as_secs());
+        progress(if temporary{"checking_temporary"}else{"checking"},boot::POLL.saturating_sub(start.elapsed()).as_secs());
         let sample=if request.model=="iptime-ax3000sm"{
             observe_ax(&info.build_id,mac,&mut ||session.boot_route(),boot::probe_peer_identity,boot::probe)
         }else{observe(&request.model,&info.build_id,&mut ||session.boot_source(mac),boot::probe_identity,boot::probe)};
         if apply_sample(&mut report,sample,&mut previous) {break;}
         std::thread::sleep(Duration::from_secs(3));
+    }
+    if temporary {
+        progress("restoring_verified",0);
+        match session.restore(){Ok(())=>report.network_restored=true,Err(e)=>report.detail=e}
     }
     remember(request,mac,&report,local_factory);
     report
@@ -76,12 +88,24 @@ pub fn complete(session: &RecoverySession<'_>, request: &Request, mac: &str,
 pub fn complete_stock(session:&RecoverySession<'_>,request:&Request,mac:&str,
     info:&installer_engine::firmware::FirmwareInfo,progress:impl Fn(&'static str,u64))->Report {
     settle("settling",&progress);
-    progress("restoring",0);
-    let restored=session.restore();
+    // Keep the selected macOS adapter on the OEM subnet until explicit reset and
+    // persistence confirmation. Revoke the transfer session before returning to UI.
+    let (restored,held)=match session.handoff_stock(){
+        Ok(true)=>(Ok(()),true),
+        Ok(false)=>{progress("restoring",0);(session.restore(),false)},
+        Err(error)=>{progress("restoring",0);(session.restore().and(Err(error)),false)},
+    };
+    let mut page=false;
+    if restored.is_ok(){
+        for attempt in 0..5 {
+            if session.stock_page(){page=true;break;}
+            if attempt<4{std::thread::sleep(Duration::from_secs(2));}
+        }
+    }
     if let Ok(mut request_slot)=STOCK_REQUEST.lock(){*request_slot=Some(request.clone());}
     Report { expected_version:String::new(),expected_build_id:String::new(),actual_build_id:None,expected_model:request.model.clone(),
-        expected_sha256:info.sha256.clone(),peer_mac:mac.into(),recovery_mac:mac.into(),network_restored:restored.is_ok(),
-        observation:"stock_manual",identity:"unavailable",storage:"unknown",detail:restored.err().unwrap_or_default(), route_check:"boot_route_not_checked", identity_check:"boot_http_not_checked", overlay_metadata:"unknown", shell_check:"boot_shell_not_checked" }
+        expected_sha256:info.sha256.clone(),peer_mac:mac.into(),recovery_mac:mac.into(),network_restored:restored.is_ok()&&!held,
+        observation:"stock_manual",identity:"unavailable",storage:"unknown",detail:restored.err().unwrap_or_default(), route_check:if page{"boot_route_ok"}else{"boot_route_not_checked"}, identity_check:"boot_http_not_checked", overlay_metadata:"unknown", shell_check:if page{"boot_shell_other"}else{"boot_shell_no_http"} }
 }
 
 fn retained_identity(previous: &'static str, observed: &'static str) -> &'static str {
@@ -248,7 +272,7 @@ pub fn open_stock()->Result<(),String>{
         match network::check_stock_browser_target(&request){Ok(true)=>{ready=true;break;},Ok(false)=>{},Err(_)=>break,}
         if attempt<4 {std::thread::sleep(Duration::from_secs(2));}
     }
-    if !ready{return Err("제조사 관리 페이지 연결을 확인하지 못했습니다. DHCP 사용자는 유선 연결과 자동 IP 할당을 확인하세요. 기존 수동 IP는 변경하지 않았습니다. 제조사 대역과 다르면 직접 설정을 조정한 후 다시 확인하세요. 펌웨어 부팅 실패를 의미하지는 않습니다.".into());}
+    if !ready{return Err("제조사 관리 페이지 연결을 확인하지 못했습니다. DHCP 사용자는 유선 연결과 자동 IP 할당을 확인하세요. 임시 네트워크 또는 제조사 대역과 다른 기존 수동 IP를 확인한 후 다시 시도하세요. 펌웨어 부팅 실패를 의미하지는 않습니다.".into());}
     #[cfg(target_os="windows")]
     let opener=std::path::PathBuf::from(std::env::var_os("SystemRoot").ok_or("Windows 경로 오류")?).join("explorer.exe");
     #[cfg(target_os="macos")] let opener="/usr/bin/open";

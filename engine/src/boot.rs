@@ -29,6 +29,13 @@ pub fn probe(source: Ipv4Addr) -> Evidence {
     let second = probe_url(&client, URL);
     merge_evidence(first, second)
 }
+/// Only availability of the fixed OEM HTTP endpoint; no firmware identity or storage claim.
+pub fn probe_stock_page(source:Ipv4Addr)->bool {
+    if source.octets()[..3]!=[192,168,0]||matches!(source.octets()[3],0|1|255){return false;}
+    let Ok(client)=Client::builder().no_proxy().redirect(Policy::none()).local_address(std::net::IpAddr::V4(source))
+        .connect_timeout(Duration::from_secs(2)).timeout(Duration::from_secs(3)).build() else{return false;};
+    client.get("http://192.168.0.1/").send().is_ok_and(|r|r.status().is_success()||r.status().is_redirection()||r.status()==reqwest::StatusCode::UNAUTHORIZED||r.status()==reqwest::StatusCode::FORBIDDEN)
+}
 fn merge_evidence(first: Evidence, second: Evidence) -> Evidence {
     for evidence in [Evidence::SmartSafeHubShell, Evidence::Redirect, Evidence::OtherPage] {
         if first == evidence || second == evidence { return evidence; }

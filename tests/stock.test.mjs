@@ -21,12 +21,14 @@ test('OEM file size guard matches TFTP transport limit',()=>{
 test('OEM finish requires manual boot confirmation and restored networking; cannot finish as SmartSafeHub',()=>{
  const r={observation:'stock_manual',expectedModel:code,expectedVersion:'',identity:'unavailable',networkRestored:true};
  const net={pending:false};
- assert.equal(canConfirmStock(r,net,code,true),true);
- assert.equal(canConfirmStock(r,net,code,false),false);
- assert.equal(canConfirmStock(r,{pending:true},code,true),false);
- assert.equal(canConfirmStock(r,null,code,true),false);
- assert.equal(canConfirmStock(r,net,'iptime-ax3000se',true),false);
- assert.equal(canConfirmStock({...r,observation:'shell_ready'},net,code,true),false);
+ assert.equal(canConfirmStock(r,net,code,true,true,true),true);
+ for(const [reset,saved] of [[false,false],[false,true],[true,false]])assert.equal(canConfirmStock(r,net,code,true,reset,saved),false);
+ assert.equal(canConfirmStock(r,net,code,true),false);
+ assert.equal(canConfirmStock(r,net,code,false,true,true),false);
+ assert.equal(canConfirmStock(r,{pending:true},code,true,true,true),false);
+ assert.equal(canConfirmStock(r,null,code,true,true,true),false);
+ assert.equal(canConfirmStock(r,net,'iptime-ax3000se',true,true,true),false);
+ assert.equal(canConfirmStock({...r,observation:'shell_ready'},net,code,true,true,true),false);
  assert.equal(canConfirmInstallation(r,net,code,'',true),false);
  assert.equal(installationProgress({acknowledged:1,total:1},{stage:'restoring',remaining:0},'acked',r,net).percent,99);
 });

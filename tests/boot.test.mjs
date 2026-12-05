@@ -14,14 +14,16 @@ test('final ACK and web shell cannot alone complete installation',()=>{
  assert.equal(canConfirmInstallation(report,null,'iptime-ax3000se','1.0.0',true),false);
  assert.equal(canConfirmInstallation(null,net,'iptime-ax3000se','1.0.0',true),false);
 });
-test('post-ACK processing stays inside network operation and restores before probing',()=>{
+test('post-ACK processing stays inside network operation and verifies before restoring on AX3000SM macOS',()=>{
  const m=read('src-tauri/src/main.rs'), b=read('src-tauri/src/boot.rs'), n=read('src-tauri/src/network.rs');
  assert.ok(m.indexOf('network::with_recovery')<m.indexOf('boot::complete(session'));
  assert.ok(m.indexOf('if let Err(e) = transfer_result')<m.indexOf('boot::complete(session'));
  assert.ok(m.indexOf('boot::settle("failure_settling"')<m.indexOf('return Err(format!("TFTP'));
  assert.ok(n.indexOf('check_session(req)?',n.indexOf('pub fn with_recovery'))<n.indexOf('finish_recovery(||',n.indexOf('pub fn with_recovery')));
  assert.ok(b.indexOf('boot::SETTLE')<b.indexOf('session.restore()'));
- assert.ok(b.indexOf('session.restore()')<b.indexOf('session.boot_source(mac)'));
+ assert.ok(b.indexOf('session.prepare_boot_access()')<b.indexOf('session.boot_route()'));
+ assert.ok(b.indexOf('session.boot_route()')<b.indexOf('progress("restoring_verified"'));
+ assert.match(b,/if !temporary \{[\s\S]*?session\.restore\(\)/);
  assert.match(b,/last.source==current.source/);assert.match(b,/if source\(\)\?!=first/);assert.match(n,/OPERATION\.try_lock\(\)/);
 });
 test('postboot HTTP observation uses fixed bounded local URL; no redirect or proxy',()=>{
@@ -92,7 +94,7 @@ test('manual browser navigation preserves strict automatic verification and fixe
  assert.match(open,/if !safe/);assert.equal((open.match(/\.arg\(boot::URL\)/g)||[]).length,2);
  assert.doesNotMatch(open,/remember\(|report\.identity\s*=|network::apply|recovery::transfer|firmware::/);
  assert.match(main,/async fn boot_open\(\)/);
- const guard=n.slice(n.indexOf('pub fn check_manual_browser_target'),n.indexOf('pub fn check_stock_browser_target'));
+ const guard=n.slice(n.indexOf('pub fn check_manual_browser_target'),n.indexOf('fn stock_route('));
  assert.match(guard,/OPERATION.try_lock\(\)/);assert.match(guard,/CLOSING.load/);assert.match(guard,/backend\("boot",Some\(req\)\)/);assert.match(guard,/!s.pending && s.supported && s.elevated && s.peer_mac.is_some\(\)/);
  assert.match(guard,/s.boot_source/);assert.doesNotMatch(guard,/network::apply|recovery::transfer|installer_engine::boot::probe/);
 });

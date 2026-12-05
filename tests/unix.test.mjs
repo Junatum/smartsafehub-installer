@@ -11,18 +11,18 @@ test('macOS and Linux are native targets, with unprivileged GUI and supported-mo
  assert.match(read('src-tauri/src/platform.rs'),/crate::unix_network::list_adapters/);
  assert.match(read('src-tauri/src/boot.rs'),/\/usr\/bin\/open/);assert.match(read('src-tauri/src/boot.rs'),/\/usr\/bin\/xdg-open/);
 });
-test('Unix mutations are fixed scoped aliases, not DHCP, DNS or permanent changes',()=>{
+test('Unix mutations are fixed scoped aliases and journaled AX3000SM macOS DHCP changes only',()=>{
  const a=u.slice(u.indexOf('fn alias('),u.indexOf('fn directory('));
  assert.match(a,/\[LOCAL,FAILSAFE_LOCAL\]\.contains\(&local\)/);
  assert.match(a,/&address,"netmask","255\.255\.255\.0","alias"/);assert.match(a,/&address,"-alias"/);
  assert.match(a,/"address",if add\{"add"\}else\{"del"\},&format!\("\{address\}\/24"\),"dev",name/);
- assert.doesNotMatch(u,/networksetup.*-set|nmcli.*modify|ip.*address.*flush|sudo -S/);
+ assert.doesNotMatch(u,/networksetup.*-set(?:dns|v6|additionalroutes)|nmcli.*modify|ip.*address.*flush|sudo -S/);
  assert.match(u,/do shell script cmd with administrator privileges/);assert.match(u,/quoted form of/);assert.match(u,/--disable-internal-agent/);
  assert.match(u,/linux_physical/);assert.match(u,/phy80211/);assert.match(u,/!base\.join\("master"\)/);
 });
 test('journal saved before mutation, orphaned authorization blocks recovery and wrong aliases are retained',()=>{
  const a=u.slice(u.indexOf('"apply"|"failsafe_apply"=>{'),u.indexOf('"probe"|"probe_wait"|"failsafe_probe"'));
- assert.ok(a.indexOf('save(&Journal')<a.indexOf('alias(&n.name,true,local)'));
+ assert.ok(a.indexOf('save(&j)')<a.indexOf('alias(&n.name,true,local)'));
  assert.match(a,/if restore\(\)\.is_err\(\)/);
  const r=u.slice(u.indexOf('fn restore()'),u.indexOf('fn route_ok'));
  assert.ok(r.indexOf('check_auth_marker()?')<r.indexOf('alias(&n.name,false,local)'));
@@ -36,7 +36,7 @@ test('recovery uses scoped dynamic ARP and explicit source route; boot remains r
  const clear=u.slice(u.indexOf('fn clear_mac_neighbor('),u.indexOf('fn neighbor('));
  assert.match(clear,/vec!\["-d",target\]/);assert.match(clear,/if entry.scoped \{args.extend_from_slice\(&\["ifscope",name\]\)/);assert.match(clear,/if e\.as_str\(\)!=COMMAND_FAILED/);assert.match(clear,/mac_entry\(&snapshot\(\)\?,name,target\)\?\.is_some_and\(\|entry\|entry.mac.is_some\(\)\)/);
  assert.match(p,/fresh&&neighbor\(n,target\)\?\.is_some/);assert.match(u,/"-j","route","get",&target,"from",&source/);
- const b=u.slice(u.indexOf('"boot"|"stock_boot"=>{'),u.indexOf('_=>return Err',u.indexOf('"boot"|"stock_boot"=>{')));
+ const b=u.slice(u.indexOf('"boot"|"stock_boot"|"boot_pending"|"stock_pending"=>{'),u.indexOf('_=>return Err',u.indexOf('"boot"|"stock_boot"|"boot_pending"|"stock_pending"=>{')));
  assert.match(b,/peer\(n,source,target,false,false\)/);assert.doesNotMatch(b,/alias\(|privileged\(/);
 });
 test('운영체제 전용 도구는 해당 플랫폼에서만 컴파일하고 파서의 교차 플랫폼 테스트는 유지한다',()=>{
