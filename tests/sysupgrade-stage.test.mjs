@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {canPrepareSysupgrade,canConfirmInstallation,canConfirmLocalFactory,installationProgress} from '../src/model.ts';
+import {canPrepareSysupgrade,storageOptimizationAvailable,canConfirmInstallation,canConfirmLocalFactory,installationProgress} from '../src/model.ts';
 const report={expectedModel:'iptime-ax3000sm',expectedBuildId:'build-1',expectedVersion:'1.0.0',observation:'shell_ready',identity:'match',storage:'factory_pending',networkRestored:true};
 const net={pending:false};
 test('only matching Factory pending evidence allows a second-stage file',()=>{
@@ -41,4 +41,24 @@ test('native stage-two report has one definition and accepts exact API identity 
  assert.match(report,/matches!\(report.observation,"shell_ready"\|"identity_ready"\)/);
  assert.match(report,/report.identity!="match"/);
  assert.match(report,/report.storage!="factory_pending"/);
+});
+
+
+test('optional storage optimization requires measured capacity and verified identity',()=>{
+ const ready={...report,storage:'persistent',overlayMetadata:'matches',allocation:{overlay_lebs:265,available_lebs:439,overlay_total_kib:28467}};
+ assert.equal(storageOptimizationAvailable(ready),true);
+ assert.equal(canPrepareSysupgrade(ready,net),true);
+ assert.equal(canConfirmInstallation(ready,net,'','',false),true);
+ assert.equal(canPrepareSysupgrade(ready,{pending:true}),false);
+ for(const change of [{allocation:null},{overlayMetadata:'stale'},{identity:'mismatch'},{expectedModel:'iptime-ax3000se'},{storage:'invalid'},{observation:'no_route'}])assert.equal(canPrepareSysupgrade({...ready,...change},net),false);
+ for(const change of [{available_lebs:0},{available_lebs:63},{available_lebs:616},{overlay_lebs:0},{overlay_total_kib:999999},{available_lebs:64.5}])assert.equal(canPrepareSysupgrade({...ready,allocation:{...ready.allocation,...change}},net),false);
+ assert.equal(canPrepareSysupgrade({...ready,allocation:{overlay_lebs:704,available_lebs:0,overlay_total_kib:78643}},net),false);
+ const ui=readFileSync(new URL('../src/main.tsx',import.meta.url),'utf8');
+ assert.match(ui,/optimizationAvailable&&!optimizationApproved/);
+ assert.match(ui,/optimizationApproved:optimizationAvailable&&optimizationApproved/);
+ assert.match(ui,/optimizationBefore!==null/);
+ const native=readFileSync(new URL('../src-tauri/src/boot.rs',import.meta.url),'utf8');
+ assert.match(native,/optimization_approved && report.storage=="persistent"/);
+ const exportCode=readFileSync(new URL('../src-tauri/src/firmware.rs',import.meta.url),'utf8');
+ assert.match(exportCode,/current.allocation!=report.allocation/);
 });

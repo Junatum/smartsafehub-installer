@@ -21,6 +21,7 @@ pub struct Report {
     pub detail: String,
     pub route_check: &'static str,
     pub identity_check: &'static str,
+    pub allocation: Option<boot::Allocation>,
     pub overlay_metadata: &'static str,
     pub shell_check: &'static str,
 }
@@ -49,7 +50,7 @@ fn remember(request: &Request, mac: &str, report: &Report, local_factory: bool) 
 pub fn complete(session: &RecoverySession<'_>, request: &Request, mac: &str,
     info: &installer_engine::firmware::FirmwareInfo, local_factory: bool,
     progress: impl Fn(&'static str, u64)) -> Report {
-    let mut report = Report { expected_version:info.version.clone(), expected_build_id:info.build_id.clone(), actual_build_id:None, expected_model:request.model.clone(), expected_sha256:info.sha256.clone(), peer_mac:mac.into(), recovery_mac:mac.into(), network_restored:false, observation:"restore_failed", identity:"unavailable",storage:"unknown", detail:String::new(), route_check:"boot_route_not_checked", identity_check:"boot_http_not_checked", overlay_metadata:"unknown", shell_check:"boot_shell_not_checked" };
+    let mut report = Report { expected_version:info.version.clone(), expected_build_id:info.build_id.clone(), actual_build_id:None, expected_model:request.model.clone(), expected_sha256:info.sha256.clone(), peer_mac:mac.into(), recovery_mac:mac.into(), network_restored:false, observation:"restore_failed", identity:"unavailable",storage:"unknown", detail:String::new(), route_check:"boot_route_not_checked", identity_check:"boot_http_not_checked", allocation:None, overlay_metadata:"unknown", shell_check:"boot_shell_not_checked" };
     // The last ACK is not a flash-complete signal. No close, restore or new transfer
     // may occur during this conservative settling interval (network lock is held).
     settle("settling", &progress);
@@ -105,7 +106,7 @@ pub fn complete_stock(session:&RecoverySession<'_>,request:&Request,mac:&str,
     if let Ok(mut request_slot)=STOCK_REQUEST.lock(){*request_slot=Some(request.clone());}
     Report { expected_version:String::new(),expected_build_id:String::new(),actual_build_id:None,expected_model:request.model.clone(),
         expected_sha256:info.sha256.clone(),peer_mac:mac.into(),recovery_mac:mac.into(),network_restored:restored.is_ok()&&!held,
-        observation:"stock_manual",identity:"unavailable",storage:"unknown",detail:restored.err().unwrap_or_default(), route_check:if page{"boot_route_ok"}else{"boot_route_not_checked"}, identity_check:"boot_http_not_checked", overlay_metadata:"unknown", shell_check:if page{"boot_shell_other"}else{"boot_shell_no_http"} }
+        observation:"stock_manual",identity:"unavailable",storage:"unknown",detail:restored.err().unwrap_or_default(), route_check:if page{"boot_route_ok"}else{"boot_route_not_checked"}, identity_check:"boot_http_not_checked", allocation:None, overlay_metadata:"unknown", shell_check:if page{"boot_shell_other"}else{"boot_shell_no_http"} }
 }
 
 fn retained_identity(previous: &'static str, observed: &'static str) -> &'static str {
@@ -152,6 +153,7 @@ fn apply_sample(report:&mut Report,sample:Result<Sample,&'static str>,previous:&
     report.identity_check="boot_http_not_checked";
     report.shell_check="boot_shell_not_checked";
     report.overlay_metadata="unknown";
+    report.allocation=None;
     report.actual_build_id=None;
     let current=match sample {Ok(s)=>s,Err(code)=>{report.route_check=code;*previous=None;return false;}};
     report.route_check="boot_route_ok";
@@ -178,6 +180,7 @@ fn apply_sample(report:&mut Report,sample:Result<Sample,&'static str>,previous:&
     report.storage=retained_storage(report.storage,observed.storage);
     if observed.identity=="match" {
         report.overlay_metadata=current.identity.overlay_metadata;
+        report.allocation=current.identity.allocation;
         if let Some(peer)=current.peer {report.peer_mac=boot::format_mac(peer);}
     }
     if current.shell==Evidence::SmartSafeHubShell {report.observation="shell_ready";}
@@ -226,10 +229,10 @@ pub fn recheck() -> Result<Report,String> {
     Ok(report)
 }
 
-pub fn stage_two_report()->Result<Report,String>{
+pub fn stage_two_report(optimization_approved:bool)->Result<Report,String>{
     let report=recheck()?;
-    if report.expected_model!="iptime-ax3000sm" || !report.network_restored || !matches!(report.observation,"shell_ready"|"identity_ready") || report.identity!="match" || report.storage!="factory_pending" {
-        return Err("동일 AX3000SM의 정상적인 Factory 임시 저장공간 상태를 확인하지 못했습니다. 자동 설치하지 않습니다.".into());
+    if report.expected_model!="iptime-ax3000sm" || !report.network_restored || !matches!(report.observation,"shell_ready"|"identity_ready") || report.identity!="match" || (report.storage!="factory_pending" && !(optimization_approved && report.storage=="persistent" && report.overlay_metadata=="matches" && report.allocation.is_some_and(|a|a.optimization_available()))) {
+        return Err("동일 AX3000SM의 추가 설치 또는 저장공간 최적화 조건을 확인하지 못했습니다. 자동 설치하지 않습니다.".into());
     }
     Ok(report)
 }
@@ -284,9 +287,9 @@ pub fn open_stock()->Result<(),String>{
 }
 #[cfg(test)]
 mod tests {
-    fn report()->Report { Report{expected_version:"test".into(),expected_build_id:"build-1".into(),actual_build_id:None,expected_model:"iptime-ax3000sm".into(),expected_sha256:"a".repeat(64),peer_mac:"02-11-22-33-44-55".into(),recovery_mac:"02-11-22-33-44-55".into(),network_restored:true,observation:"no_route",identity:"unavailable",storage:"unknown",detail:String::new(),route_check:"boot_route_not_checked",identity_check:"boot_http_not_checked",overlay_metadata:"unknown", shell_check:"boot_shell_not_checked"} }
+    fn report()->Report { Report{expected_version:"test".into(),expected_build_id:"build-1".into(),actual_build_id:None,expected_model:"iptime-ax3000sm".into(),expected_sha256:"a".repeat(64),peer_mac:"02-11-22-33-44-55".into(),recovery_mac:"02-11-22-33-44-55".into(),network_restored:true,observation:"no_route",identity:"unavailable",storage:"unknown",detail:String::new(),route_check:"boot_route_not_checked",identity_check:"boot_http_not_checked",allocation:None, overlay_metadata:"unknown", shell_check:"boot_shell_not_checked"} }
     fn sample(identity:&'static str,storage:&'static str,shell:Evidence)->Sample {
-        Sample{source:Ipv4Addr::new(192,168,1,100),peer:None,identity:boot::IdentityProbe{observation:boot::IdentityObservation{identity,storage},overlay_metadata:"unknown",diagnostic:"boot_http_schema4",actual_build_id:None},shell}
+        Sample{source:Ipv4Addr::new(192,168,1,100),peer:None,identity:boot::IdentityProbe{observation:boot::IdentityObservation{identity,storage},allocation:None, overlay_metadata:"unknown",diagnostic:"boot_http_schema4",actual_build_id:None},shell}
     }
     #[test] fn exact_api_match_can_verify_without_login_html_only_after_two_samples(){
         let mut r=report();let mut previous=None;

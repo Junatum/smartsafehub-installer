@@ -14,16 +14,16 @@ fn clear_companion()->Result<(),String>{
     *COMPANION.try_lock().map_err(|_|"2단계 파일 작업 진행 중")?=None;Ok(())
 }
 // This export does not flash the router. The caller must independently revalidate
-// the native acknowledged Factory boot context, including the missing-volume state.
-pub fn export_companion(report:&crate::boot::Report,pick:impl FnOnce(&str)->Result<Option<PathBuf>,String>)->Result<Option<FirmwareInfo>,String>{
+// the native acknowledged Factory boot context and either required storage setup or optional capacity optimization.
+pub fn export_companion(report:&crate::boot::Report,optimization_approved:bool,pick:impl FnOnce(&str)->Result<Option<PathBuf>,String>)->Result<Option<FirmwareInfo>,String>{
     use std::io::Write;
     let slot=COMPANION.try_lock().map_err(|_|"2단계 파일 작업 진행 중")?;
     let companion=slot.as_ref().ok_or("검증된 Sysupgrade 파일이 없습니다.")?;
     let info=companion.info();
     let bytes=companion.bytes_for(&report.expected_sha256,&report.expected_build_id).map_err(|e|e.message().to_string())?;
     let Some(path)=pick(&info.filename)? else{return Ok(None);};
-    let current=crate::boot::stage_two_report()?;
-    if current.expected_sha256!=report.expected_sha256 || current.expected_build_id!=report.expected_build_id || current.peer_mac!=report.peer_mac {return Err("설치 대상이 변경되었습니다.".into());}
+    let current=crate::boot::stage_two_report(optimization_approved)?;
+    if current.expected_sha256!=report.expected_sha256 || current.expected_build_id!=report.expected_build_id || current.peer_mac!=report.peer_mac || current.storage!=report.storage || current.allocation!=report.allocation {return Err("설치 대상이 변경되었습니다.".into());}
     if path.extension().and_then(|s|s.to_str())!=Some("bin"){return Err("새 .bin 파일로 저장하세요.".into());}
     let mut file=std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|_|"새 파일을 만들 수 없습니다. 이미 존재하지 않는 파일 이름을 선택하세요.")?;
     if file.write_all(bytes).and_then(|_|file.sync_all()).is_err(){drop(file);let _=std::fs::remove_file(&path);return Err("Sysupgrade 파일 저장 실패".into());}

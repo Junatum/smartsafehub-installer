@@ -262,11 +262,15 @@ async fn boot_recheck() -> Result<boot::Report,String> {
     tauri::async_runtime::spawn_blocking(boot::recheck).await.map_err(|_| "웹사이트 확인 작업 중단".to_string())?
 }
 #[tauri::command]
-async fn sysupgrade_export(window:tauri::WebviewWindow)->Result<Option<installer_engine::firmware::FirmwareInfo>,String>{
+async fn sysupgrade_export(window:tauri::WebviewWindow,optimization_approved:Option<bool>,expected_allocation:Option<installer_engine::boot::Allocation>)->Result<Option<installer_engine::firmware::FirmwareInfo>,String>{
     use tauri_plugin_dialog::DialogExt;
     tauri::async_runtime::spawn_blocking(move||{
-        let report=boot::stage_two_report()?;
-        firmware::export_companion(&report,|name|window.dialog().file().set_parent(&window)
+        let approved=optimization_approved.unwrap_or(false);
+        let report=boot::stage_two_report(approved)?;
+        if approved && (report.storage!="persistent" || expected_allocation.is_none() || report.allocation!=expected_allocation) {
+            return Err("저장공간 상태가 변경되었습니다. 웹사이트를 다시 확인한 후 동의해 주세요.".into());
+        }
+        firmware::export_companion(&report,approved,|name|window.dialog().file().set_parent(&window)
             .set_title("검증된 Sysupgrade 파일 저장").set_file_name(name).add_filter("Sysupgrade", &["bin"])
             .blocking_save_file().map(|file|file.into_path().map_err(|_|"로컬 파일을 선택하세요.".to_string())).transpose())
     }).await.map_err(|_|"Sysupgrade 파일 저장 작업 중단".to_string())?

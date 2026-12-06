@@ -9,7 +9,7 @@ window=next(w for w in json.loads((root/'src-tauri/tauri.conf.json').read_text()
 default_width,default_height=window['width'],window['height']
 assert (default_width,default_height)==(1280,800)
 assert (window['minWidth'],window['minHeight'])==(650,600)
-header='<header><div class="brand"><div class="logo"></div><div><strong>SmartSafeHub</strong><small>INSTALLER · 1.0.14</small></div></div><div class="mode-controls"><div class="mode-indicator"><span><small>현재 모드</small><strong>실제 설치</strong></span></div><button class="subtle mode-switch">시뮬레이션으로 전환</button></div></header>'
+header='<header><div class="brand"><div class="logo"></div><div><strong>SmartSafeHub</strong><small>INSTALLER · 1.0.15</small></div></div><div class="mode-controls"><div class="mode-indicator"><span><small>현재 모드</small><strong>실제 설치</strong></span></div><button class="subtle mode-switch">시뮬레이션으로 전환</button></div></header>'
 notice='<div class="notice"><strong>실제 설치</strong><span>설치 중 공유기 설정이 초기화되거나 인터넷 연결이 일시적으로 끊길 수 있습니다.</span></div>'
 nav='<nav>'+''.join(f'<div class="step"><span>{i+1}</span><small>{label}</small></div>' for i,label in enumerate(['공유기 선택','설치 준비','연결 확인','복구 모드','펌웨어 전송','마침']))+'</nav>'
 footer='<footer><button class="subtle">이전</button><div class="footer-tools"><small>macOS</small><button class="diagnostic-button">진단 정보 다운로드</button></div><button class="primary">네트워크 테스트</button></footer>'

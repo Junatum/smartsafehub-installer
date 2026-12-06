@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.15
+
+### Improved
+- Offer optional storage optimization for verified AX3000SM installations using the matching Sysupgrade image. Require backup and reset consent; report actual filesystem growth after recheck.
+- Negotiate read-only identity schema 6 while retaining schema 5 compatibility.
+
+### Tests
+- Cover capacity evidence, optional optimization guards and legacy compatibility.
+
 ## 1.0.14
 
 ### Improved
