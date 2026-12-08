@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.16
+
+### Improved
+- Explain the AX3000SM first-boot storage preparation pilot and require installation/reset consent. Show actual filesystem capacity after verified boot; keep manual Sysupgrade as an exceptional fallback.
+
+### Tests
+- Verify first-boot capacity display and preserved fallback/consent guards.
+
 ## 1.0.15
 
 ### Improved

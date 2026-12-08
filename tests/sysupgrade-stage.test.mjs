@@ -62,3 +62,17 @@ test('optional storage optimization requires measured capacity and verified iden
  const exportCode=readFileSync(new URL('../src-tauri/src/firmware.rs',import.meta.url),'utf8');
  assert.match(exportCode,/current.allocation!=report.allocation/);
 });
+
+
+test('firstboot storage completion uses actual capacity and keeps the consent and fallback',()=>{
+ const ready={...report,storage:'persistent',overlayMetadata:'matches',allocation:{overlay_lebs:704,available_lebs:0,overlay_total_kib:78643}};
+ assert.equal(canConfirmLocalFactory(ready,net,'','',false),true);
+ assert.equal(storageOptimizationAvailable(ready),false);
+ assert.equal(canPrepareSysupgrade(ready,net),false);
+ assert.equal(installationProgress({acknowledged:1,total:1},{stage:'',remaining:0},'acked',ready,net).percent,100);
+ const ui=readFileSync(new URL('../src/main.tsx',import.meta.url),'utf8');
+ assert.match(ui,/저장공간 자동 초기화 및 기존 데이터 삭제 가능성에도 동의합니다/);
+ assert.match(ui,/전체 저장공간: \{\(bootReport\.allocation\.overlay_total_kib\/1024\)\.toFixed\(1\)\}/);
+ assert.match(ui,/현재 상태로 설치를 완료할 수 있습니다/);
+ assert.match(ui,/optimizationAvailable&&!optimizationApproved/);
+});
