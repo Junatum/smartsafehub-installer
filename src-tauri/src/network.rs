@@ -253,6 +253,15 @@ impl RecoverySession<'_> {
     pub fn prepare_boot_access(&self)->Result<bool,String>{
         #[cfg(target_os="macos")]
         if self.request.model==crate::oem_recovery::MODEL {backend("boot_prepare",Some(self.request))?;return Ok(true);}
+        #[cfg(target_os="windows")]
+        if self.request.model==crate::oem_recovery::MODEL {
+            // Finish the .0 transaction before opening a separate, journaled .1
+            // transaction. Never stack two journals or assume DHCP has renewed.
+            self.restore()?;
+            if boot_route(self.request).is_ok() {return Ok(false);}
+            backend("failsafe_apply",Some(self.request))?;
+            return Ok(true);
+        }
         Ok(false)
     }
     pub fn boot_route(&self)->Result<BootRoute,&'static str>{
@@ -262,10 +271,17 @@ impl RecoverySession<'_> {
             // Only this lock-held, journal-bound read-only observation can use an active transaction.
             s.pending=false;return checked_boot_route(&s);
         }
+        #[cfg(target_os="windows")]
+        if self.request.model==crate::oem_recovery::MODEL && backend("status",None).map_err(|_|"boot_route_error")?.pending {
+            let mut s=backend("failsafe_verify",Some(self.request)).map_err(|_|"boot_route_error")?;
+            // Exact .1 journal and physical adapter validated by the backend.
+            if !s.pending {return Err("boot_route_pending");}
+            s.pending=false;return checked_boot_route(&s);
+        }
         boot_route(self.request)
     }
     pub fn handoff_stock(&self)->Result<bool,String>{
-        #[cfg(target_os="macos")]
+        #[cfg(any(target_os="macos",target_os="windows"))]
         if self.request.model==crate::oem_recovery::MODEL {
             backend("stock_handoff",Some(self.request))?;
             *ACTIVE.lock().map_err(|_|"설치 세션 잠금 오류")?=None;
@@ -340,8 +356,12 @@ pub fn check_manual_browser_target(req: &Request) -> Result<bool,String> {
 /// OEM browser navigation is manual inspection, not an identity assertion.
 fn stock_route(req:&Request)->Result<Option<(std::net::Ipv4Addr,String)>,String>{
     let pending=backend("status",None)?.pending;
-    #[cfg(not(target_os="macos"))]
+    #[cfg(not(any(target_os="macos",target_os="windows")))]
     if pending{return Ok(None);}
+    // A pending Windows stock read is allowed only after handoff revoked the
+    // active transfer session. The boot module additionally holds STOCK_REQUEST.
+    #[cfg(target_os="windows")]
+    if pending && ACTIVE.lock().map_err(|_|"설치 세션 잠금 오류")?.is_some(){return Ok(None);}
     let s=backend(if pending{"stock_pending"}else{"stock_boot"},Some(req))?;
     if s.pending!=pending||!s.supported||!s.elevated{return Ok(None);}
     Ok(s.boot_source.and_then(|ip|ip.parse().ok()).zip(s.peer_mac))

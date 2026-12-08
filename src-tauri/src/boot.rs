@@ -54,7 +54,7 @@ pub fn complete(session: &RecoverySession<'_>, request: &Request, mac: &str,
     // The last ACK is not a flash-complete signal. No close, restore or new transfer
     // may occur during this conservative settling interval (network lock is held).
     settle("settling", &progress);
-    // macOS AX3000SM: verify on the journaled temporary LAN before restoring the old subnet.
+    // AX3000SM: use a guarded temporary LAN if required for verified boot.
     let temporary=match session.prepare_boot_access(){Ok(value)=>value,Err(error)=>{
         report.detail=error;progress("restoring",0);
         match session.restore(){Ok(())=>report.network_restored=true,Err(e)=>report.detail=format!("{} · {e}",report.detail)}
@@ -89,7 +89,7 @@ pub fn complete(session: &RecoverySession<'_>, request: &Request, mac: &str,
 pub fn complete_stock(session:&RecoverySession<'_>,request:&Request,mac:&str,
     info:&installer_engine::firmware::FirmwareInfo,progress:impl Fn(&'static str,u64))->Report {
     settle("settling",&progress);
-    // Keep the selected macOS adapter on the OEM subnet until explicit reset and
+    // Keep the selected macOS/Windows adapter on the OEM subnet until explicit reset and
     // persistence confirmation. Revoke the transfer session before returning to UI.
     let (restored,held)=match session.handoff_stock(){
         Ok(true)=>(Ok(()),true),

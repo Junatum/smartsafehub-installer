@@ -43,3 +43,28 @@ test('OEM volume receipt may replace reset confirmation, never persistence or ne
  assert.match(ui,/stock_oem_volume_prepared/);
  assert.match(ui,/RESET을 누르지 말고 먼저/);
 });
+
+
+test('Windows AX3000SM uses a separate journal for boot access and holds OEM access until confirmation',()=>{
+ const n=read('src-tauri/src/network.rs'),p=read('src-tauri/src/windows/network.ps1');
+ const prep=n.slice(n.indexOf('pub fn prepare_boot_access'),n.indexOf('pub fn boot_route(&self)'));
+ assert.match(prep,/cfg\(target_os="windows"\)/);
+ assert.ok(prep.indexOf('self.restore()?')<prep.indexOf('backend("failsafe_apply"'));
+ assert.ok(prep.indexOf('if boot_route(self.request).is_ok()')<prep.indexOf('backend("failsafe_apply"'));
+ const boot=n.slice(n.indexOf('pub fn boot_route(&self)'),n.indexOf('pub fn handoff_stock'));
+ assert.match(boot,/backend\("failsafe_verify",Some\(self.request\)\)/);
+ assert.match(boot,/if !s.pending\s*\{return Err\("boot_route_pending"\);\}/);
+ const hand=n.slice(n.indexOf('pub fn handoff_stock'),n.indexOf('pub fn stock_page'));
+ assert.match(hand,/cfg\(any\(target_os="macos",target_os="windows"\)\)/);
+ assert.ok(hand.indexOf('backend("stock_handoff"')<hand.indexOf('*ACTIVE.lock()'));
+ const stock=n.slice(n.indexOf('fn stock_route'),n.indexOf('fn stock_page(req'));
+ assert.match(stock,/pending && ACTIVE.lock\(\)/);
+ assert.match(stock,/if pending\{"stock_pending"\}else\{"stock_boot"\}/);
+ const pending=p.slice(p.indexOf('function Pending-Adapter'),p.indexOf('function Probe'));
+ assert.match(pending,/\$j.ip -ne \$expectedIp/);assert.match(pending,/\$j.guid -ne \$env:SSHUB_GUID/);
+ assert.match(pending,/Check-Overlap \$i/);assert.match(pending,/Static-Unchanged/);
+ assert.doesNotMatch(pending,/Set-Address|Add-TestAddress|Remove-TestAddress|Write-Journal|Get-PeerMac/);
+ const hold=p.slice(p.indexOf("'stock_handoff' {"),p.indexOf("'failsafe_apply' {"));
+ assert.match(hold,/Pending-Adapter \| Out-Null/);assert.match(hold,/\$peerMac = Probe/);
+ assert.doesNotMatch(hold,/Set-Address|Restore|Apply|Write-Journal/);
+});

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.17
+
+### Fixed
+- Keep the journaled Windows Ethernet connection available during AX3000SM manufacturer firmware verification, including the normal reboot persistence check. Restore the original settings after confirmation.
+- Verify SmartSafeHub boot on a separate temporary LAN transaction if the restored Windows network cannot reach the router directly.
+
+### Tests
+- Cover Windows pending connection ownership, read-only verification, restoration and platform-specific post-transfer guards.
+
 ## 1.0.16
 
 ### Improved

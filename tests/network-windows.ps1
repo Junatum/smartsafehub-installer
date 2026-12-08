@@ -21,7 +21,8 @@ function Assert-Throws([scriptblock]$f,$expected) {
 function Admin { return $script:admin }
 function Resolve-Adapter($id,$mac) {
     if ($script:missing) { throw 'ADAPTER_MISSING' }
-    return [pscustomobject]@{ifIndex=4; Status='Up'; InterfaceGuid=$env:SSHUB_GUID; MacAddress=$env:SSHUB_MAC}
+    $index=if ($script:wrongIndex) {8} else {4}
+    return [pscustomobject]@{ifIndex=$index; Status='Up'; InterfaceGuid=$env:SSHUB_GUID; MacAddress=$env:SSHUB_MAC}
 }
 function Snapshot($i) {
     if ($script:mode -eq 'boot') {
@@ -43,10 +44,12 @@ function Snapshot($i) {
         $dns=if ($script:dnsChanged) {@('8.8.8.8','1.1.1.1')} else {@('1.1.1.1','8.8.8.8')}
         if ($script:noGateway) { $routes=@(); $dns=@() }
         $savedDhcp=if ($script:mixed) {'Enabled'} else {'Disabled'}
-        return @{dhcp='Disabled';persistentDhcp=$savedDhcp;addresses=$addresses;persistentAddresses=@($saved | ForEach-Object {$_.ip});persistentAddressRecords=$saved;routes=$routes;persistentRoutes=$routes;persistentRouteCount=$routes.Count;dns=@($dns)}
+        $savedRoutes=@($routes)
+        if ($script:alias -and $script:probeRoute) { $routes+=@{destination=($peerIp -replace '\.1$','.0/24');nextHop='0.0.0.0';protocol='Local';metric=256} }
+        return @{dhcp='Disabled';persistentDhcp=$savedDhcp;addresses=$addresses;persistentAddresses=@($saved | ForEach-Object {$_.ip});persistentAddressRecords=$saved;routes=$routes;persistentRoutes=$savedRoutes;persistentRouteCount=$savedRoutes.Count;dns=@($dns)}
     }
     $addresses=@(); $routes=@()
-    if ($script:mode -eq 'static') { $addresses=@(@{ip=$ip;prefix=24;origin='Manual';state='Preferred'}); if ($script:probeRoute) { $routes=@(@{destination='192.168.0.0/24';nextHop='0.0.0.0';protocol='Local';metric=256}) } }
+    if ($script:mode -eq 'static') { $addresses=@(@{ip=$ip;prefix=24;origin='Manual';state='Preferred'}); if ($script:probeRoute) { $routes=@(@{destination=($peerIp -replace '\.1$','.0/24');nextHop='0.0.0.0';protocol='Local';metric=256}) } }
     if ($script:mode -eq 'custom') { $addresses=@(@{ip='10.0.0.2';prefix=24;origin='Manual';state='Preferred'}) }
     $dhcp=if ($script:mode -eq 'dhcp') {'Enabled'} else {'Disabled'}
     return @{dhcp=$dhcp;persistentDhcp='Enabled';addresses=$addresses;persistentAddresses=@();routes=$routes;persistentRouteCount=0;dns=@('1.1.1.1')}
@@ -86,7 +89,7 @@ function Reset-Case {
     if (Test-Path -LiteralPath $journal) { Remove-Item -LiteralPath $journal -Force }
     $script:admin=$true; $script:missing=$false; $script:mode='dhcp'; $script:conflict=$false; $script:applyFail=$false; $script:restoreFail=$false; $script:writes=0
     $script:conflictPrefix='192.168.0.0/24'
-    $script:wrongBootNic=$false; $script:wrongBootRoute=$false; $script:bootSource=$null; $script:peerIp='192.168.0.1'
+    $script:wrongIndex=$false; $script:wrongBootNic=$false; $script:wrongBootRoute=$false; $script:bootSource=$null; $script:peerIp='192.168.0.1'
     $script:probeRoute=$false; $script:peerAvailable=$false; $script:peerReachable=$false; $script:ip='192.168.0.100'
     $script:alias=$false; $script:aliasChanged=$false; $script:manualChange=$false; $script:specialRoute=$false; $script:mixed=$false; $script:dnsChanged=$false; $script:existingTarget=$false; $script:dadFail=$false; $script:noGateway=$false
 }
@@ -140,5 +143,28 @@ try {
     $script:peerAvailable=$false; Assert ($null -eq (Boot-Candidate)) 'boot without ARP response'; $script:peerAvailable=$true
     $script:peerReachable=$false; Assert ($null -eq (Boot-Candidate)) 'boot without reachable neighbor'
     Reset-Case; Apply; Assert-Throws {Boot-Candidate} 'PENDING_RESTORE'; Restore
+    # Post-ACK stock handoff is local validation only: no live peer is required.
+    Reset-Case; Apply; $script:probeRoute=$true
+    $before=Get-Content -LiteralPath $journal -Raw
+    Assert ((Pending-Adapter) -eq 4) 'stock handoff without peer'
+    Assert ($script:writes -eq 1 -and (Get-Content -LiteralPath $journal -Raw) -ceq $before) 'stock handoff retains exact journal'
+    Assert ($null -eq (Probe)) 'OEM can still be booting'
+    $script:peerAvailable=$true; $script:peerReachable=$true
+    Assert ((Probe) -eq '02-22-33-44-55-66') 'OEM direct LAN check after handoff'
+    $script:wrongIndex=$true; Assert-Throws {Pending-Adapter} 'ADAPTER_CHANGED'; $script:wrongIndex=$false
+    $script:conflict=$true; Assert-Throws {Pending-Adapter} 'SUBNET_CONFLICT'; $script:conflict=$false
+    Assert ($script:writes -eq 1 -and (Test-Path $journal)) 'failed check preserves journal'
+    Restore; Assert ($script:writes -eq 2 -and !(Test-Path $journal)) 'restore after OEM persistence check'
+    # The .1 boot check is a distinct transaction after the .0 journal is closed.
+    foreach ($initial in @('dhcp','fixed')) {
+        Reset-Case; $script:mode=$initial; Apply; Restore
+        $script:ip='192.168.1.100'; $script:peerIp='192.168.1.1'; Apply; $script:probeRoute=$true
+        Assert ((Read-Journal).ip -eq '192.168.1.100') 'boot check uses separate .1 journal'
+        $script:peerAvailable=$true; $script:peerReachable=$true
+        Assert ((Probe) -eq '02-22-33-44-55-66') 'boot check uses selected .1 route'
+        $script:ip='192.168.0.100'; $script:peerIp='192.168.0.1'
+        Assert-Throws {Pending-Adapter} 'CONFIG_CHANGED'
+        Restore; Assert ($script:mode -eq $initial -and !$script:alias -and $script:writes -eq 4 -and !(Test-Path $journal)) 'restore original configuration after boot check'
+    }
     Write-Output 'Windows network mocked transaction and discovery tests passed.'
 } finally { Remove-Item -LiteralPath $dir -Recurse -Force }

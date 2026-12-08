@@ -35,9 +35,10 @@ test('AX3000SM 전송에도 모델, 펌웨어, 연결 및 명시적 동의가 �
  assert.match(read('src/main.tsx'),/공유기 하단 모델명이 선택한 모델과 일치하며 펌웨어 설치 위험을 이해하고 동의합니다/);
 });
 test('discovery is ARP candidate only; validates journal, adapter, source and route before lookup',()=>{
- const p=read('src-tauri/src/windows/network.ps1');const probe=p.slice(p.indexOf('function Probe {'),p.indexOf('try {\n    [IO.Directory]'));
+ const p=read('src-tauri/src/windows/network.ps1');const probe=p.slice(p.indexOf('function Pending-Adapter {'),p.indexOf('try {\n    [IO.Directory]'));
  assert.ok(probe.indexOf('Read-Journal')<probe.indexOf('Get-PeerMac $i'));
  assert.ok(probe.indexOf('Check-Overlap $i')<probe.indexOf('Get-PeerMac $i'));
+ assert.match(probe,/function Probe \{\s*\$i = Pending-Adapter\s*\$mac = Get-PeerMac \$i/);
  assert.match(probe,/\$j\.model -ne \$env:SSHUB_MODEL/);assert.match(probe,/\$_.state -eq 'Preferred'/);
  assert.match(probe,/Get-NetNeighbor -InterfaceIndex \$i/);assert.match(probe,/\$_.State -eq 'Reachable'/);
  assert.match(p,/\$j.ip -notin @\('192.168.1.2','192.168.0.100','192.168.1.100'\)/);

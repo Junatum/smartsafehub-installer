@@ -221,7 +221,7 @@ public static class SshubArp {
     if ([SshubArp]::SendARP($dest,$src,$buf,[ref]$len) -ne 0 -or $len -ne 6) { return $null }
     return (($buf | ForEach-Object { $_.ToString('X2') }) -join '-')
 }
-function Probe {
+function Pending-Adapter {
     Require-Admin
     if (!(Test-Path -LiteralPath $journal)) { throw 'PENDING_REQUIRED' }
     $expectedIp = $ip
@@ -238,9 +238,13 @@ function Probe {
     Check-Overlap $i
     # Reject custom more-specific routes even on the selected interface.
     if (@($s.routes | Where-Object { $_.destination -eq ($peerIp -replace '\.1$','.0/24') -and $_.nextHop -eq '0.0.0.0' -and $_.protocol -eq 'Local' }).Count -ne 1) { throw 'CONFIG_CHANGED' }
+    return $i
+}
+function Probe {
+    $i = Pending-Adapter
     $mac = Get-PeerMac $i
     if (!$mac) { return $null }
-    if ($mac -notmatch '^([0-9A-F]{2}-){5}[0-9A-F]{2}$' -or $mac -eq '00-00-00-00-00-00' -or $mac -eq $j.mac -or ([Convert]::ToInt32($mac.Substring(0,2),16) -band 1)) { throw 'BAD_PEER' }
+    if ($mac -notmatch '^([0-9A-F]{2}-){5}[0-9A-F]{2}$' -or $mac -eq '00-00-00-00-00-00' -or $mac -eq $env:SSHUB_MAC -or ([Convert]::ToInt32($mac.Substring(0,2),16) -band 1)) { throw 'BAD_PEER' }
     $n = @(Get-NetNeighbor -InterfaceIndex $i -AddressFamily IPv4 -IPAddress $peerIp -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Reachable' -and $_.LinkLayerAddress -eq $mac })
     if ($n.Count -eq 1) { return $mac }
     return $null
@@ -283,6 +287,17 @@ try {
         'probe' { $peerMac = Probe }
         'boot' { $peerMac = Boot-Candidate }
         'stock_boot' { if ($env:SSHUB_MODEL -ne 'iptime-ax3000sm') { throw 'BAD_MODEL' }; $peerMac = Boot-Candidate $true }
+        'stock_handoff' {
+            if ($env:SSHUB_MODEL -ne 'iptime-ax3000sm') { throw 'BAD_MODEL' }
+            # Keep only the exact existing recovery transaction. No network write,
+            # no peer requirement while the new firmware is starting.
+            Pending-Adapter | Out-Null
+        }
+        'stock_pending' {
+            if ($env:SSHUB_MODEL -ne 'iptime-ax3000sm') { throw 'BAD_MODEL' }
+            $peerMac = Probe
+            if ($peerMac) { $bootSource = $ip }
+        }
         'failsafe_apply' {
             if ($env:SSHUB_MODEL -ne 'iptime-ax3000sm') { throw 'BAD_MODEL' }
             $ip = '192.168.1.100'; $peerIp = '192.168.1.1'; Apply
