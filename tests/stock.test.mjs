@@ -36,7 +36,7 @@ test('OEM workflow uses native local selection and separate cache/transfer, no H
  const ui=read('src/main.tsx'), main=read('src-tauri/src/main.rs'), fw=read('src-tauri/src/firmware.rs'), boot=read('src-tauri/src/boot.rs');
  assert.match(ui,/invoke<FirmwareInfo\|null>\('stock_prepare',\{code:state.device,confirmed:state.consent\}\)/);assert.match(ui,/if\(stock\)return;\s*autoPrepareFirmware/);
  assert.match(ui,/<p class="error" role="alert"><strong>경고: 잘못된 펌웨어를 설치하면 공유기가 영구적으로 고장날 수 있습니다\.<\/strong><\/p>/);
- assert.doesNotMatch(main,/InvokeBody::Raw\(bytes\)/);assert.match(main,/recovery::transfer_stock\(&request.model,stock,progress,&mut stats,\|socket\|session\.configure_transfer_socket\(socket\)\)/);
+ assert.doesNotMatch(main,/InvokeBody::Raw\(bytes\)/);assert.match(main,/recovery::transfer_stock\(&request.model,stock,progress,&mut stats,&mut setup\)/);
  assert.match(fw,/Mutex<Option<StockCache>>/);assert.match(fw,/image: installer_engine::stock::LocalStock/);
  const complete=boot.slice(boot.indexOf('pub fn complete_stock'),boot.indexOf('fn retained_identity'));
  assert.match(complete,/settle\("settling"/);assert.match(complete,/session\.restore\(\)/);assert.doesNotMatch(complete,/boot::probe|remember\(/);

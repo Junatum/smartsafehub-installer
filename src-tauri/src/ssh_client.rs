@@ -55,6 +55,9 @@ impl Drop for Workspace {
 }
 
 #[cfg(windows)]
+pub(crate) fn windows_system_dir()->Result<PathBuf,String>{windows::system_dir()}
+
+#[cfg(windows)]
 pub fn notices()->String {windows::notices()}
 #[cfg(not(windows))]
 pub fn notices()->String {String::new()}

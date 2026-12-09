@@ -19,6 +19,8 @@ impl Request {
     pub(crate) fn matches_adapter(&self, index: u32, guid: &str, mac: &str) -> bool {
         self.index == index && self.guid.eq_ignore_ascii_case(guid) && self.mac.eq_ignore_ascii_case(mac)
     }
+    #[cfg(windows)]
+    pub(crate) fn firewall_identity(&self)->(u32,&str,&str){(self.index,&self.guid,&self.mac)}
     pub(crate) fn valid(&self) -> bool {
         let guid = self.guid.as_bytes();
         let mac = self.mac.as_bytes();
@@ -30,9 +32,24 @@ impl Request {
 fn serialized(op: &str, req: Option<&Request>) -> Result<Status,String> {
     let _guard = OPERATION.lock().map_err(|_| "네트워크 작업 잠금 오류".to_string())?;
     if op == "apply" && CLOSING.load(Ordering::SeqCst) { return Err("프로그램 종료 중입니다.".into()); }
+    #[cfg(windows)]
+    if op=="apply" {crate::firewall::ensure_clean()?;}
+    #[cfg(windows)]
+    if op=="status" {let _=crate::firewall::ensure_clean();}
     let result = backend(op,req);
-    if result.is_ok() && matches!(op,"apply"|"restore") {
-        *ACTIVE.lock().map_err(|_| "설치 세션 잠금 오류".to_string())? = if op == "apply" { req.cloned() } else { None };
+    // A successful native restoration revokes the old transfer authorization even
+    // if the independent firewall cleanup below fails.
+    if result.as_ref().is_ok_and(|s|op=="restore"&&!s.pending) {
+        *ACTIVE.lock().map_err(|_| "설치 세션 잠금 오류".to_string())?=None;
+    }
+    #[cfg(windows)]
+    let result = if op=="restore" {
+        // Restore network even if firewall cleanup fails, and vice versa.
+        let cleanup=crate::firewall::ensure_clean();
+        result.and_then(|s|cleanup.map(|_|s))
+    } else if op=="status" {result.map(|mut s|{s.pending|=crate::firewall::pending();s})} else {result};
+    if result.is_ok() && op=="apply" {
+        *ACTIVE.lock().map_err(|_| "설치 세션 잠금 오류".to_string())? = req.cloned();
     }
     result
 }
@@ -173,6 +190,8 @@ fn with_failsafe_inner<T>(req:&Request, work:impl FnOnce(&FailsafeSession)->Resu
     if !req.valid() || req.model!=crate::oem_recovery::MODEL {return Err("지원하지 않는 복원 모델 또는 어댑터입니다.".into());}
     let _guard=OPERATION.try_lock().map_err(|_|"다른 네트워크 작업이 진행 중입니다.")?;
     if CLOSING.load(Ordering::SeqCst) {return Err("프로그램 종료 중입니다.".into());}
+    #[cfg(windows)]
+    crate::firewall::ensure_clean()?;
     if backend("status",None)?.pending {return Err("이전 네트워크 설정을 먼저 복원하세요.".into());}
     backend("failsafe_apply",Some(req))?;
     // A failed peer check or SSH command restores only this transaction.
@@ -228,6 +247,12 @@ fn failure_restore_message(error: String, restore: impl FnOnce()->Result<(),Stri
 /// Only constructed within with_recovery, so callers cannot restore or probe outside the lock.
 pub struct RecoverySession<'a> { request: &'a Request }
 impl RecoverySession<'_> {
+    #[cfg(windows)]
+    pub fn revalidate_transfer_peer(&self,expected_mac:&str)->std::io::Result<()> {
+        let status=probe_recovery(self.request,true).map_err(std::io::Error::other)?;
+        if !recovery_peer_matches(&status,expected_mac){return Err(std::io::Error::other("recovery peer changed"));}
+        Ok(())
+    }
     pub fn configure_transfer_socket(&self,socket:&std::net::UdpSocket)->std::io::Result<()> {
         #[cfg(target_os="macos")]
         {
@@ -258,9 +283,14 @@ impl RecoverySession<'_> {
         Ok(())
     }
     pub fn restore(&self) -> Result<(),String> {
-        let result = backend("restore",None)?;
+        let result = backend("restore",None);
+        #[cfg(windows)]
+        let cleanup=crate::firewall::ensure_clean();
+        let result=result?;
         if result.pending { return Err("복구 기록이 남아 있습니다.".into()); }
         *ACTIVE.lock().map_err(|_| "설치 세션 잠금 오류".to_string())? = None;
+        #[cfg(windows)]
+        cleanup?;
         Ok(())
     }
     pub fn prepare_boot_access(&self)->Result<bool,String>{
@@ -296,6 +326,8 @@ impl RecoverySession<'_> {
     pub fn handoff_stock(&self)->Result<bool,String>{
         #[cfg(any(target_os="macos",target_os="windows"))]
         if self.request.model==crate::oem_recovery::MODEL {
+            #[cfg(windows)]
+            crate::firewall::ensure_clean()?;
             backend("stock_handoff",Some(self.request))?;
             *ACTIVE.lock().map_err(|_|"설치 세션 잠금 오류")?=None;
             return Ok(true);
@@ -398,6 +430,8 @@ pub fn close() -> Result<(),String> {
         else if s.pending && cfg!(any(target_os = "macos", target_os = "linux")) { Err("복구 기록이 남아 있습니다. 인증 도구를 확인하고 복원하세요.".into()) }
         else { Ok(()) }
     });
+    #[cfg(windows)]
+    let result={let cleanup=crate::firewall::ensure_clean();result.and(cleanup)};
     if result.is_err() { CLOSING.store(false,Ordering::SeqCst); }
     result
 }

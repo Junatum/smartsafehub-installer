@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.20
+
+### Added
+- Automatically permit Windows TFTP replies only on the selected Ethernet adapter, exact local UDP port, recovery addresses and running executable. Remove the temporary rule at transfer completion or failure; clean up orphaned installer rules on the next launch.
+
+### Fixed
+- Keep the Windows DHCP ActiveStore-only and finite default-route compatibility fixes, native link detection and interface-bound TFTP from the 1.0.19 development fixes.
+- Reuse the TFTP DATA packet buffer without changing block size, retry bounds or verification.
+
+### Tests
+- Add isolated firewall rule scope and cleanup fixtures, and a Windows hardware acceptance checklist covering standalone SSH, fixed IP restoration and recovery timing.
+
 ## 1.0.19
 
 ### Added

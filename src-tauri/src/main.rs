@@ -8,6 +8,8 @@ mod oem_recovery;
 mod failsafe_hint;
 mod recovery_pilot;
 mod ssh_client;
+#[cfg(windows)]
+mod firewall;
 #[cfg(target_os = "macos")]
 mod mac_pilot_auth;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -218,12 +220,41 @@ async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, exp
             }
         };
         let mut stats=installer_engine::tftp::TransferStats::default();
+        #[cfg(windows)]
+        let mut permit=None;
+        #[cfg(windows)]
+        let mut firewall_failed=false;
+        #[cfg(windows)]
+        let mut post_rule_check_failed=false;
+        let mut setup=|socket:&std::net::UdpSocket|{
+            session.configure_transfer_socket(socket)?;
+            #[cfg(windows)]
+            {
+                match firewall::Permit::open(&request,socket) {
+                    Ok(p)=>{permit=Some(p);let _=app.emit("firewall-status","win_firewall_ready");},
+                    Err(e)=>{firewall_failed=true;let _=app.emit("firewall-status","win_firewall_prepare_failed");return Err(e);}
+                }
+                // Rule creation can take seconds. Recheck the journal, route and
+                // peer before permitting the first WRQ on this same socket.
+                if let Err(e)=session.revalidate_transfer_peer(&expected_mac) {
+                    post_rule_check_failed=true;return Err(e);
+                }
+            }
+            let _=app.emit("transfer-socket-ready",());
+            Ok(())
+        };
         let transfer_result=match (&image,&stock) {
-            (Some(firmware::InstallImage::Hub(image)),None)=>installer_engine::recovery::transfer(&request.model,image,progress,&mut stats,|socket|session.configure_transfer_socket(socket)),
-            (Some(firmware::InstallImage::Local(image)),None)=>installer_engine::recovery::transfer_local_factory(&request.model,image,progress,&mut stats,|socket|session.configure_transfer_socket(socket)),
-            (None,Some(stock))=>installer_engine::recovery::transfer_stock(&request.model,stock,progress,&mut stats,|socket|session.configure_transfer_socket(socket)),
+            (Some(firmware::InstallImage::Hub(image)),None)=>installer_engine::recovery::transfer(&request.model,image,progress,&mut stats,&mut setup),
+            (Some(firmware::InstallImage::Local(image)),None)=>installer_engine::recovery::transfer_local_factory(&request.model,image,progress,&mut stats,&mut setup),
+            (None,Some(stock))=>installer_engine::recovery::transfer_stock(&request.model,stock,progress,&mut stats,&mut setup),
             _=>unreachable!(),
         };
+        drop(setup);
+        #[cfg(windows)]
+        if let Some(permit)=permit {
+            let code=if permit.finish().is_ok(){"win_firewall_clean"}else{"win_firewall_cleanup_failed"};
+            let _=app.emit("firewall-status",code);
+        }
         // Publish exact final counters before the safety wait, even on partial transfer.
         // The failure payload also carries the summary if the WebView misses this event.
         if stats.valid() {
@@ -232,6 +263,17 @@ async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, exp
             tftp_summary=Some(stats);
         }
         if let Err(e) = transfer_result {
+            #[cfg(windows)]
+            if post_rule_check_failed {
+                phase=TransferPhase::Revalidating;
+                return Err("방화벽 설정 후 공유기 연결이 달라졌습니다. 기존 설정을 복원한 뒤 다시 연결하세요.".into());
+            }
+            #[cfg(windows)]
+            if firewall_failed {
+                // Socket setup failed before the first datagram; no firmware was sent.
+                phase=TransferPhase::Preparing;
+                return Err("Windows에서 복구용 통신 허용 규칙을 만들지 못했습니다. 관리자 권한과 방화벽 정책을 확인하세요.".into());
+            }
             // A missing final ACK does not mean the router is not writing flash.
             boot::settle("failure_settling", |stage,remaining| {
                 let _ = app.emit("boot-progress", BootProgress { stage, remaining });

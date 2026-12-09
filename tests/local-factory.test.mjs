@@ -35,7 +35,7 @@ test('local Factory picker does not invoke the Hub or OEM flow, and native sourc
  assert.match(fw,/InstallImage::Local\(image\), true/);
  assert.match(fw,/\*cache=None;\*stock=None;clear_companion\(\)\?;\s*if !firmware::local_factory_metadata/);
  assert.match(main,/restore_stock==Some\(true\) && local_factory==Some\(true\)/);
- assert.match(main,/recovery::transfer_local_factory\(&request.model,image,progress,&mut stats,\|socket\|session\.configure_transfer_socket\(socket\)\)/);
+ assert.match(main,/recovery::transfer_local_factory\(&request.model,image,progress,&mut stats,&mut setup\)/);
  assert.ok(main.indexOf('network::with_recovery')<main.indexOf('firmware::take_for_transfer'));
  assert.match(ui,/WAN을 분리한 상태로 LAN1 직결 및 UART/);
 });

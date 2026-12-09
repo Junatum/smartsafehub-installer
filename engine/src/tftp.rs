@@ -150,10 +150,13 @@ fn upload_inner(local:SocketAddr,remote:SocketAddr,filename:&str,image:&[u8],opt
     let mut wrq = vec![0,2]; wrq.extend(filename.as_bytes()); wrq.extend(b"\0octet\0");
     let peer = exchange(&socket, remote, &wrq, 0, true, opts, deadline, stats)?;
     let mut offset = 0; let mut block = 1u16;
+    let mut data = [0u8; BLOCK+4];
+    data[..2].copy_from_slice(&[0,3]);
     loop {
         let end = (offset + BLOCK).min(image.len());
-        let mut data = vec![0,3]; data.extend(block.to_be_bytes()); data.extend(&image[offset..end]);
-        exchange(&socket, peer, &data, block, false, opts, deadline, stats)?;
+        data[2..4].copy_from_slice(&block.to_be_bytes());
+        data[4..4+end-offset].copy_from_slice(&image[offset..end]);
+        exchange(&socket, peer, &data[..4+end-offset], block, false, opts, deadline, stats)?;
         stats.acknowledged_bytes=end;
         progress(end);
         if end - offset < BLOCK { return Ok(()); }
@@ -191,6 +194,20 @@ mod tests {
         let mut progress = vec![];
         upload_with_socket_setup("127.0.0.1:0".parse().unwrap(),target,"test.bin",&[42;512],opts(),|n| progress.push(n), &mut TransferStats::default(), |socket| {assert!(socket.local_addr()?.ip().is_loopback());Ok(())}).unwrap();
         worker.join().unwrap(); assert_eq!(progress,vec![512,512]);
+    }
+    #[test] fn reused_data_buffer_sends_only_current_payload() {
+        let server=bind();let target=server.local_addr().unwrap();
+        let worker=thread::spawn(move||{
+            let mut buf=[0u8;516];let (_,client)=server.recv_from(&mut buf).unwrap();
+            server.send_to(&[0,4,0,0],client).unwrap();
+            let (n,_)=server.recv_from(&mut buf).unwrap();assert_eq!(n,516);assert_eq!(&buf[..4],&[0,3,0,1]);assert!(buf[4..].iter().all(|b|*b==42));
+            server.send_to(&[0,4,0,1],client).unwrap();
+            let (n,_)=server.recv_from(&mut buf).unwrap();assert_eq!(&buf[..n],&[0,3,0,2,99]);
+            server.send_to(&[0,4,0,2],client).unwrap();
+        });
+        let mut image=vec![42;512];image.push(99);let mut stats=TransferStats::default();
+        upload("127.0.0.1:0".parse().unwrap(),target,"test.bin",&image,opts(),|_|{},&mut stats).unwrap();
+        worker.join().unwrap();assert_eq!(stats.acknowledged_bytes,513);assert!(stats.valid());
     }
     #[test] fn timeout_and_invalid_input() {
         let server = bind(); let target = server.local_addr().unwrap(); let local = "127.0.0.1:0".parse().unwrap();

@@ -74,7 +74,8 @@ test('macOS scoped bootloader route and all TFTP paths require the same interfac
  assert.match(n,/let index:libc::c_uint=self.request.index/);
  assert.match(n,/libc::IP_BOUND_IF/);
  assert.ok(n.indexOf("verify_mac_transfer_interface(self.request)")<n.indexOf("libc::setsockopt"));
- assert.equal((main.match(/\|socket\|session\.configure_transfer_socket\(socket\)/g)||[]).length,3);
+ assert.equal((main.match(/&mut stats,&mut setup\)/g)||[]).length,3);
+ assert.match(main,/let mut setup=\|socket:&std::net::UdpSocket\|\{\s*session\.configure_transfer_socket\(socket\)\?;/);
  assert.equal((r.match(/tftp::upload_with_socket_setup\(/g)||[]).length,3);
  assert.ok(tftp.indexOf('if let Err(e)=setup(&socket)')<tftp.indexOf('let mut wrq = vec![0,2]'));
  assert.match(tftp,/fn socket_setup_failure_sends_no_datagrams/);

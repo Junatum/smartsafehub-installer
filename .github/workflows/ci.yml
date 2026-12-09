@@ -73,6 +73,9 @@ jobs:
       - name: Mock Windows network transactions (no real NIC changes)
         shell: powershell
         run: .\tests\network-windows.ps1
+      - name: Mock temporary TFTP firewall rules (no real firewall changes)
+        shell: powershell
+        run: .\tests\firewall-windows.ps1
 
   native:
     name: Native CI (${{ matrix.os }})

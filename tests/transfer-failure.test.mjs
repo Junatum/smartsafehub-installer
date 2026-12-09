@@ -35,7 +35,7 @@ test('native preflight stays before transfer and raw command details are not exp
 });
 
 
-test('Windows recovery pins the outbound interface before WRQ without altering firewall policy',()=>{
+test('Windows recovery pins the outbound interface before WRQ separately from the scoped firewall worker',()=>{
  const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
  const n=read('src-tauri/src/network.rs'),engine=read('engine/src/tftp.rs'),ui=read('src/main.tsx');
  assert.match(n,/crate::platform::recovery_link\(self.request.index,&self.request.guid,&self.request.mac\)!="up"/);
