@@ -16,7 +16,7 @@ test('UI catalog matches Rust and neither recovery profile is physically verifie
  assert.equal((rust.match(/recovery_verified: false/g)||[]).length,2);
 });
 test('Windows discovery is read-only',()=>{
- const p=read('src-tauri/src/platform.rs');assert.match(p,/Get-NetAdapter -Physical/);assert.doesNotMatch(p,/New-NetIPAddress|Remove-NetIPAddress|Set-NetIPInterface|Set-DnsClientServerAddress/);
+ const p=read('src-tauri/src/platform.rs');const a=read('src-tauri/src/windows/adapters.ps1');assert.match(p,/include_str!\("windows\/adapters.ps1"\)/);assert.match(a,/Get-NetAdapter -ErrorAction Stop/);assert.doesNotMatch(p+a,/New-NetIPAddress|Remove-NetIPAddress|Set-NetIPInterface|Set-DnsClientServerAddress/);
 });
 test('package versions are consistent',()=>{
  const v=JSON.parse(read('package.json')).version;assert.ok(read('src/main.tsx').includes(`INSTALLER · ${v}`));assert.equal(JSON.parse(read('src-tauri/tauri.conf.json')).version,v);assert.ok(read('src/main.tsx').includes(`version:'${v}',platform:'browser'`));

@@ -56,7 +56,24 @@ test('release requests UAC from Windows before startup; debug and other platform
  assert.match(build,/PROFILE.*Ok\("release"\)/);
  assert.match(build,/\.app_manifest\(include_str!\("windows-app-manifest.xml"\)\)/);
  assert.match(build,/else \{\s*tauri_build::build\(\)/);
- assert.match(read('.github/workflows/ci.yml'),/uac-manifest\.ps1 -Executable target\/release\/smartsafehub-installer.exe/);
+ assert.match(read('.github/workflows/ci.yml'),/uac-manifest\.ps1 -Executable target\/x86_64-pc-windows-msvc\/release\/smartsafehub-installer.exe/);
  assert.match(read('tests/uac-manifest.ps1'),/requestedExecutionLevel/);
  assert.match(read('src-tauri/src/windows/network.ps1'),/function Apply \{\s*Require-Admin/);
+});
+
+
+test('Windows discovery and transactions use one numeric, physical adapter inventory',()=>{
+ const p=read('src-tauri/src/windows/adapters.ps1');
+ for(const native of ['src-tauri/src/platform.rs','src-tauri/src/network.rs']) assert.match(read(native),/include_str!\("windows\/adapters\.ps1"\)/);
+ assert.match(p,/Get-NetAdapter -ErrorAction Stop/);
+ assert.match(p,/InterfaceOperationalStatus/);
+ assert.match(p,/MediaConnectState/);
+ assert.match(p,/InterfaceAdminStatus/);
+ assert.match(p,/PnPDeviceID/);
+ assert.match(p,/ConnectorPresent/);
+ assert.match(p,/Virtual/);
+ assert.match(p,/NdisPhysicalMedium/);
+ assert.match(p,/ConvertTo-Json -InputObject \$items/);
+ assert.doesNotMatch(p,/Get-NetConnectionProfile|Test-NetConnection|Get-NetIPAddress|Resolve-DnsName|New-NetIPAddress/);
+ assert.doesNotMatch(read('src-tauri/src/windows/network.ps1'),/function Physical/);
 });

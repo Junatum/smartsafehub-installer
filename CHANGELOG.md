@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.18
+
+### Fixed
+- Detect physical Windows Ethernet, including USB adapters with incomplete hardware flags, using shared numeric adapter properties. Do not require internet or DNS connectivity. Keep identity, route and restoration checks.
+- Align the Windows UAC manifest check and development output paths with the explicit x64 MSVC target.
+
+### Tests
+- Cover localized link status, USB Ethernet, disconnected adapters and rejection of wireless and virtual interfaces.
+
 ## 1.0.17
 
 ### Fixed

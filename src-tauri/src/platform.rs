@@ -13,7 +13,10 @@ pub struct Adapter {
 pub fn list_adapters() -> Result<Vec<Adapter>, String> {
     use std::{os::windows::process::CommandExt, path::PathBuf, process::Command};
     // Fixed, read-only command. No user-controlled shell fragments or elevation.
-    const SCRIPT: &str = r#"$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $items = @(Get-NetAdapter -Physical -ErrorAction Stop | Where-Object { $_.ifType -eq 6 -and $_.HardwareInterface } | ForEach-Object { [pscustomobject]@{ index=[uint32]$_.ifIndex; name=[string]$_.Name; description=[string]$_.InterfaceDescription; status=[string]$_.Status; mac=[string]$_.MacAddress; guid=([guid]$_.InterfaceGuid).ToString('D') } }); ConvertTo-Json -InputObject $items -Compress"#;
+    const SCRIPT: &str = concat!(
+        "$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false);\n",
+        include_str!("windows/adapters.ps1"), "\nAdapter-Json\n"
+    );
     let root = std::env::var_os("SystemRoot").ok_or("Windows 경로를 확인할 수 없습니다.")?;
     let exe = PathBuf::from(root.as_os_str()).join("System32/WindowsPowerShell/v1.0/powershell.exe");
     let output = Command::new(exe).args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", SCRIPT]).env("PSModulePath", PathBuf::from(root.as_os_str()).join("System32/WindowsPowerShell/v1.0/Modules")).creation_flags(0x08000000).output().map_err(|_| "Windows 네트워크 조회를 시작할 수 없습니다.".to_string())?;

@@ -404,7 +404,7 @@ fn backend(op: &str, req: Option<&Request>) -> Result<Status,String> {
     let root = std::env::var_os("SystemRoot").ok_or("Windows 경로 오류")?;
     let exe = PathBuf::from(root.as_os_str()).join("System32/WindowsPowerShell/v1.0/powershell.exe");
     let mut cmd = Command::new(exe);
-    cmd.args(["-NoLogo","-NoProfile","-NonInteractive","-Command",include_str!("windows/network.ps1")]).env("PSModulePath", PathBuf::from(root.as_os_str()).join("System32/WindowsPowerShell/v1.0/Modules")).creation_flags(0x08000000)
+    cmd.args(["-NoLogo","-NoProfile","-NonInteractive","-Command",concat!(include_str!("windows/adapters.ps1"), "\n", include_str!("windows/network.ps1"))]).env("PSModulePath", PathBuf::from(root.as_os_str()).join("System32/WindowsPowerShell/v1.0/Modules")).creation_flags(0x08000000)
         .env("SSHUB_OPERATION",op).env_remove("SSHUB_MODEL").env_remove("SSHUB_INDEX").env_remove("SSHUB_GUID").env_remove("SSHUB_MAC");
     if let Some(r) = req { cmd.env("SSHUB_MODEL",&r.model).env("SSHUB_INDEX",r.index.to_string()).env("SSHUB_GUID",&r.guid).env("SSHUB_MAC",&r.mac); }
     let out = cmd.output().map_err(|_| "Windows 네트워크 작업을 시작할 수 없습니다.".to_string())?;

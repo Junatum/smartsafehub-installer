@@ -14,7 +14,6 @@ function Admin {
     return $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 function Require-Admin { if (!(Admin)) { throw 'ADMIN_REQUIRED' } }
-function Physical { @(Get-NetAdapter -Physical | Where-Object { $_.ifType -eq 6 -and $_.HardwareInterface }) }
 function Guid-Of($a) { ([guid]$a.InterfaceGuid).ToString('D') }
 function Resolve-Adapter($id, $mac) {
     if ($id -notmatch '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$' -or $mac -notmatch '^([0-9A-Fa-f]{2}-){5}[0-9A-Fa-f]{2}$') { throw 'BAD_IDENTITY' }

@@ -9,7 +9,7 @@ On macOS/Linux, follow [Platforms](PLATFORMS.md). Test network application/resto
 - Deploy the initial-install API introduced in Hub 1.4.213 and verify its response. No separate operational key is required.
 - CI validates builds without uploading executables. Build locally for physical testing.
 - On Windows with Node.js 24.x and Rust stable, run `npm ci`, `npm test`, `cargo test --locked -p installer-engine`, then `npm run build:windows`. The default EXE supports actual transfer.
-- The EXE is an unsigned development build. Record its hash if needed using `Get-FileHash target/release/smartsafehub-installer.exe -Algorithm SHA256`. Do not bypass organizational security policies.
+- The EXE is an unsigned development build. Record its hash if needed using `Get-FileHash target/x86_64-pc-windows-msvc/release/smartsafehub-installer.exe -Algorithm SHA256`. Do not bypass organizational security policies.
 
 ## Installation verification
 

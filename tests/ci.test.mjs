@@ -59,7 +59,7 @@ test('native CI builds the frontend once per job and verifies Windows release UA
  assert.match(native,/if: \$\{\{ matrix\.release \}\}\n        shell: bash\n        env:\n          NPM_BUILD_SCRIPT: \$\{\{ matrix\.script \}\}/);
  assert.match(native,/build:windows\|build:macos\|build:linux\) npm run "\$NPM_BUILD_SCRIPT"/);
  assert.match(native,/esac\n      - run: cargo test --locked -p smartsafehub-installer/);
- assert.match(native,/if: runner\.os == 'Windows' && matrix\.release\n        shell: powershell\n        run: \.\\tests\\uac-manifest\.ps1 -Executable target\/release\/smartsafehub-installer\.exe/);
+ assert.match(native,/if: runner\.os == 'Windows' && matrix\.release\n        shell: powershell\n        run: \.\\tests\\uac-manifest\.ps1 -Executable target\/x86_64-pc-windows-msvc\/release\/smartsafehub-installer\.exe/);
  assert.match(native,/libwebkit2gtk-4\.1-dev/);
 });
 

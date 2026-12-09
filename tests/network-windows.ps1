@@ -1,12 +1,15 @@
 # Windows PowerShell 5.1 parser and mocked transaction tests. Never touches a real NIC.
 $ErrorActionPreference = 'Stop'
-$path = Join-Path $PSScriptRoot '../src-tauri/src/windows/network.ps1'
-$tokens = $null; $errors = $null
-$ast = [System.Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors)
-if ($errors.Count) { throw ($errors | Out-String) }
-# Load function definitions only, not the entrypoint. Replace all OS-facing functions.
-foreach ($fn in $ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst]},$false)) {
-    . ([scriptblock]::Create($fn.Extent.Text))
+# Load the same shared inventory used by both embedded native entrypoints.
+foreach ($relative in @('../src-tauri/src/windows/adapters.ps1','../src-tauri/src/windows/network.ps1')) {
+    $path = Join-Path $PSScriptRoot $relative
+    $tokens = $null; $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors)
+    if ($errors.Count) { throw ($errors | Out-String) }
+    # Load function definitions only, not the entrypoint.
+    foreach ($fn in $ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst]},$false)) {
+        . ([scriptblock]::Create($fn.Extent.Text))
+    }
 }
 $ip='192.168.0.100'; $peerIp='192.168.0.1'; $prefix=24
 $dir=Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('D'))
@@ -18,6 +21,41 @@ function Assert-Throws([scriptblock]$f,$expected) {
     try { & $f } catch { if ($_.Exception.Message -eq $expected) { return }; throw }
     throw "Expected $expected"
 }
+# Discovery uses real shared functions with an isolated mock of Get-NetAdapter.
+# No DNS, DHCP, default route, internet or localized name is needed.
+function Get-NetAdapter { [CmdletBinding()]param() $script:adapterFixtures }
+function Adapter-Fixture($overrides) {
+    $values = @{InterfaceIndex=4; Name='이더넷 2'; InterfaceDescription='Realtek USB FE Family Controller';
+        InterfaceGuid=$env:SSHUB_GUID; MacAddress=$env:SSHUB_MAC; InterfaceType=6;
+        NdisPhysicalMedium=14; HardwareInterface=$true; Virtual=$false; Hidden=$false;
+        ConnectorPresent=$true; PnPDeviceID='USB\VID_0BDA&PID_8152\TEST';
+        InterfaceOperationalStatus=1; InterfaceAdminStatus=1; MediaConnectState=1; Status='연결됨'}
+    foreach ($key in $overrides.Keys) { $values[$key]=$overrides[$key] }
+    [pscustomobject]$values
+}
+$script:adapterFixtures=@()
+Assert ((Adapter-Json) -eq '[]') 'empty inventory is JSON array'
+$script:adapterFixtures=@((Adapter-Fixture @{}))
+$found=@(Physical)
+Assert ($found.Count -eq 1 -and $found[0].Status -eq 'Up' -and $found[0].ifIndex -eq 4) 'numeric link state, localized display'
+Assert ((Adapter-Json).StartsWith('[')) 'single adapter is JSON array'
+Assert ((Resolve-Adapter $env:SSHUB_GUID $env:SSHUB_MAC).ifIndex -eq 4) 'same discovery and transaction identity'
+$script:adapterFixtures=@((Adapter-Fixture @{HardwareInterface=$false;NdisPhysicalMedium=0}))
+Assert (@(Physical).Count -eq 1) 'USB FE driver incomplete hardware flags'
+$script:adapterFixtures=@((Adapter-Fixture @{InterfaceType=$null;NdisPhysicalMedium=14;HardwareInterface=$null}))
+Assert (@(Physical).Count -eq 1) 'USB explicit Ethernet medium without interface type'
+$script:adapterFixtures=@((Adapter-Fixture @{InterfaceType=$null;ifType=6;NdisPhysicalMedium=0;PnPDeviceID='PCI\VEN_1234&DEV_5678\TEST'}))
+Assert (@(Physical).Count -eq 1) 'legacy interface type alias, physical PCI Ethernet'
+foreach ($override in @(@{MediaConnectState=2},@{InterfaceOperationalStatus=2},@{InterfaceAdminStatus=2})) {
+    $script:adapterFixtures=@((Adapter-Fixture $override))
+    Assert (@(Physical)[0].Status -eq 'Down') 'disconnected/disabled link cannot be selected'
+}
+foreach ($override in @(@{Virtual=$true},@{Hidden=$true},@{NdisPhysicalMedium=9},@{NdisPhysicalMedium=10},@{InterfaceType=71},@{HardwareInterface=$false;PnPDeviceID='ROOT\VPN\TEST'},@{HardwareInterface=$false;ConnectorPresent=$false},@{HardwareInterface=$false;Virtual=$null},@{MacAddress='01-11-22-33-44-55'},@{InterfaceGuid='invalid'},@{InterfaceIndex=0})) {
+    $script:adapterFixtures=@((Adapter-Fixture $override))
+    Assert (@(Physical).Count -eq 0) 'unsupported adapter must not enter transaction inventory'
+    Assert-Throws {Resolve-Adapter $env:SSHUB_GUID $env:SSHUB_MAC} 'ADAPTER_MISSING'
+}
+# Existing network transaction mocks below replace only OS-facing functions.
 function Admin { return $script:admin }
 function Resolve-Adapter($id,$mac) {
     if ($script:missing) { throw 'ADAPTER_MISSING' }

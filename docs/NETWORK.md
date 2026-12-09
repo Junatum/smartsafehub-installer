@@ -13,6 +13,16 @@ Development validation on Windows 10/11 x64, not an official end-user release. D
 
 `build.rs` embeds `requireAdministrator` only for Windows Release builds. Debug/Tauri dev uses the default manifest; start manually elevated for network-change tests. Do not use `tauri dev --release` against a development server. The standalone EXE currently elevates the entire GUI. No remote WebView content or arbitrary command IPC; use only system PowerShell module paths. Privilege separation and code signing are separate future work.
 
+## Wired adapter discovery (1.0.18)
+
+Discovery and transaction revalidation use the same read-only inventory. Ethernet interface type and physical medium are checked independently of the Windows network name, DNS, internet connectivity and IPv4 lease. An explicitly non-virtual USB PnP Ethernet device with a physical connector may be accepted even if the driver omits the hardware flag. Wireless, virtual, hidden and explicitly non-Ethernet media remain excluded. Numeric operational/admin/media state takes precedence over localized status; unknown or disconnected links cannot be selected as connected. GUID, MAC and interface index checks remain mandatory.
+
+If discovery still fails, run the following read-only command in Windows PowerShell and inspect the connected USB adapter (redact addresses/identifiers before sharing):
+
+```powershell
+Get-NetAdapter | Format-List Name,InterfaceDescription,InterfaceIndex,InterfaceType,ifType,HardwareInterface,Virtual,Hidden,ConnectorPresent,NdisPhysicalMedium,InterfaceOperationalStatus,InterfaceAdminStatus,MediaConnectState,Status,PnPDeviceID
+```
+
 ## DHCP and static IPv4
 
 | Item | DHCP | Static IPv4 |

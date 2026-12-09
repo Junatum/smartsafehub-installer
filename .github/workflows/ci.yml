@@ -129,4 +129,4 @@ jobs:
       - name: Verify embedded release UAC manifest
         if: runner.os == 'Windows' && matrix.release
         shell: powershell
-        run: .\tests\uac-manifest.ps1 -Executable target/release/smartsafehub-installer.exe
+        run: .\tests\uac-manifest.ps1 -Executable target/x86_64-pc-windows-msvc/release/smartsafehub-installer.exe

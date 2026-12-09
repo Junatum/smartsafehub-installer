@@ -2,7 +2,7 @@
 
 SmartSafeHub Installer is a desktop utility for installing SmartSafeHub firmware on supported routers. It uses Tauri 2, Rust, Preact, TypeScript and Vite, with a Korean-language installation wizard.
 
-**Version 1.0.17 — Developer Preview.** The version number identifies the software, not completion of hardware validation or an official end-user binary release. Both recovery profiles remain unverified. The installer can change host networking and flash real router firmware. Test only with spare, isolated equipment and an available OEM recovery method.
+**Version 1.0.18 — Developer Preview.** The version number identifies the software, not completion of hardware validation or an official end-user binary release. Both recovery profiles remain unverified. The installer can change host networking and flash real router firmware. Test only with spare, isolated equipment and an available OEM recovery method.
 
 A successful AX3000SM installation and RESET timer operation on macOS were reported during pre-public development on November 29, 2026. Repeated installation, failure recovery and other platform combinations still require validation.
 
@@ -46,7 +46,8 @@ Open http://127.0.0.1:1420 for browser simulation. Use `npm run tauri dev` for n
 
 | Platform | Command | Output |
 | --- | --- | --- |
-| Windows | `npm run build:windows` | `target/release/smartsafehub-installer.exe` |
+| Windows | `npm run build:windows` | `target/x86_64-pc-windows-msvc/release/smartsafehub-installer.exe` |
+| Windows x64 (macOS cross build) | `npm run build:windows:cross` | `target/x86_64-pc-windows-msvc/release/smartsafehub-installer.exe` |
 | macOS | `npm run build:macos` | `target/release/smartsafehub-installer` |
 | Linux | `npm run build:linux` | `target/release/smartsafehub-installer` |
 
