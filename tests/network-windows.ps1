@@ -8,7 +8,10 @@ foreach ($relative in @('../src-tauri/src/windows/adapters.ps1','../src-tauri/sr
     if ($errors.Count) { throw ($errors | Out-String) }
     # Load function definitions only, not the entrypoint.
     foreach ($fn in $ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst]},$false)) {
-        . ([scriptblock]::Create($fn.Extent.Text))
+        # Bind the complete definition (including parameters) to this script's
+        # scope. Do not depend on the scope of a dynamically created block.
+        $definition = $fn.Extent.Text -replace '^function\s+', 'function script:'
+        . ([scriptblock]::Create($definition))
     }
 }
 $ip='192.168.0.100'; $peerIp='192.168.0.1'; $prefix=24
@@ -23,7 +26,7 @@ function Assert-Throws([scriptblock]$f,$expected) {
 }
 # Discovery uses real shared functions with an isolated mock of Get-NetAdapter.
 # No DNS, DHCP, default route, internet or localized name is needed.
-function Get-NetAdapter { [CmdletBinding()]param() $script:adapterFixtures }
+function script:Get-NetAdapter { [CmdletBinding()]param() $script:adapterFixtures }
 function Adapter-Fixture($overrides) {
     $values = @{InterfaceIndex=4; Name='이더넷 2'; InterfaceDescription='Realtek USB FE Family Controller';
         InterfaceGuid=$env:SSHUB_GUID; MacAddress=$env:SSHUB_MAC; InterfaceType=6;
@@ -58,36 +61,71 @@ foreach ($override in @(@{Virtual=$true},@{Hidden=$true},@{NdisPhysicalMedium=9}
 # Exercise the real Snapshot against NetTCPIP-shaped errors. A normal DHCP
 # interface can have no saved IPv4 addresses or routes. Never ignore access or
 # provider failures, even when the query would otherwise return no rows.
-function Get-NetIPInterface {
-    [CmdletBinding()]param($InterfaceIndex,$AddressFamily,$PolicyStore)
-    [pscustomobject]@{Dhcp=$(if ($PolicyStore -eq 'PersistentStore' -and $script:blankSavedDhcp) {$null} elseif ($script:numericEnums) {[uint8]1} else {'Enabled'})}
+# Use a uniquely named fixture with a script-scoped alias so the actual
+# NetTCPIP Get-NetIPInterface function cannot be selected by command discovery.
+function script:Fixture-NetIPInterface {
+    [CmdletBinding()]param([uint32]$InterfaceIndex,[string]$AddressFamily,[string]$PolicyStore)
+    if ($InterfaceIndex -ne 4 -or $AddressFamily -ne 'IPv4' -or $PolicyStore -notin @('ActiveStore','PersistentStore')) { throw 'Unexpected fixture interface query' }
+    if ($script:queryFailure -eq 'interface') { throw 'Synthetic interface provider failure' }
+    $dhcpValue = 'Enabled'
+    if ($script:numericEnums) { $dhcpValue = [uint8]1 }
+    if ($PolicyStore -eq 'PersistentStore' -and $script:blankSavedDhcp) { $dhcpValue = $null }
+    [pscustomobject]@{InterfaceIndex=$InterfaceIndex; Dhcp=$dhcpValue}
 }
-function Get-NetIPAddress {
+Set-Alias -Name Get-NetIPInterface -Value Fixture-NetIPInterface -Scope Script -ErrorAction Stop
+function script:Get-NetIPAddress {
     [CmdletBinding()]param($AddressFamily,$PolicyStore)
     if ($PolicyStore -eq 'PersistentStore') {
-        if ($script:queryFailure -eq 'address') { Write-Error -Message 'private provider detail' -Category PermissionDenied -ErrorId 'ProviderFailed'; return }
-        Write-Error -Message 'localized no matches' -Category ObjectNotFound -ErrorId 'CmdletizationQuery_NotFound_AddressFamily'; return
+        if ($script:queryFailure -eq 'address') { $PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('synthetic provider detail'),'ProviderFailed',[System.Management.Automation.ErrorCategory]::PermissionDenied,$null)); return }
+        $PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('synthetic no matches'),'CmdletizationQuery_NotFound_AddressFamily',[System.Management.Automation.ErrorCategory]::ObjectNotFound,$null)); return
     }
-    if ($script:queryFailure -eq 'active-address') { Write-Error -Message 'no active rows' -Category ObjectNotFound -ErrorId 'CmdletizationQuery_NotFound_AddressFamily'; return }
+    if ($script:queryFailure -eq 'active-address') { $PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('synthetic no active rows'),'CmdletizationQuery_NotFound_AddressFamily',[System.Management.Automation.ErrorCategory]::ObjectNotFound,$null)); return }
     [pscustomobject]@{InterfaceIndex=4;IPAddress='192.168.0.2';PrefixLength=24;PrefixOrigin=$(if ($script:numericEnums) {[uint16]3} else {'Dhcp'});AddressState=$(if ($script:numericEnums) {[uint16]4} else {'Preferred'});SkipAsSource=$false}
 }
-function Get-NetRoute {
+function script:Get-NetRoute {
     [CmdletBinding()]param($AddressFamily,$PolicyStore)
     if ($PolicyStore -eq 'PersistentStore') {
-        if ($script:queryFailure -eq 'route') { Write-Error -Message 'private provider detail' -Category ObjectNotFound -ErrorId 'ProviderFailed'; return }
-        Write-Error -Message 'localized no matches' -Category ObjectNotFound -ErrorId 'CmdletizationQuery_NotFound'; return
+        if ($script:queryFailure -eq 'route') { $PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('synthetic provider detail'),'ProviderFailed',[System.Management.Automation.ErrorCategory]::ObjectNotFound,$null)); return }
+        $PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('synthetic no matches'),'CmdletizationQuery_NotFound',[System.Management.Automation.ErrorCategory]::ObjectNotFound,$null)); return
     }
-    [pscustomobject]@{InterfaceIndex=4;DestinationPrefix='192.168.0.0/24';NextHop='0.0.0.0';Protocol=$(if ($script:numericEnums) {[uint16]2} else {'Local'});RouteMetric=256}
-    [pscustomobject]@{InterfaceIndex=4;DestinationPrefix='0.0.0.0/0';NextHop='192.168.0.1';Protocol=$(if ($script:numericEnums) {[uint16]19} else {'Dhcp'});RouteMetric=0}
+    # Actual Windows Realtek fixture: five local routes and one finite
+    # NetMgmt default. IsStatic is absent, as on the reported system.
+    foreach ($destination in @('255.255.255.255/32','224.0.0.0/4','192.168.0.255/32','192.168.0.2/32','192.168.0.0/24')) {
+        [pscustomobject]@{InterfaceIndex=4;DestinationPrefix=$destination;NextHop='0.0.0.0';Protocol=$(if ($script:numericEnums) {[uint16]2} else {'Local'});RouteMetric=256;TypeOfRoute=3;Publish='No';ValidLifetime=[TimeSpan]::MaxValue}
+    }
+    [pscustomobject]@{InterfaceIndex=4;DestinationPrefix='0.0.0.0/0';NextHop='192.168.0.1';Protocol=$(if ($script:numericEnums) {[uint16]3} else {'NetMgmt'});RouteMetric=0;TypeOfRoute=3;Publish='No';ValidLifetime=[TimeSpan]::FromHours(2)}
 }
-function Get-DnsClientServerAddress {
+function script:Get-DnsClientServerAddress {
     [CmdletBinding()]param($InterfaceIndex,$AddressFamily)
     [pscustomobject]@{ServerAddresses=@('192.168.0.1')}
 }
 $script:queryFailure=''; $script:numericEnums=$false; $script:blankSavedDhcp=$true
-$snapshot=Snapshot 4
+# Verify that every OS query resolves to this fixture before invoking the
+# production snapshot. These tests must not consult a runner's real NIC.
+$interfaceCommand = Get-Command Get-NetIPInterface -ErrorAction Stop
+Assert ($interfaceCommand.CommandType -eq 'Alias' -and $interfaceCommand.Definition -eq 'Fixture-NetIPInterface') 'interface query alias is isolated'
+foreach ($query in @('Fixture-NetIPInterface','Get-NetIPAddress','Get-NetRoute','Get-DnsClientServerAddress','Get-NetAdapter')) {
+    $mockCommand = Get-Command $query -ErrorAction Stop
+    Assert ($mockCommand.CommandType -eq 'Function' -and $mockCommand.ScriptBlock.File -eq $PSCommandPath) "isolated mock: $query"
+}
+# Probe both mock invocations without the production catch, so any parameter
+# binding error appears directly in the CI log.
+$activeFixture = Get-NetIPInterface -InterfaceIndex 4 -AddressFamily IPv4 -PolicyStore ActiveStore -ErrorAction Stop
+$savedFixture = Get-NetIPInterface -InterfaceIndex 4 -AddressFamily IPv4 -PolicyStore PersistentStore -ErrorAction Stop
+Assert ($activeFixture.Dhcp -eq 'Enabled' -and $null -eq $savedFixture.Dhcp) 'fixture interface query returns active and saved rows'
+$Error.Clear()
+try { $snapshot=Snapshot 4 } catch {
+    # Only synthetic fixtures run here. Keep product diagnostics redacted,
+    # but show the original exception(s) in CI rather than just the wrapper.
+    $recent = @($Error | Select-Object -First 5)
+    foreach ($record in $recent) {
+        Write-Host ("Mock snapshot failure: {0} | {1} | {2}" -f $record.FullyQualifiedErrorId,$record.Exception.Message,$record.ScriptStackTrace)
+    }
+    throw
+}
 Assert ($snapshot.dhcp -eq 'Enabled' -and $snapshot.persistentDhcp -eq '' -and $snapshot.addresses.Count -eq 1 -and $snapshot.persistentAddresses.Count -eq 0 -and $snapshot.persistentRouteCount -eq 0) 'empty DHCP persistent store is valid'
 Check-Baseline $snapshot
+Assert ($snapshot.routes.Count -eq 6 -and @($snapshot.routes | Where-Object protocol -eq 'Local').Count -eq 5 -and @($snapshot.routes | Where-Object { $_.protocol -eq 'NetMgmt' -and $_.leasedDefault }).Count -eq 1) 'actual Realtek finite default and five local routes survive snapshot'
 $script:numericEnums=$true; $script:blankSavedDhcp=$false
 $numeric=Snapshot 4
 Check-Baseline $numeric
@@ -111,7 +149,7 @@ foreach ($case in @(
 # A DHCP default route can be reported as NetMgmt, as in Microsoft's
 # Find-NetRoute example. Only a finite computed on-link default qualifies.
 $leaseRoute = @{DestinationPrefix='0.0.0.0/0';NextHop='192.168.0.1';Protocol=3;RouteMetric=0;
-    TypeOfRoute=3;Publish='No';ValidLifetime=[TimeSpan]::FromHours(8);IsStatic=$null}
+    TypeOfRoute=3;Publish='No';ValidLifetime=[TimeSpan]::FromHours(2);IsStatic=$null}
 $candidate=$snapshot.Clone(); $candidate.routes=@((Route-Record ([pscustomobject]$leaseRoute)))
 Check-Baseline $candidate
 Assert ($candidate.routes[0].leasedDefault) 'finite NetMgmt default accepted with DHCP address'
@@ -131,18 +169,19 @@ $candidate=$snapshot.Clone(); $candidate.routes=@((Route-Record ([pscustomobject
 Assert-Throws {Check-Baseline $candidate} 'BASELINE_SAVED_ROUTE'
 $candidate=$snapshot.Clone(); $candidate.routes=@((Route-Record ([pscustomobject]$leaseRoute))); $candidate.addresses=@()
 Assert-Throws {Check-Baseline $candidate} 'BASELINE_ACTIVE_ROUTE'
+$script:queryFailure='interface'; Assert-Throws {Snapshot 4} 'SNAPSHOT_INTERFACE_FAILED'
 $script:queryFailure='address'; Assert-Throws {Snapshot 4} 'SNAPSHOT_ADDRESS_FAILED'
 $script:queryFailure='route'; Assert-Throws {Snapshot 4} 'SNAPSHOT_ROUTE_FAILED'
 $script:queryFailure='active-address'; Assert-Throws {Snapshot 4} 'SNAPSHOT_ADDRESS_FAILED'
 $script:queryFailure=''
 # Existing network transaction mocks below replace only OS-facing functions.
-function Admin { return $script:admin }
-function Resolve-Adapter($id,$mac) {
+function script:Admin { return $script:admin }
+function script:Resolve-Adapter($id,$mac) {
     if ($script:missing) { throw 'ADAPTER_MISSING' }
     $index=if ($script:wrongIndex) {8} else {4}
     return [pscustomobject]@{ifIndex=$index; Status='Up'; InterfaceGuid=$env:SSHUB_GUID; MacAddress=$env:SSHUB_MAC}
 }
-function Snapshot($i) {
+function script:Snapshot($i) {
     if ($script:mode -eq 'boot') {
         return @{addresses=@(@{ip='192.168.1.20';prefix=24;state='Preferred'})}
     }
@@ -179,18 +218,18 @@ function Snapshot($i) {
     $savedRecords=@($saved | Where-Object {$_})
     return @{dhcp=$dhcp;persistentDhcp=$savedDhcp;addresses=$addresses;persistentAddresses=@($savedRecords | ForEach-Object {$_.ip});persistentAddressRecords=$savedRecords;routes=$routes;persistentRouteCount=0;dns=@('1.1.1.1')}
 }
-function Get-NetRoute { [CmdletBinding()]param($AddressFamily,$PolicyStore) if ($script:conflict) { [pscustomobject]@{InterfaceIndex=8;NextHop='0.0.0.0';DestinationPrefix=$script:conflictPrefix} } }
-function Get-NetIPAddress { [CmdletBinding()]param($AddressFamily,$PolicyStore) }
-function Find-NetRoute {
+function script:Get-NetRoute { [CmdletBinding()]param($AddressFamily,$PolicyStore) if ($script:conflict) { [pscustomobject]@{InterfaceIndex=8;NextHop='0.0.0.0';DestinationPrefix=$script:conflictPrefix} } }
+function script:Get-NetIPAddress { [CmdletBinding()]param($AddressFamily,$PolicyStore) }
+function script:Find-NetRoute {
     $index=if ($script:wrongBootNic) {8} else {4}
     $prefix=if ($script:wrongBootRoute) {'0.0.0.0/0'} else {'192.168.1.0/24'}
     [pscustomobject]@{IPAddress='192.168.1.20';InterfaceIndex=$index}
     [pscustomobject]@{DestinationPrefix=$prefix;InterfaceIndex=$index;NextHop='0.0.0.0';Protocol='Local'}
 }
-function Start-Sleep { param($Milliseconds) }
-function Get-PeerMac($i) { Assert ($i -eq 4) 'ARP selected interface'; if ($script:peerAvailable) { '02-22-33-44-55-66' } }
-function Get-NetNeighbor { if ($script:peerReachable) { [pscustomobject]@{State='Reachable';LinkLayerAddress='02-22-33-44-55-66'} } }
-function Set-Address($i,$mode,$store) {
+function script:Start-Sleep { param($Milliseconds) }
+function script:Get-PeerMac($i) { Assert ($i -eq 4) 'ARP selected interface'; if ($script:peerAvailable) { '02-22-33-44-55-66' } }
+function script:Get-NetNeighbor { if ($script:peerReachable) { [pscustomobject]@{State='Reachable';LinkLayerAddress='02-22-33-44-55-66'} } }
+function script:Set-Address($i,$mode,$store) {
     Assert (Test-Path -LiteralPath $journal) 'write-ahead journal exists'
     Assert ($i -eq 4) 'only target interface'
     $script:writes++
@@ -198,13 +237,13 @@ function Set-Address($i,$mode,$store) {
     if ($mode -eq 'static') { $script:mode='static'; if ($script:applyFail) { throw 'NETSH_FAILED' } }
     else { if ($script:restoreFail) { throw 'NETSH_FAILED' }; $script:mode='dhcp' }
 }
-function Add-TestAddress($i) {
+function script:Add-TestAddress($i) {
     Assert (Test-Path -LiteralPath $journal) 'static journal exists before write'
     Assert ($i -eq 4 -and $script:mode -eq 'fixed') 'only target static adapter'
     $script:writes++; $script:alias=$true
     if ($script:applyFail) { throw 'ADD_FAILED' }
 }
-function Remove-TestAddress($i) {
+function script:Remove-TestAddress($i) {
     Assert (Test-Path -LiteralPath $journal) 'static journal exists during restore'
     Assert ($i -eq 4 -and $script:mode -eq 'fixed') 'only target static adapter'
     $script:writes++

@@ -148,3 +148,15 @@ test('Windows DHCP route compatibility is restricted to a single computed finite
  assert.match(pending,/\$_\.protocol -ne 'Local'/);
  assert.doesNotMatch(pending,/Dhcp-RoutesCompatible/);
 });
+
+
+test('Windows PowerShell fixtures isolate interface queries and reproduce the Realtek route table',()=>{
+ const ps=read('tests/network-windows.ps1');
+ assert.match(ps,/function script:Fixture-NetIPInterface/);
+ assert.match(ps,/Set-Alias -Name Get-NetIPInterface -Value Fixture-NetIPInterface -Scope Script/);
+ assert.match(ps,/\$mockCommand\.ScriptBlock\.File -eq \$PSCommandPath/);
+ assert.match(ps,/Mock snapshot failure:/);
+ for(const route of ['255.255.255.255/32','224.0.0.0/4','192.168.0.255/32','192.168.0.2/32','192.168.0.0/24','0.0.0.0/0'])assert.ok(ps.includes(route),route);
+ assert.match(ps,/\[TimeSpan\]::FromHours\(2\)/);
+ assert.match(ps,/actual Realtek finite default and five local routes survive snapshot/);
+});
