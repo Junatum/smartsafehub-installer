@@ -13,7 +13,8 @@
     "tauri": "tauri",
     "test": "node --test tests/*.test.mjs",
     "check": "tsc --noEmit",
-    "build:windows": "tauri build --no-bundle",
+    "build:windows": "tauri build --no-bundle --target x86_64-pc-windows-msvc",
+    "build:windows:cross": "tauri build --no-bundle --runner cargo-xwin --target x86_64-pc-windows-msvc",
     "build:macos": "tauri build --no-bundle",
     "build:linux": "tauri build --no-bundle"
   },
