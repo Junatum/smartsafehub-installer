@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {windowsNetworkFailure,diagnosticCodes} from '../src/diagnostics.ts';
 import {initial, canApplyNetwork, demoDevices, demoAdapters} from '../src/model.ts';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 const s={...initial(),step:3,device:demoDevices[0].code,consent:true,adapter:1,connected:true};
@@ -76,4 +77,26 @@ test('Windows discovery and transactions use one numeric, physical adapter inven
  assert.match(p,/ConvertTo-Json -InputObject \$items/);
  assert.doesNotMatch(p,/Get-NetConnectionProfile|Test-NetConnection|Get-NetIPAddress|Resolve-DnsName|New-NetIPAddress/);
  assert.doesNotMatch(read('src-tauri/src/windows/network.ps1'),/function Physical/);
+});
+
+
+test('Windows network failures export only fixed categories, including the original rollback cause',()=>{
+ const ps=read('src-tauri/src/windows/network.ps1'),native=read('src-tauri/src/network.rs'),report=read('src-tauri/src/diagnostics.rs');
+ assert.match(ps,/CmdletizationQuery_NotFound/);
+ assert.match(ps,/ErrorCategory\]::ObjectNotFound/);
+ assert.match(ps,/cause=\$script:applyFailure/);
+ assert.match(ps,/Read-NetworkRows 'address' 'PersistentStore'/);
+ assert.match(ps,/Read-NetworkRows 'route' 'PersistentStore'/);
+ assert.match(native,/let category = match reason/);
+ assert.match(native,/win_network_netsh/);
+ assert.match(report,/WinNetworkSnapshotAddress/);
+ assert.match(read('src/main.tsx'),/for\(const code of windowsNetworkFailure\(e\)\)record\(code\)/);
+});
+
+test('Windows failure parser rejects arbitrary native text and recognizes only exported codes',()=>{
+ assert.deepEqual(windowsNetworkFailure('[win_network_netsh] restored'),['win_network_netsh']);
+ assert.deepEqual(windowsNetworkFailure('[win_network_verify] error [win_network_rollback]'),['win_network_verify','win_network_rollback']);
+ for(const value of ['raw private error','[win_network_unknown] error','[win_network_rollback]','prefix [win_network_netsh]',null,{code:'win_network_netsh'}])assert.deepEqual(windowsNetworkFailure(value),[]);
+ const native=read('src-tauri/src/diagnostics.rs');
+ for(const code of diagnosticCodes.filter(c=>c.startsWith('win_network_')))assert.ok(native.includes(code.split('_').map(p=>p[0].toUpperCase()+p.slice(1)).join('')),code);
 });

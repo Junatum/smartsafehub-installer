@@ -407,8 +407,8 @@ fn backend(op: &str, req: Option<&Request>) -> Result<Status,String> {
     cmd.args(["-NoLogo","-NoProfile","-NonInteractive","-Command",concat!(include_str!("windows/adapters.ps1"), "\n", include_str!("windows/network.ps1"))]).env("PSModulePath", PathBuf::from(root.as_os_str()).join("System32/WindowsPowerShell/v1.0/Modules")).creation_flags(0x08000000)
         .env("SSHUB_OPERATION",op).env_remove("SSHUB_MODEL").env_remove("SSHUB_INDEX").env_remove("SSHUB_GUID").env_remove("SSHUB_MAC");
     if let Some(r) = req { cmd.env("SSHUB_MODEL",&r.model).env("SSHUB_INDEX",r.index.to_string()).env("SSHUB_GUID",&r.guid).env("SSHUB_MAC",&r.mac); }
-    let out = cmd.output().map_err(|_| "Windows 네트워크 작업을 시작할 수 없습니다.".to_string())?;
-    if !out.status.success() { return Err("Windows 네트워크 작업이 중단되었습니다. 복구 상태를 확인하세요.".into()); }
+    let out = cmd.output().map_err(|_| "[win_network_start] Windows 네트워크 작업을 시작할 수 없습니다.".to_string())?;
+    if !out.status.success() { return Err("[win_network_exit] Windows 네트워크 작업이 중단되었습니다. 복구 상태를 확인하세요.".into()); }
     decode(&out.stdout)
 }
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -422,9 +422,30 @@ fn backend(op: &str, _: Option<&Request>) -> Result<Status,String> {
 }
 #[cfg(any(target_os = "windows",test))]
 fn decode(bytes: &[u8]) -> Result<Status,String> {
-    let v: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| "네트워크 작업 결과를 확인할 수 없습니다. 복구 상태를 다시 확인하세요.".to_string())?;
+    let v: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| "[win_network_response] 네트워크 작업 결과를 확인할 수 없습니다. 복구 상태를 다시 확인하세요.".to_string())?;
     if let Some(code) = v.get("error").and_then(|x| x.as_str()) {
-        return Err(match code {
+        let reason = if matches!(code,"APPLY_ROLLED_BACK"|"ROLLBACK_FAILED") {
+            v.get("cause").and_then(|x|x.as_str()).unwrap_or(code)
+        } else { code };
+        let category = match reason {
+            "ADMIN_REQUIRED" => "win_network_admin",
+            "PENDING_REQUIRED"|"PENDING_RESTORE" => "win_network_pending",
+            "UNSUPPORTED_CONFIG" => "win_network_baseline",
+            "ADDRESS_IN_USE" => "win_network_address_in_use",
+            "SUBNET_CONFLICT" => "win_network_subnet_conflict",
+            "ADAPTER_CHANGED"|"ADAPTER_MISSING"|"BAD_IDENTITY" => "win_network_adapter",
+            "SNAPSHOT_INTERFACE_FAILED" => "win_network_snapshot_interface",
+            "SNAPSHOT_ADDRESS_FAILED" => "win_network_snapshot_address",
+            "SNAPSHOT_ROUTE_FAILED" => "win_network_snapshot_route",
+            "SNAPSHOT_DNS_FAILED" => "win_network_snapshot_dns",
+            "NETSH_FAILED" => "win_network_netsh",
+            "ALIAS_APPLY_FAILED" => "win_network_alias",
+            "APPLY_VERIFY_FAILED" => "win_network_verify",
+            "PERSISTENT_CHANGED" => "win_network_persistent",
+            "CONFIG_CHANGED"|"BAD_JOURNAL" => "win_network_config_changed",
+            _ => "win_network_other",
+        };
+        let message = match code {
             "ADMIN_REQUIRED" => "배포용 EXE를 다시 실행하고 Windows 관리자 권한 요청을 승인해 주세요.",
             "PENDING_REQUIRED" => "설치용 임시 IP를 먼저 적용하세요.",
             "BAD_PEER" => "복구 대상의 네트워크 주소를 확인하지 못했습니다.",
@@ -433,12 +454,23 @@ fn decode(bytes: &[u8]) -> Result<Status,String> {
             "ADDRESS_IN_USE" | "SUBNET_CONFLICT" => "테스트 IP 또는 대역이 이미 사용 중입니다. 다른 네트워크 연결을 확인하세요.",
             "ADAPTER_CHANGED" | "ADAPTER_MISSING" | "BAD_IDENTITY" => "유선 어댑터가 변경되었거나 연결되지 않았습니다. 같은 어댑터를 다시 연결하세요.",
             "CONFIG_CHANGED" | "BAD_JOURNAL" => "기존 설정과 복구 기록이 일치하지 않아 자동 복원을 중단했습니다. 수동 확인이 필요합니다.",
+            "SNAPSHOT_INTERFACE_FAILED" | "SNAPSHOT_ADDRESS_FAILED" | "SNAPSHOT_ROUTE_FAILED" | "SNAPSHOT_DNS_FAILED" => "Windows의 기존 네트워크 설정을 읽지 못했습니다. 안전을 위해 변경을 중단했습니다.",
             "APPLY_ROLLED_BACK" => "임시 IP 적용에 실패하여 기존 네트워크 설정으로 복원했습니다.",
             "ROLLBACK_FAILED" | "RESTORE_VERIFY_FAILED" => "복원을 확인하지 못했습니다. 복구 기록은 유지됩니다. 다시 복원해 주세요.",
             _ => "네트워크 작업에 실패했습니다. 복구 상태를 확인해 주세요.",
-        }.into());
+        };
+        let detail = match category {
+            "win_network_netsh" => " Windows IP 변경 명령 실패.",
+            "win_network_alias" => " 임시 보조 주소 추가 실패.",
+            "win_network_verify" => " 임시 IP 확인 실패.",
+            "win_network_persistent" => " 영구 설정 변경 감지.",
+            _ => "",
+        };
+        // Never forward arbitrary PowerShell text, identifiers, paths or addresses.
+        let rollback = if code == "ROLLBACK_FAILED" { " [win_network_rollback]" } else { "" };
+        return Err(format!("[{category}] {message}{detail}{rollback}"));
     }
-    serde_json::from_value(v).map_err(|_| "네트워크 상태 응답이 올바르지 않습니다.".into())
+    serde_json::from_value(v).map_err(|_| "[win_network_response] 네트워크 상태 응답이 올바르지 않습니다.".into())
 }
 #[cfg(test)]
 mod tests {
@@ -554,6 +586,17 @@ mod tests {
             else {assert!(error.contains("자동 복원했습니다"));}
         }
         assert_eq!(finish_recovery(|| Ok(42), || panic!("success must not notify failure"), || panic!("success must not restore again")),Ok(42));
+    }
+    #[test] fn windows_failure_preserves_only_allowlisted_cause() {
+        let error=decode(br#"{"error":"APPLY_ROLLED_BACK","cause":"NETSH_FAILED"}"#).unwrap_err();
+        assert!(error.starts_with("[win_network_netsh]"));
+        assert!(error.contains("복원했습니다"));
+        let error=decode(br#"{"error":"ROLLBACK_FAILED","cause":"APPLY_VERIFY_FAILED"}"#).unwrap_err();
+        assert!(error.starts_with("[win_network_verify]"));
+        assert!(error.ends_with("[win_network_rollback]"));
+        let error=decode(br#"{"error":"APPLY_ROLLED_BACK","cause":"private 192.168.0.100"}"#).unwrap_err();
+        assert!(error.starts_with("[win_network_other]"));
+        assert!(!error.contains("192.168"));
     }
     #[test] fn decode_fails_closed() {
         assert!(decode(b"{}").is_err()); assert!(decode(b"not json").is_err());

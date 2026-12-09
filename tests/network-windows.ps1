@@ -55,6 +55,42 @@ foreach ($override in @(@{Virtual=$true},@{Hidden=$true},@{NdisPhysicalMedium=9}
     Assert (@(Physical).Count -eq 0) 'unsupported adapter must not enter transaction inventory'
     Assert-Throws {Resolve-Adapter $env:SSHUB_GUID $env:SSHUB_MAC} 'ADAPTER_MISSING'
 }
+# Exercise the real Snapshot against NetTCPIP-shaped errors. A normal DHCP
+# interface can have no saved IPv4 addresses or routes. Never ignore access or
+# provider failures, even when the query would otherwise return no rows.
+function Get-NetIPInterface {
+    [CmdletBinding()]param($InterfaceIndex,$AddressFamily,$PolicyStore)
+    [pscustomobject]@{Dhcp='Enabled'}
+}
+function Get-NetIPAddress {
+    [CmdletBinding()]param($AddressFamily,$PolicyStore)
+    if ($PolicyStore -eq 'PersistentStore') {
+        if ($script:queryFailure -eq 'address') { Write-Error -Message 'private provider detail' -Category PermissionDenied -ErrorId 'ProviderFailed'; return }
+        Write-Error -Message 'localized no matches' -Category ObjectNotFound -ErrorId 'CmdletizationQuery_NotFound_AddressFamily'; return
+    }
+    if ($script:queryFailure -eq 'active-address') { Write-Error -Message 'no active rows' -Category ObjectNotFound -ErrorId 'CmdletizationQuery_NotFound_AddressFamily'; return }
+    [pscustomobject]@{InterfaceIndex=4;IPAddress='192.168.1.20';PrefixLength=24;PrefixOrigin='Dhcp';AddressState='Preferred';SkipAsSource=$false}
+}
+function Get-NetRoute {
+    [CmdletBinding()]param($AddressFamily,$PolicyStore)
+    if ($PolicyStore -eq 'PersistentStore') {
+        if ($script:queryFailure -eq 'route') { Write-Error -Message 'private provider detail' -Category ObjectNotFound -ErrorId 'ProviderFailed'; return }
+        Write-Error -Message 'localized no matches' -Category ObjectNotFound -ErrorId 'CmdletizationQuery_NotFound'; return
+    }
+    [pscustomobject]@{InterfaceIndex=4;DestinationPrefix='192.168.1.0/24';NextHop='0.0.0.0';Protocol='Local';RouteMetric=256}
+}
+function Get-DnsClientServerAddress {
+    [CmdletBinding()]param($InterfaceIndex,$AddressFamily)
+    [pscustomobject]@{ServerAddresses=@()}
+}
+$script:queryFailure=''
+$snapshot=Snapshot 4
+Assert ($snapshot.dhcp -eq 'Enabled' -and $snapshot.persistentDhcp -eq 'Enabled' -and $snapshot.addresses.Count -eq 1 -and $snapshot.persistentAddresses.Count -eq 0 -and $snapshot.persistentRouteCount -eq 0) 'empty DHCP persistent store is valid'
+Check-Baseline $snapshot
+$script:queryFailure='address'; Assert-Throws {Snapshot 4} 'SNAPSHOT_ADDRESS_FAILED'
+$script:queryFailure='route'; Assert-Throws {Snapshot 4} 'SNAPSHOT_ROUTE_FAILED'
+$script:queryFailure='active-address'; Assert-Throws {Snapshot 4} 'SNAPSHOT_ADDRESS_FAILED'
+$script:queryFailure=''
 # Existing network transaction mocks below replace only OS-facing functions.
 function Admin { return $script:admin }
 function Resolve-Adapter($id,$mac) {
@@ -92,8 +128,8 @@ function Snapshot($i) {
     $dhcp=if ($script:mode -eq 'dhcp') {'Enabled'} else {'Disabled'}
     return @{dhcp=$dhcp;persistentDhcp='Enabled';addresses=$addresses;persistentAddresses=@();routes=$routes;persistentRouteCount=0;dns=@('1.1.1.1')}
 }
-function Get-NetRoute { if ($script:conflict) { [pscustomobject]@{InterfaceIndex=8;NextHop='0.0.0.0';DestinationPrefix=$script:conflictPrefix} } }
-function Get-NetIPAddress { }
+function Get-NetRoute { [CmdletBinding()]param($AddressFamily,$PolicyStore) if ($script:conflict) { [pscustomobject]@{InterfaceIndex=8;NextHop='0.0.0.0';DestinationPrefix=$script:conflictPrefix} } }
+function Get-NetIPAddress { [CmdletBinding()]param($AddressFamily,$PolicyStore) }
 function Find-NetRoute {
     $index=if ($script:wrongBootNic) {8} else {4}
     $prefix=if ($script:wrongBootRoute) {'0.0.0.0/0'} else {'192.168.1.0/24'}
@@ -125,6 +161,7 @@ function Remove-TestAddress($i) {
 }
 function Reset-Case {
     if (Test-Path -LiteralPath $journal) { Remove-Item -LiteralPath $journal -Force }
+    $script:applyFailure=$null
     $script:admin=$true; $script:missing=$false; $script:mode='dhcp'; $script:conflict=$false; $script:applyFail=$false; $script:restoreFail=$false; $script:writes=0
     $script:conflictPrefix='192.168.0.0/24'
     $script:wrongIndex=$false; $script:wrongBootNic=$false; $script:wrongBootRoute=$false; $script:bootSource=$null; $script:peerIp='192.168.0.1'
@@ -133,8 +170,8 @@ function Reset-Case {
 }
 try {
     Reset-Case; Apply; Assert ($script:mode -eq 'static') 'apply'; Assert (Test-Path $journal) 'pending'; Assert-Throws {Apply} 'PENDING_RESTORE'; Restore; Assert ($script:mode -eq 'dhcp' -and !(Test-Path $journal)) 'restore'; Restore; Assert ($script:writes -eq 2) 'idempotence'
-    Reset-Case; $script:applyFail=$true; Assert-Throws {Apply} 'APPLY_ROLLED_BACK'; Assert ($script:mode -eq 'dhcp' -and !(Test-Path $journal)) 'rollback'
-    Reset-Case; $script:applyFail=$true; $script:restoreFail=$true; Assert-Throws {Apply} 'ROLLBACK_FAILED'; Assert (Test-Path $journal) 'failed rollback preserves journal'; $script:restoreFail=$false; Restore; Assert (!(Test-Path $journal)) 'retry'
+    Reset-Case; $script:applyFail=$true; Assert-Throws {Apply} 'APPLY_ROLLED_BACK'; Assert ($script:mode -eq 'dhcp' -and !(Test-Path $journal)) 'rollback'; Assert ($script:applyFailure -eq 'NETSH_FAILED') 'rollback retains original failure'
+    Reset-Case; $script:applyFail=$true; $script:restoreFail=$true; Assert-Throws {Apply} 'ROLLBACK_FAILED'; Assert (Test-Path $journal) 'failed rollback preserves journal'; Assert ($script:applyFailure -eq 'NETSH_FAILED') 'failed rollback retains cause'; $script:restoreFail=$false; Restore; Assert (!(Test-Path $journal)) 'retry'
     Reset-Case; Apply; $script:missing=$true; Assert-Throws {Restore} 'ADAPTER_MISSING'; Assert (Test-Path $journal) 'missing adapter preserves journal'; $script:missing=$false; Restore
     Reset-Case; Apply; $script:mode='custom'; Assert-Throws {Restore} 'CONFIG_CHANGED'; Assert ($script:writes -eq 1 -and (Test-Path $journal)) 'manual change preserved'
     Reset-Case; $script:mode='custom'; Assert-Throws {Apply} 'UNSUPPORTED_CONFIG'; Assert ($script:writes -eq 0 -and !(Test-Path $journal)) 'mixed static/DHCP rejected'
@@ -145,7 +182,7 @@ try {
     Assert ((Read-Journal).schema -eq 2) 'static journal schema'
     Assert (Static-Unchanged (Snapshot 4) $before) 'original IPs, gateways, DNS preserved'
     Restore; Assert (!$script:alias -and !(Test-Path $journal) -and (Static-Unchanged (Snapshot 4) $before)) 'static exact restore'; Restore; Assert ($script:writes -eq 2) 'static idempotence'
-    Reset-Case; $script:mode='fixed'; $script:applyFail=$true; Assert-Throws {Apply} 'APPLY_ROLLED_BACK'; Assert (!$script:alias -and !(Test-Path $journal)) 'static partial apply rolled back'
+    Reset-Case; $script:mode='fixed'; $script:applyFail=$true; Assert-Throws {Apply} 'APPLY_ROLLED_BACK'; Assert (!$script:alias -and !(Test-Path $journal)) 'static partial apply rolled back'; Assert ($script:applyFailure -eq 'ALIAS_APPLY_FAILED') 'alias failure category'
     Reset-Case; $script:mode='fixed'; $script:applyFail=$true; $script:restoreFail=$true; Assert-Throws {Apply} 'ROLLBACK_FAILED'; Assert ($script:alias -and (Test-Path $journal)) 'static failed rollback retained'; $script:restoreFail=$false; Restore
     Reset-Case; $script:mode='fixed'; Apply; $script:missing=$true; Assert-Throws {Restore} 'ADAPTER_MISSING'; Assert (Test-Path $journal) 'static unplug retained'; $script:missing=$false; Restore
     Reset-Case; $script:mode='fixed'; Apply; $script:alias=$false; Restore; Assert ($script:writes -eq 1 -and !(Test-Path $journal)) 'reboot removed alias already'
@@ -157,7 +194,7 @@ try {
     Reset-Case; $script:mode='fixed'; $script:admin=$false; Assert-Throws {Apply} 'ADMIN_REQUIRED'; Assert ($script:writes -eq 0) 'static without privilege rejected'
     Reset-Case; $script:mode='fixed'; $script:noGateway=$true; Apply; Restore; Assert ($script:writes -eq 2 -and !(Test-Path $journal)) 'no default route or DNS supported'
     Reset-Case; $script:mode='fixed'; $script:existingTarget=$true; Assert-Throws {Apply} 'ADDRESS_IN_USE'; Assert ($script:writes -eq 0 -and !(Test-Path $journal)) 'existing test address never removed'
-    Reset-Case; $script:mode='fixed'; $script:dadFail=$true; Assert-Throws {Apply} 'APPLY_ROLLED_BACK'; Assert (!$script:alias -and !(Test-Path $journal)) 'duplicate address detection rolled back'
+    Reset-Case; $script:mode='fixed'; $script:dadFail=$true; Assert-Throws {Apply} 'APPLY_ROLLED_BACK'; Assert (!$script:alias -and !(Test-Path $journal)) 'duplicate address detection rolled back'; Assert ($script:applyFailure -eq 'APPLY_VERIFY_FAILED') 'verification failure category'
     Reset-Case; Assert-Throws {Probe} 'PENDING_REQUIRED'
     Reset-Case; Apply; $script:probeRoute=$true; $script:peerAvailable=$true; $script:peerReachable=$true
     Assert ((Probe) -eq '02-22-33-44-55-66') 'reachable peer candidate'; Assert ($script:writes -eq 1) 'probe does not change IP'

@@ -9,6 +9,7 @@ $prefix = 24
 $dir = Join-Path $env:LOCALAPPDATA 'SmartSafeHub\Installer'
 $journal = Join-Path $dir 'network-recovery.json'
 $lock = $null
+$script:applyFailure = $null
 function Admin {
     $p = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
     return $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -23,16 +24,35 @@ function Resolve-Adapter($id, $mac) {
 }
 function Address-Record($a) { @{ip=[string]$a.IPAddress; prefix=[int]$a.PrefixLength; origin=[string]$a.PrefixOrigin; state=[string]$a.AddressState; skip=[bool]$a.SkipAsSource} }
 function Route-Record($r) { @{destination=[string]$r.DestinationPrefix; nextHop=[string]$r.NextHop; protocol=[string]$r.Protocol; metric=[int]$r.RouteMetric} }
+# NetTCPIP CDXML cmdlets can report an empty store as ObjectNotFound,
+# rather than returning an empty collection. Only the specific no-match error
+# from the expected cmdlet is an empty result; provider/access errors fail closed.
+function Read-NetworkRows($kind, $store) {
+    if ($kind -notin @('address','route') -or $store -notin @('ActiveStore','PersistentStore')) { throw 'SNAPSHOT_FAILED' }
+    $command = if ($kind -eq 'address') { 'Get-NetIPAddress' } else { 'Get-NetRoute' }
+    try {
+        $rows = @(& $command -AddressFamily IPv4 -PolicyStore $store -ErrorAction Stop)
+        return $rows
+    } catch {
+        $id = [string]$_.FullyQualifiedErrorId
+        if ($store -eq 'PersistentStore' -and $_.CategoryInfo.Category -eq [System.Management.Automation.ErrorCategory]::ObjectNotFound -and
+            $id -match ('^CmdletizationQuery_NotFound(?:_(?:AddressFamily|PolicyStore))?,' + $command + '$')) { return }
+        throw $(if ($kind -eq 'address') { 'SNAPSHOT_ADDRESS_FAILED' } else { 'SNAPSHOT_ROUTE_FAILED' })
+    }
+}
 function Snapshot($i) {
-    $active = Get-NetIPInterface -InterfaceIndex $i -AddressFamily IPv4 -PolicyStore ActiveStore
-    $persistent = Get-NetIPInterface -InterfaceIndex $i -AddressFamily IPv4 -PolicyStore PersistentStore
+    try {
+        $active = Get-NetIPInterface -InterfaceIndex $i -AddressFamily IPv4 -PolicyStore ActiveStore -ErrorAction Stop
+        $persistent = Get-NetIPInterface -InterfaceIndex $i -AddressFamily IPv4 -PolicyStore PersistentStore -ErrorAction Stop
+    } catch { throw 'SNAPSHOT_INTERFACE_FAILED' }
     if (@($active).Count -ne 1 -or @($persistent).Count -ne 1) { throw 'UNSUPPORTED_CONFIG' }
-    $addresses = @(Get-NetIPAddress -AddressFamily IPv4 -PolicyStore ActiveStore | Where-Object InterfaceIndex -eq $i | ForEach-Object { Address-Record $_ })
-    $savedAddressRecords = @(Get-NetIPAddress -AddressFamily IPv4 -PolicyStore PersistentStore | Where-Object InterfaceIndex -eq $i | ForEach-Object { Address-Record $_ })
+    $addresses = @(Read-NetworkRows 'address' 'ActiveStore' | Where-Object InterfaceIndex -eq $i | ForEach-Object { Address-Record $_ })
+    $savedAddressRecords = @(Read-NetworkRows 'address' 'PersistentStore' | Where-Object InterfaceIndex -eq $i | ForEach-Object { Address-Record $_ })
     $savedAddresses = @($savedAddressRecords | ForEach-Object { $_.ip })
-    $routes = @(Get-NetRoute -AddressFamily IPv4 -PolicyStore ActiveStore | Where-Object InterfaceIndex -eq $i | ForEach-Object { Route-Record $_ })
-    $savedRoutes = @(Get-NetRoute -AddressFamily IPv4 -PolicyStore PersistentStore | Where-Object InterfaceIndex -eq $i | ForEach-Object { Route-Record $_ })
-    $dns = @((Get-DnsClientServerAddress -InterfaceIndex $i -AddressFamily IPv4).ServerAddresses | Where-Object { $_ })
+    $routes = @(Read-NetworkRows 'route' 'ActiveStore' | Where-Object InterfaceIndex -eq $i | ForEach-Object { Route-Record $_ })
+    $savedRoutes = @(Read-NetworkRows 'route' 'PersistentStore' | Where-Object InterfaceIndex -eq $i | ForEach-Object { Route-Record $_ })
+    try { $dns = @((Get-DnsClientServerAddress -InterfaceIndex $i -AddressFamily IPv4 -ErrorAction Stop).ServerAddresses | Where-Object { $_ }) }
+    catch { throw 'SNAPSHOT_DNS_FAILED' }
     return @{dhcp=[string]$active.Dhcp; persistentDhcp=[string]$persistent.Dhcp; addresses=$addresses; persistentAddresses=$savedAddresses; routes=$routes; persistentRouteCount=$savedRoutes.Count; dns=$dns; persistentAddressRecords=$savedAddressRecords; persistentRoutes=$savedRoutes}
 }
 function Check-Baseline($s) {
@@ -109,9 +129,10 @@ function Read-Journal {
 }
 function Set-Address($i, $mode, $store) {
     $exe = Join-Path $env:SystemRoot 'System32\netsh.exe'
-    $args = @('interface','ipv4','set','address',"name=$i","source=$mode","store=$store")
-    if ($mode -eq 'static') { $args += @("address=$ip",'mask=255.255.255.0','gateway=none') }
-    & $exe @args | Out-Null
+    $netshArgs = @('interface','ipv4','set','address',"name=$i","source=$mode")
+    if ($mode -eq 'static') { $netshArgs += @("address=$ip",'mask=255.255.255.0','gateway=none') }
+    $netshArgs += "store=$store"
+    try { & $exe @netshArgs | Out-Null } catch { throw 'NETSH_FAILED' }
     if ($LASTEXITCODE -ne 0) { throw 'NETSH_FAILED' }
 }
 function Restore {
@@ -141,7 +162,7 @@ function Restore {
 }
 function Check-Overlap($i) {
     # Conservative: reject other interfaces with a route overlapping the test /24.
-    foreach ($r in @(Get-NetRoute -AddressFamily IPv4 -PolicyStore ActiveStore | Where-Object { $_.InterfaceIndex -ne $i -and $_.DestinationPrefix -ne '0.0.0.0/0' })) {
+    foreach ($r in @(Read-NetworkRows 'route' 'ActiveStore' | Where-Object { $_.InterfaceIndex -ne $i -and $_.DestinationPrefix -ne '0.0.0.0/0' })) {
         $parts = $r.DestinationPrefix.Split('/')
         $bits = [Math]::Min([int]$parts[1],24)
         $left = [Net.IPAddress]::Parse($parts[0]).GetAddressBytes()
@@ -161,7 +182,7 @@ function Apply {
     $s = Snapshot $i
     $static = $s.dhcp -eq 'Disabled'
     if ($static) { Check-StaticBaseline $s } else { Check-Baseline $s }
-    if (@(Get-NetIPAddress -AddressFamily IPv4 -PolicyStore ActiveStore | Where-Object { $_.IPAddress -eq $ip }).Count -ne 0) { throw 'ADDRESS_IN_USE' }
+    if (@(Read-NetworkRows 'address' 'ActiveStore' | Where-Object { $_.IPAddress -eq $ip }).Count -ne 0) { throw 'ADDRESS_IN_USE' }
     Check-Overlap $i
     $original = $s
     if ($static) {
@@ -171,7 +192,7 @@ function Apply {
     }
     try {
         if ($static) {
-            Add-TestAddress $i
+            try { Add-TestAddress $i } catch { throw 'ALIAS_APPLY_FAILED' }
             $ready = $false
             for ($n=0; $n -lt 20; $n++) {
                 $s = Snapshot $i
@@ -192,6 +213,8 @@ function Apply {
         }
         if (!$ready) { throw 'APPLY_VERIFY_FAILED' }
     } catch {
+        $cause = [string]$_.Exception.Message
+        $script:applyFailure = if ($cause -in @('NETSH_FAILED','APPLY_VERIFY_FAILED','PERSISTENT_CHANGED','CONFIG_CHANGED','SNAPSHOT_FAILED','SNAPSHOT_INTERFACE_FAILED','SNAPSHOT_ADDRESS_FAILED','SNAPSHOT_ROUTE_FAILED','SNAPSHOT_DNS_FAILED','ALIAS_APPLY_FAILED')) { $cause } else { 'NETWORK_OPERATION_FAILED' }
         try { Restore } catch { throw 'ROLLBACK_FAILED' }
         throw 'APPLY_ROLLED_BACK'
     }
@@ -313,5 +336,5 @@ try {
     # Only fixed codes cross IPC; do not expose paths, addresses, or PowerShell internals.
     $code = $_.Exception.Message
     if ($code -notmatch '^[A-Z_]+$') { $code='NETWORK_OPERATION_FAILED' }
-    @{error=$code} | ConvertTo-Json -Compress
+    @{error=$code; cause=$script:applyFailure} | ConvertTo-Json -Compress
 } finally { if ($null -ne $lock) { $lock.Dispose() } }

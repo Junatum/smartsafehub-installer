@@ -8,7 +8,7 @@ import type { Device, Adapter, NetworkStatus, FirmwareInfo, BootReport, LocalFac
 import sm from './assets/iptime-ax3000sm-illustration.png';
 import se from './assets/iptime-ax3000se-illustration.png';
 import './style.css';
-import { addDiagnostic, decodeTransferFailure, decodeProbeFailure, parseTftpSummary, recoveryKeyFailure, recoveryInspectFailure, canResetRecoveryKeyFailure, bootDiagnosticCodes } from './diagnostics.ts';
+import { addDiagnostic, windowsNetworkFailure, decodeTransferFailure, decodeProbeFailure, parseTftpSummary, recoveryKeyFailure, recoveryInspectFailure, canResetRecoveryKeyFailure, bootDiagnosticCodes } from './diagnostics.ts';
 import type { DiagnosticCode, DiagnosticEvent, TftpSummary } from './diagnostics.ts';
 import { RecoveryGuide } from './RecoveryGuide.tsx';
 import { FailsafeGuide } from './FailsafeGuide.tsx';
@@ -130,7 +130,7 @@ function App(){
    if(action==='apply')primeRecoveryAudio();
    record(action==='apply'?'network_apply':'restore_start');setBusy(true);setNetError('');setNetMessage('');setGuideReady(false);setGuideSession(v=>v+1);probeStarted.current=false;setPeer('');setFlashConfirmed(false);setStockDirectBoot(false);setProbeState('idle');
    try{const result=action==='apply'?await invoke<NetworkStatus>('network_apply',{request:{model:state.device,index:selected!.index,guid:selected!.guid,mac:selected!.mac}}):await invoke<NetworkStatus>('network_restore');setNet(result);if(action==='restore'&&result.pending)throw '복구 기록이 남아 있습니다. 기존 PC 설정 복원을 다시 실행해 주세요.';if(action==='restore'&&transferState==='acked')setBootReport(r=>r?{...r,networkRestored:true}:r);if(action==='apply'&&(!result.pending||!result.supported||!result.elevated))throw '임시 네트워크 설정을 확인하지 못했습니다.';record(action==='apply'?'network_applied':'restored');setActive(action==='apply');setPeer('');setFlashConfirmed(false);setNetMessage(action==='apply'?'임시 네트워크 설정을 확인했습니다. 전원 감지를 자동으로 시작합니다.':'기존 네트워크 설정을 복원했습니다. DHCP 연결은 IP 재할당까지 시간이 걸릴 수 있습니다.');}
-   catch(e){record(action==='apply'?'network_failed':'restore_failed');setNetError(String(e));setActive(false);await refreshNetwork();}finally{setBusy(false);}
+   catch(e){record(action==='apply'?'network_failed':'restore_failed');for(const code of windowsNetworkFailure(e))record(code);setNetError(String(e));setActive(false);await refreshNetwork();}finally{setBusy(false);}
  }
  const [bootReport,setBootReport]=useState<BootReport|null>(null),[bootProgress,setBootProgress]=useState({stage:'',remaining:0}),[actualModel,setActualModel]=useState(''),[actualVersion,setActualVersion]=useState(''),[actualBuildId,setActualBuildId]=useState(''),[observed,setObserved]=useState(false),[stockReset,setStockReset]=useState(false),[stockSaved,setStockSaved]=useState(false);
  useEffect(()=>{if(!native)return;const subscription=listen<{stage:string;remaining:number}>('boot-progress',e=>{setBootProgress(e.payload);if(e.payload.stage==='revalidating')record('recovery_revalidate_start');if(e.payload.stage==='transferring')record('transfer_io_start');});return ()=>{void subscription.then(f=>f()).catch(()=>{});};},[]);
