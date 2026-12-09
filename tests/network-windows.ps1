@@ -1,25 +1,47 @@
 # Windows PowerShell 5.1 parser and mocked transaction tests. Never touches a real NIC.
 $ErrorActionPreference = 'Stop'
-# Load the same shared inventory used by both embedded native entrypoints.
-foreach ($relative in @('../src-tauri/src/windows/adapters.ps1','../src-tauri/src/windows/network.ps1')) {
-    $path = Join-Path $PSScriptRoot $relative
-    $tokens = $null; $errors = $null
-    $ast = [System.Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors)
-    if ($errors.Count) { throw ($errors | Out-String) }
-    # Load function definitions only, not the entrypoint.
-    foreach ($fn in $ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst]},$false)) {
-        # Bind the complete definition (including parameters) to this script's
-        # scope. Do not depend on the scope of a dynamically created block.
-        $definition = $fn.Extent.Text -replace '^function\s+', 'function script:'
-        . ([scriptblock]::Create($definition))
-    }
-}
+# Load built-in utility commands first, then prevent automatic import of
+# NetTCPIP/NetAdapter modules from replacing test-local function fixtures.
+Import-Module Microsoft.PowerShell.Management,Microsoft.PowerShell.Utility -ErrorAction Stop
+$PSModuleAutoLoadingPreference = 'None'
 $ip='192.168.0.100'; $peerIp='192.168.0.1'; $prefix=24
 $dir=Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('D'))
 [IO.Directory]::CreateDirectory($dir) | Out-Null
 $journal=Join-Path $dir 'network-recovery.json'
+$definitionsPath=Join-Path $dir 'network-functions.ps1'
+$phase='load production functions'
+try {
+# Dot-source one ordinary script file, so production functions and all mock
+# functions share the same script scope. ScriptBlock.Create per function can
+# introduce a different scope and make a later mock replacement ineffective.
+# Never load the production functions capable of changing a real NIC or ARP
+# entry; the transaction phase supplies its own fixtures for these boundaries.
+$excluded=@('Admin','Set-Address','Add-TestAddress','Remove-TestAddress','Get-PeerMac')
+$definitions=@(foreach ($relative in @('../src-tauri/src/windows/adapters.ps1','../src-tauri/src/windows/network.ps1')) {
+    $path = Join-Path $PSScriptRoot $relative
+    $tokens = $null; $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors)
+    if ($errors.Count) { throw ($errors | Out-String) }
+    foreach ($fn in $ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst]},$false)) {
+        if ($fn.Name -notin $excluded) { $fn.Extent.Text }
+    }
+})
+[IO.File]::WriteAllText($definitionsPath,($definitions -join "`r`n`r`n"),[Text.UTF8Encoding]::new($true))
+. $definitionsPath
+# Fail closed if an unexpected call reaches any of these boundaries.
+function script:Admin { throw 'UNMOCKED_ADMIN' }
+function script:Set-Address { throw 'UNMOCKED_SET_ADDRESS' }
+function script:Add-TestAddress { throw 'UNMOCKED_ADD_ADDRESS' }
+function script:Remove-TestAddress { throw 'UNMOCKED_REMOVE_ADDRESS' }
+function script:Get-PeerMac { throw 'UNMOCKED_PEER_MAC' }
+$phase='adapter discovery'
+$fixturePath=$PSCommandPath
 $env:SSHUB_MODEL='iptime-ax3000sm'; $env:SSHUB_INDEX='4'; $env:SSHUB_GUID='11111111-2222-3333-4444-555555555555'; $env:SSHUB_MAC='00-11-22-33-44-55'
 function Assert($ok,$msg) { if (!$ok) { throw "Assertion failed: $msg" } }
+function Assert-Fixture($name) {
+    $resolved=Get-Command $name -ErrorAction Stop
+    Assert ($resolved.CommandType -eq 'Function' -and $resolved.ScriptBlock.File -eq $fixturePath) "isolated mock: $name"
+}
 function Assert-Throws([scriptblock]$f,$expected) {
     try { & $f } catch { if ($_.Exception.Message -eq $expected) { return }; throw }
     throw "Expected $expected"
@@ -27,6 +49,7 @@ function Assert-Throws([scriptblock]$f,$expected) {
 # Discovery uses real shared functions with an isolated mock of Get-NetAdapter.
 # No DNS, DHCP, default route, internet or localized name is needed.
 function script:Get-NetAdapter { [CmdletBinding()]param() $script:adapterFixtures }
+Assert-Fixture Get-NetAdapter
 function Adapter-Fixture($overrides) {
     $values = @{InterfaceIndex=4; Name='이더넷 2'; InterfaceDescription='Realtek USB FE Family Controller';
         InterfaceGuid=$env:SSHUB_GUID; MacAddress=$env:SSHUB_MAC; InterfaceType=6;
@@ -61,9 +84,10 @@ foreach ($override in @(@{Virtual=$true},@{Hidden=$true},@{NdisPhysicalMedium=9}
 # Exercise the real Snapshot against NetTCPIP-shaped errors. A normal DHCP
 # interface can have no saved IPv4 addresses or routes. Never ignore access or
 # provider failures, even when the query would otherwise return no rows.
-# Use a uniquely named fixture with a script-scoped alias so the actual
-# NetTCPIP Get-NetIPInterface function cannot be selected by command discovery.
-function script:Fixture-NetIPInterface {
+# Use the exact command name in the same script scope as Snapshot, without
+# an alias or a separately-created dynamic script block.
+$phase='snapshot fixtures'
+function script:Get-NetIPInterface {
     [CmdletBinding()]param([uint32]$InterfaceIndex,[string]$AddressFamily,[string]$PolicyStore)
     if ($InterfaceIndex -ne 4 -or $AddressFamily -ne 'IPv4' -or $PolicyStore -notin @('ActiveStore','PersistentStore')) { throw 'Unexpected fixture interface query' }
     if ($script:queryFailure -eq 'interface') { throw 'Synthetic interface provider failure' }
@@ -72,7 +96,6 @@ function script:Fixture-NetIPInterface {
     if ($PolicyStore -eq 'PersistentStore' -and $script:blankSavedDhcp) { $dhcpValue = $null }
     [pscustomobject]@{InterfaceIndex=$InterfaceIndex; Dhcp=$dhcpValue}
 }
-Set-Alias -Name Get-NetIPInterface -Value Fixture-NetIPInterface -Scope Script -ErrorAction Stop
 function script:Get-NetIPAddress {
     [CmdletBinding()]param($AddressFamily,$PolicyStore)
     if ($PolicyStore -eq 'PersistentStore') {
@@ -102,30 +125,23 @@ function script:Get-DnsClientServerAddress {
 $script:queryFailure=''; $script:numericEnums=$false; $script:blankSavedDhcp=$true
 # Verify that every OS query resolves to this fixture before invoking the
 # production snapshot. These tests must not consult a runner's real NIC.
-$interfaceCommand = Get-Command Get-NetIPInterface -ErrorAction Stop
-Assert ($interfaceCommand.CommandType -eq 'Alias' -and $interfaceCommand.Definition -eq 'Fixture-NetIPInterface') 'interface query alias is isolated'
-foreach ($query in @('Fixture-NetIPInterface','Get-NetIPAddress','Get-NetRoute','Get-DnsClientServerAddress','Get-NetAdapter')) {
-    $mockCommand = Get-Command $query -ErrorAction Stop
-    Assert ($mockCommand.CommandType -eq 'Function' -and $mockCommand.ScriptBlock.File -eq $PSCommandPath) "isolated mock: $query"
+foreach ($query in @('Get-NetIPInterface','Get-NetIPAddress','Get-NetRoute','Get-DnsClientServerAddress','Get-NetAdapter')) {
+    Assert-Fixture $query
 }
+Assert ((Get-Command Snapshot).ScriptBlock.File -eq $definitionsPath) 'real snapshot loaded before transaction mock'
 # Probe both mock invocations without the production catch, so any parameter
 # binding error appears directly in the CI log.
 $activeFixture = Get-NetIPInterface -InterfaceIndex 4 -AddressFamily IPv4 -PolicyStore ActiveStore -ErrorAction Stop
 $savedFixture = Get-NetIPInterface -InterfaceIndex 4 -AddressFamily IPv4 -PolicyStore PersistentStore -ErrorAction Stop
 Assert ($activeFixture.Dhcp -eq 'Enabled' -and $null -eq $savedFixture.Dhcp) 'fixture interface query returns active and saved rows'
+$phase='snapshot with blank saved DHCP'
 $Error.Clear()
-try { $snapshot=Snapshot 4 } catch {
-    # Only synthetic fixtures run here. Keep product diagnostics redacted,
-    # but show the original exception(s) in CI rather than just the wrapper.
-    $recent = @($Error | Select-Object -First 5)
-    foreach ($record in $recent) {
-        Write-Host ("Mock snapshot failure: {0} | {1} | {2}" -f $record.FullyQualifiedErrorId,$record.Exception.Message,$record.ScriptStackTrace)
-    }
-    throw
-}
+$snapshot=Snapshot 4
 Assert ($snapshot.dhcp -eq 'Enabled' -and $snapshot.persistentDhcp -eq '' -and $snapshot.addresses.Count -eq 1 -and $snapshot.persistentAddresses.Count -eq 0 -and $snapshot.persistentRouteCount -eq 0) 'empty DHCP persistent store is valid'
 Check-Baseline $snapshot
 Assert ($snapshot.routes.Count -eq 6 -and @($snapshot.routes | Where-Object protocol -eq 'Local').Count -eq 5 -and @($snapshot.routes | Where-Object { $_.protocol -eq 'NetMgmt' -and $_.leasedDefault }).Count -eq 1) 'actual Realtek finite default and five local routes survive snapshot'
+$phase='snapshot with numeric enums'
+$Error.Clear()
 $script:numericEnums=$true; $script:blankSavedDhcp=$false
 $numeric=Snapshot 4
 Check-Baseline $numeric
@@ -169,12 +185,14 @@ $candidate=$snapshot.Clone(); $candidate.routes=@((Route-Record ([pscustomobject
 Assert-Throws {Check-Baseline $candidate} 'BASELINE_SAVED_ROUTE'
 $candidate=$snapshot.Clone(); $candidate.routes=@((Route-Record ([pscustomobject]$leaseRoute))); $candidate.addresses=@()
 Assert-Throws {Check-Baseline $candidate} 'BASELINE_ACTIVE_ROUTE'
+$phase='snapshot provider error contracts'
 $script:queryFailure='interface'; Assert-Throws {Snapshot 4} 'SNAPSHOT_INTERFACE_FAILED'
 $script:queryFailure='address'; Assert-Throws {Snapshot 4} 'SNAPSHOT_ADDRESS_FAILED'
 $script:queryFailure='route'; Assert-Throws {Snapshot 4} 'SNAPSHOT_ROUTE_FAILED'
 $script:queryFailure='active-address'; Assert-Throws {Snapshot 4} 'SNAPSHOT_ADDRESS_FAILED'
 $script:queryFailure=''
 # Existing network transaction mocks below replace only OS-facing functions.
+$phase='install transaction fixtures'
 function script:Admin { return $script:admin }
 function script:Resolve-Adapter($id,$mac) {
     if ($script:missing) { throw 'ADAPTER_MISSING' }
@@ -260,7 +278,13 @@ function Reset-Case {
     $script:probeRoute=$false; $script:peerAvailable=$false; $script:peerReachable=$false; $script:ip='192.168.0.100'
     $script:alias=$false; $script:aliasChanged=$false; $script:manualChange=$false; $script:specialRoute=$false; $script:mixed=$false; $script:dnsChanged=$false; $script:existingTarget=$false; $script:dadFail=$false; $script:noGateway=$false
 }
-try {
+# Re-check all transaction boundaries after replacing the read-only fixtures.
+# A failure here must stop before Apply can be called.
+foreach ($query in @('Admin','Resolve-Adapter','Snapshot','Get-NetRoute','Get-NetIPAddress','Find-NetRoute','Start-Sleep','Get-PeerMac','Get-NetNeighbor','Set-Address','Add-TestAddress','Remove-TestAddress')) {
+    Assert-Fixture $query
+}
+$phase='mock network transactions'
+$Error.Clear()
     Reset-Case; Apply; Assert ($script:mode -eq 'static') 'apply'; Assert (Test-Path $journal) 'pending'; Assert-Throws {Apply} 'PENDING_RESTORE'; Restore; Assert ($script:mode -eq 'dhcp' -and !(Test-Path $journal)) 'restore'; Restore; Assert ($script:writes -eq 2) 'idempotence'
     # Actual Realtek/Windows observation: valid ActiveStore DHCP, blank saved
     # Dhcp field, no saved addresses/routes. Exercise the full transaction,
@@ -359,4 +383,13 @@ try {
         Restore; Assert ($script:mode -eq $initial -and !$script:alias -and $script:writes -eq 4 -and !(Test-Path $journal)) 'restore original configuration after boot check'
     }
     Write-Output 'Windows network mocked transaction and discovery tests passed.'
+} catch {
+    # These are exclusively synthetic fixtures. Surface the original error and
+    # phase in CI even when production wraps it in a fixed diagnostic code.
+    Write-Host ("Network mock failed in phase: {0}" -f $phase)
+    Write-Host ("Mock snapshot failure: {0} | {1} | {2}" -f $_.FullyQualifiedErrorId,$_.Exception.Message,$_.ScriptStackTrace)
+    foreach ($record in @($Error | Select-Object -First 8)) {
+        Write-Host ("Recent mock error: {0} | {1} | {2}" -f $record.FullyQualifiedErrorId,$record.Exception.Message,$record.ScriptStackTrace)
+    }
+    throw
 } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
