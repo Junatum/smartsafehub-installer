@@ -161,6 +161,8 @@ test('Windows PowerShell fixtures isolate interface queries and reproduce the Re
  assert.match(ps,/\$excluded=@\('Admin','Set-Address','Add-TestAddress','Remove-TestAddress','Get-PeerMac'\)/);
  assert.match(ps,/Network mock failed in phase:/);
  assert.match(ps,/\$phase='snapshot with numeric enums'/);
+ assert.match(ps,/\$dhcpValue = \[byte\]1/);
+ assert.doesNotMatch(ps,/\[uint8\]/i);
  assert.match(ps,/\$phase='mock network transactions'/);
  assert.match(ps,/Mock snapshot failure:/);
  for(const route of ['255.255.255.255/32','224.0.0.0/4','192.168.0.255/32','192.168.0.2/32','192.168.0.0/24','0.0.0.0/0'])assert.ok(ps.includes(route),route);

@@ -92,7 +92,8 @@ function script:Get-NetIPInterface {
     if ($InterfaceIndex -ne 4 -or $AddressFamily -ne 'IPv4' -or $PolicyStore -notin @('ActiveStore','PersistentStore')) { throw 'Unexpected fixture interface query' }
     if ($script:queryFailure -eq 'interface') { throw 'Synthetic interface provider failure' }
     $dhcpValue = 'Enabled'
-    if ($script:numericEnums) { $dhcpValue = [uint8]1 }
+    # Windows PowerShell 5.1 uses [byte] for System.Byte.
+    if ($script:numericEnums) { $dhcpValue = [byte]1 }
     if ($PolicyStore -eq 'PersistentStore' -and $script:blankSavedDhcp) { $dhcpValue = $null }
     [pscustomobject]@{InterfaceIndex=$InterfaceIndex; Dhcp=$dhcpValue}
 }
