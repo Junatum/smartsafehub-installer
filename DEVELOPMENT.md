@@ -79,3 +79,5 @@ Optional layout QA: install Playwright/Chromium in a separate Python environment
 ## Remaining validation and release work
 
 A macOS AX3000SM installation and timer success were reported during pre-public development; do not treat this as completion of the full hardware matrix. Verify both recovery profiles, repeated installs, failure recovery, Windows/macOS/Linux and hardware revisions using [Hardware tests](docs/HARDWARE-TEST.md). A3004T and other models, independent firmware signatures, official code signing and website/distribution changes remain separate work. Complete the [release readiness checklist](docs/RELEASE-READINESS.md) before official binary distribution.
+
+Windows x64 builds (including macOS cross-compilation) prepare the pinned OpenSSH payload in Cargo OUT_DIR using Node.js 24 and the host tar. See [embedded SSH build and validation](docs/WINDOWS-SSH.md). No generated payload is checked into source.

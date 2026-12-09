@@ -32,7 +32,7 @@ test('pilot uses pinned SSH, isolated source and password channel instead of arg
  assert.match(native,/token.as_slice\(\)==self.token.as_bytes\(\)/);
  assert.match(native,/socket.write_all\(&self.password.0\)/);
  assert.doesNotMatch(native,/\.env\([^\n]*password|\.args?\([^\n]*password\.0|fs::write\([^\n]*password/);
- assert.match(native,/getrandom::fill/);assert.match(native,/remove_dir_all/);
+ assert.match(native,/getrandom::fill/);assert.match(read('src-tauri/src/ssh_client.rs'),/remove_dir_all/);
  assert.match(ui,/password.current.value=''/);assert.doesNotMatch(ui,/localStorage|sessionStorage|console\.log/);
 });
 

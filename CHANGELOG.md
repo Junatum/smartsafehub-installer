@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.19
+
+### Added
+- Embed the SHA-256-pinned Windows x64 OpenSSH client and required release libraries at build time. Use an administrator-only temporary workspace for both recovery paths, without system OpenSSH installation or runtime downloads.
+- Expose the bundled client license and notices in the installer. macOS and Linux retain system OpenSSH.
+
+### Tests
+- Check archive integrity, x64 PE files, client-only selection and Windows runtime smoke tests. The upstream Preview remains restricted to developer validation pending release review.
+
 ## 1.0.18
 
 ### Fixed

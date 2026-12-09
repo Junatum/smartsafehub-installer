@@ -229,3 +229,5 @@ input:disabled, select:disabled { background: var(--disabled); color: var(--disa
   .finish:not(.finish-stock) .finish-next { margin-block: 10px; }
   .finish:not(.finish-stock) .finish-actions { margin-block: 6px; }
 }
+
+.ssh-notices { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 20rem; overflow: auto; font-size: 12px; }

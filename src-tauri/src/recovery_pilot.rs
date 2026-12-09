@@ -1,5 +1,5 @@
 //! Pinned AX3000SM SSH transport, with separate pilot and opt-in ROM restore sessions.
-use std::{fs, io::{BufRead, BufReader, Read, Write}, net::{TcpListener, TcpStream}, path::PathBuf, process::{Command, Stdio, ExitStatus}, sync::{Arc, atomic::{AtomicU8, Ordering}}, time::{Duration, Instant}};
+use std::{fs, io::{BufRead, BufReader, Read, Write}, net::{TcpListener, TcpStream}, process::{Command, Stdio, ExitStatus}, sync::{Arc, atomic::{AtomicU8, Ordering}}, time::{Duration, Instant}};
 use crate::network::FailsafeSession;
 
 const TARGET: &str = "root@192.168.1.1";
@@ -45,30 +45,7 @@ fn random_hex() -> Result<String, String> {
     getrandom::fill(&mut bytes).map_err(|_| error("보안 난수 생성 실패"))?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(""))
 }
-fn system_tool(name: &str) -> Result<PathBuf, String> {
-    #[cfg(target_os="windows")]
-    let path = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Windows 시스템 경로 없음")?).join("System32/OpenSSH").join(format!("{name}.exe"));
-    #[cfg(not(target_os="windows"))]
-    let path = std::path::Path::new("/usr/bin").join(name);
-    if !path.is_file() { return Err(error("시스템 OpenSSH 및 ssh-keygen이 필요합니다.")); }
-    Ok(path)
-}
-struct WorkDir(PathBuf);
-impl WorkDir {
-    fn new() -> Result<Self,String> {
-        // On Windows use the user's private LocalAppData ACL, not a shared temp root.
-        #[cfg(target_os="windows")]
-        let root = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("사용자 디렉터리 없음")?);
-        #[cfg(not(target_os="windows"))]
-        let root = std::env::temp_dir();
-        let path = root.join(format!("ssh-pilot-{}", random_hex()?));
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(unix)] { use std::os::unix::fs::DirBuilderExt; builder.mode(0o700); }
-        builder.create(&path).map_err(|_| error("SSH 시험 디렉터리 생성 실패"))?;
-        Ok(Self(path))
-    }
-}
-impl Drop for WorkDir { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
+use crate::ssh_client::Workspace as WorkDir;
 
 // Best-effort clearing of the native password buffer. No password is written to a file,
 // process argument, environment variable, diagnostic event, or remote command.
@@ -248,8 +225,8 @@ fn execute_inner(mut cmd: Command, password: Option<&Password>, timeout: Duratio
     Ok(Reply{status,out,err})
 }
 fn ssh(dir: &WorkDir, command: &str, password: Option<&Password>) -> Result<Reply,String> {
-    let mut cmd=Command::new(system_tool("ssh")?);
-    cmd.current_dir(&dir.0).env_remove(ASK_ADDR).env_remove(ASK_TOKEN).env_remove("SSH_ASKPASS").env_remove("SSH_ASKPASS_REQUIRE").env("LC_ALL","C")
+    let mut cmd=dir.command("ssh")?;
+    cmd.current_dir(dir.path()).env_remove(ASK_ADDR).env_remove(ASK_TOKEN).env_remove("SSH_ASKPASS").env_remove("SSH_ASKPASS_REQUIRE").env("LC_ALL","C")
         .args(["-F","none","-T","-b","192.168.1.100","-o","StrictHostKeyChecking=yes","-o","HostKeyAlgorithms=ssh-ed25519","-o","GlobalKnownHostsFile=none","-o","UserKnownHostsFile=./known_hosts","-o","CheckHostIP=no","-o","UpdateHostKeys=no","-o","IdentitiesOnly=yes","-o","IdentityAgent=none","-o","ClearAllForwardings=yes","-o","PermitLocalCommand=no","-o","ProxyCommand=none","-o","ControlMaster=no","-o","ConnectTimeout=5","-o","ConnectionAttempts=1","-o","NumberOfPasswordPrompts=1","-o","KbdInteractiveAuthentication=no"]);
     if password.is_some() {cmd.args(["-o","BatchMode=no","-o","PreferredAuthentications=password","-o","PubkeyAuthentication=no","-o","PasswordAuthentication=yes"]);}
     else {cmd.args(["-o","BatchMode=yes","-o","PreferredAuthentications=publickey","-o","PasswordAuthentication=no","-i","./client"]);}
@@ -360,12 +337,12 @@ fn run_mode(session: &FailsafeSession, password: &Password, progress: impl Fn(&'
     if !valid_key(&pin) {return Err(error("[RECOVERY_KEY_INVALID] 자동 보안 연결 키 형식이 올바르지 않습니다. 비밀번호를 공유기에 보내지 않았습니다."));}
     session.verify()?;
     let dir=WorkDir::new()?;
-    fs::write(dir.0.join("known_hosts"),format!("192.168.1.1 ssh-ed25519 {pin}\n")).map_err(|_| error("보안 연결 정보 준비 실패"))?;
+    fs::write(dir.path().join("known_hosts"),format!("192.168.1.1 ssh-ed25519 {pin}\n")).map_err(|_| error("보안 연결 정보 준비 실패"))?;
     let id=random_hex()?;
-    let mut keygen=Command::new(system_tool("ssh-keygen")?);
-    keygen.current_dir(&dir.0).args(["-q","-t","ed25519","-N","","-f","client"]);
+    let mut keygen=dir.command("ssh-keygen")?;
+    keygen.current_dir(dir.path()).args(["-q","-t","ed25519","-N","","-f","client"]);
     if !execute(keygen,None,COMMAND_TIMEOUT)?.status.success() {return Err(error("임시 SSH 키 생성 실패"));}
-    let public=fs::read_to_string(dir.0.join("client.pub")).map_err(|_| error("임시 보안 연결 정보 읽기 실패"))?;
+    let public=fs::read_to_string(dir.path().join("client.pub")).map_err(|_| error("임시 보안 연결 정보 읽기 실패"))?;
     let mut fields=public.split_whitespace();
     if fields.next()!=Some("ssh-ed25519") {return Err(error("임시 키 형식 오류"));}
     let client=fields.next().filter(|k|valid_key(k)).ok_or("임시 키 형식 오류")?;

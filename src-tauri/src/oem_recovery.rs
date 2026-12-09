@@ -1,6 +1,6 @@
 //! AX3000SM engineering workflow. Fixed OpenWrt failsafe SSH operation only.
 //! Physical isolation is required: the ephemeral failsafe host key is not a vendor identity.
-use std::{fs, io::{Read, Write}, net::Ipv4Addr, path::PathBuf, process::{Command, Stdio}, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+use std::{io::{Read, Write}, net::Ipv4Addr, process::Stdio, time::{Duration, Instant}};
 use serde::Serialize;
 
 pub const OEM_RESERVED_PEBS: u32 = 265;
@@ -43,26 +43,6 @@ fn valid_mac(s:&str)->bool {
         s!="00-00-00-00-00-00" && u8::from_str_radix(&s[..2],16).is_ok_and(|b|b&1==0)
 }
 fn unknown() -> String { "복원 준비 결과를 확인하지 못했습니다. 공유기 전원 및 연결을 유지하고 상태를 직접 점검하세요. 자동 재시도 또는 전송하지 않습니다.".into() }
-fn ssh_path() -> Option<PathBuf> {
-    #[cfg(target_os="windows")]
-    let path=PathBuf::from(std::env::var_os("SystemRoot")?).join("System32/OpenSSH/ssh.exe");
-    #[cfg(not(target_os="windows"))]
-    let path=PathBuf::from("/usr/bin/ssh");
-    path.is_file().then_some(path)
-}
-struct TempDir(PathBuf);
-impl TempDir {
-    fn create() -> Result<Self,String> {
-        let id=SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_|unknown())?.as_nanos();
-        let path=std::env::temp_dir().join(format!("smartsafehub-failsafe-{}-{id}",std::process::id()));
-        let mut builder=fs::DirBuilder::new();
-        #[cfg(unix)] {use std::os::unix::fs::DirBuilderExt; builder.mode(0o700);}
-        builder.create(&path).map_err(|_| "SSH 임시 디렉터리를 생성하지 못했습니다.".to_string())?;
-        Ok(Self(path))
-    }
-}
-impl Drop for TempDir { fn drop(&mut self) { let _=fs::remove_dir_all(&self.0); } }
-
 pub fn prepare(source: Ipv4Addr, size: usize) -> Result<Prepared,String> {
     let minimum=required_pebs(size);
     let stdout=run_ssh(source, Some(minimum))?;
@@ -72,7 +52,7 @@ pub fn prepare(source: Ipv4Addr, size: usize) -> Result<Prepared,String> {
 }
 
 pub fn verify_failsafe(source: Ipv4Addr) -> Result<(),String> {
-    let stdout=run_ssh(source,None).map_err(|e| if e==unknown() { "Failsafe SSH에 연결하거나 상태를 확인하지 못했습니다. LAN1, LED, OpenSSH를 확인하고 다시 시도하세요. 데이터를 삭제하지 않았습니다.".into() } else { e })?;
+    let stdout=run_ssh(source,None).map_err(|e| if e==unknown() { "Failsafe SSH에 연결하거나 상태를 확인하지 못했습니다. LAN1 및 LED 상태를 확인하고 다시 시도하세요. 데이터를 삭제하지 않았습니다.".into() } else { e })?;
     if stdout == b"FAILSAFE_READY\n" { Ok(()) } else { Err("Failsafe 상태 응답을 확인하지 못했습니다. 데이터를 삭제하지 않았습니다.".into()) }
 }
 
@@ -80,16 +60,15 @@ pub fn verify_failsafe(source: Ipv4Addr) -> Result<(),String> {
 fn run_ssh(source: Ipv4Addr, minimum: Option<u32>) -> Result<Vec<u8>,String> {
     let octets=source.octets();
     if octets[..3] != [192,168,1] || !(2..=254).contains(&octets[3]) { return Err("Failsafe용 PC 주소를 확인하세요.".into()); }
-    let ssh=ssh_path().ok_or("시스템 OpenSSH 클라이언트가 없습니다. 설치한 후 다시 진행하세요.")?;
-    let dir=TempDir::create()?;
+    let dir=crate::ssh_client::Workspace::new()?;
     let argument=minimum.map(|n|n.to_string()).unwrap_or_default();
     let entry: &'static [u8]=if minimum.is_some() { b"\nrecovery_lock_dir=/tmp/smartsafehub-oem-recovery.lock\nrecovery_entry \"$@\"\n" } else { b"\nrecovery_verify_entry\n" };
-    // Fixed local system binary, no user ssh config, passwords, agent, private keys,
+    // Fixed local client binary, no user ssh config, passwords, agent, private keys,
     // forwarding, proxy, local commands, arbitrary destinations or persistent host keys.
     // OpenWrt generates a fresh host key for each failsafe boot. TOFU here is restricted
     // to the isolated physical link; the script also checks the exact device tree.
-    let mut cmd=Command::new(ssh);
-    cmd.current_dir(&dir.0).args(["-F","none","-T","-b", &source.to_string(),
+    let mut cmd=dir.command("ssh")?;
+    cmd.current_dir(dir.path()).args(["-F","none","-T","-b", &source.to_string(),
         "-o","BatchMode=yes","-o","PreferredAuthentications=none","-o","PubkeyAuthentication=no",
         "-o","PasswordAuthentication=no","-o","KbdInteractiveAuthentication=no","-o","IdentityAgent=none",
         "-o","ClearAllForwardings=yes","-o","PermitLocalCommand=no","-o","ProxyCommand=none",

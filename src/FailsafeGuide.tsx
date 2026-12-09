@@ -41,6 +41,6 @@ export function FailsafeGuide({busy,blocked,verified,error,verify,reset,audio}:{
    {error&&<p class="error" role="alert">{error} LAN1과 LED 상태를 확인하세요. 데이터 삭제는 수행하지 않았습니다.</p>}
   </>}
   {verified&&<><p class="failsafe-success" role="status">✓ AX3000SM 복구 연결 및 안전 검사 완료</p><p>전원과 LAN1 연결을 유지하세요. 아직 사용자 데이터는 삭제하지 않았습니다.</p><button class="subtle" disabled={busy||blocked} onClick={()=>{manual();}}>진입 안내 다시 보기</button></>}
-  <details class="muted"><summary>연결이 되지 않을 때</summary><p>LAN1 연결을 확인하고 WAN·다른 LAN·Wi-Fi·VPN은 분리하세요. 일반 부팅되었다면 전원을 껐다 켜세요. RESET이나 mount_root는 사용하지 마세요. 방화벽 등으로 부팅 신호를 놓칠 수 있습니다. 연결 검사 시 임시 IP(192.168.1.100)를 사용하며 시스템 OpenSSH가 필요합니다. 검사 후 PC 설정을 복원합니다.</p></details>
+  <details class="muted"><summary>연결이 되지 않을 때</summary><p>LAN1 연결을 확인하고 WAN·다른 LAN·Wi-Fi·VPN은 분리하세요. 일반 부팅되었다면 전원을 껐다 켜세요. RESET이나 mount_root는 사용하지 마세요. 방화벽 등으로 부팅 신호를 놓칠 수 있습니다. 연결 검사 시 임시 IP(192.168.1.100)를 사용하며 Windows에서는 내장 SSH를 사용합니다. macOS와 Linux에서는 시스템 OpenSSH가 필요합니다. 검사 후 PC 설정을 복원합니다.</p></details>
  </section>;
 }

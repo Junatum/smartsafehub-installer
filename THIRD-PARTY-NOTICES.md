@@ -19,3 +19,7 @@ The GPL-3.0-or-later declaration applies to first-party Installer source and doc
 Before public launch and binary distribution, complete the license compatibility audit, preserve required copyright/NOTICE files and provide the required corresponding source and other notices. Do not infer license compatibility merely from a dependency name or a lockfile.
 
 See [the preliminary lockfile audit and local audit procedure](docs/LICENSE-AUDIT.md) for the 150 npm and 470 external Rust entries.
+
+## Windows embedded OpenSSH
+
+The Windows x64 developer binary includes the client executables and release DLLs from [Win32-OpenSSH 10.4.0.0p1-Preview](https://github.com/PowerShell/Win32-OpenSSH/releases/tag/10.4.0.0p1-Preview). The original LICENSE.txt and NOTICE.txt are embedded unchanged and available on the first installer page. OpenSSH uses multiple permissive licenses, and the package also includes upstream third-party components. This is not a completed binary license audit. Review the actual package, all DLLs, static dependencies, notices, corresponding source obligations and the upstream non-production designation before official distribution. See [embedded SSH build and validation](docs/WINDOWS-SSH.md).

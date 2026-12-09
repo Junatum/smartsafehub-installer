@@ -7,6 +7,7 @@ mod diagnostics;
 mod oem_recovery;
 mod failsafe_hint;
 mod recovery_pilot;
+mod ssh_client;
 #[cfg(target_os = "macos")]
 mod mac_pilot_auth;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -26,6 +27,8 @@ async fn list_adapters() -> Result<Vec<platform::Adapter>, String> {
 }
 #[tauri::command]
 fn platform_info() -> &'static str { std::env::consts::OS }
+#[tauri::command]
+fn openssh_notices() -> String { ssh_client::notices() }
 #[tauri::command]
 async fn network_status() -> Result<network::Status,String> {
     tauri::async_runtime::spawn_blocking(network::status).await.map_err(|_| "네트워크 상태 조회 중단".to_string())?
@@ -293,7 +296,7 @@ fn main() {
     let _instance = network::instance_lock().expect("Another installer is running or the recovery directory is inaccessible");
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, stock_boot_open, boot_recheck, sysupgrade_export, diagnostics_save, local_factory_prepare, local_manifest_prepare, recovery_pilot_test, stock_prepare_auto])
+        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, stock_boot_open, boot_recheck, sysupgrade_export, diagnostics_save, local_factory_prepare, local_manifest_prepare, recovery_pilot_test, stock_prepare_auto, openssh_notices])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
