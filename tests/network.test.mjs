@@ -116,3 +116,18 @@ test('Windows baseline categories preserve fail-closed guards and support numeri
  assert.match(ps,/Network-Enum \$a\.AddressState 'state'/);
  assert.match(ps,/Network-Enum \$route\[0\]\.Protocol 'protocol'/);
 });
+
+
+test('Windows ActiveStore DHCP does not require a populated PersistentStore Dhcp field',()=>{
+ const ps=read('src-tauri/src/windows/network.ps1');
+ const helper=ps.slice(ps.indexOf('function Saved-DhcpCompatible'),ps.indexOf('function Check-Baseline'));
+ assert.match(helper,/\$s\.persistentDhcp -is \[string\]/);
+ assert.match(helper,/\$s\.persistentDhcp -in @\('', \$expected\)/);
+ for(const [start,end,expected] of [['Check-Baseline','Address-Keys','Enabled'],['Check-StaticBaseline','Static-Unchanged','Disabled'],['Static-Unchanged','Add-TestAddress','Disabled'],['Restore','Check-Overlap','Enabled'],['Apply','Get-PeerMac','Enabled'],['Pending-Adapter','Probe','Enabled']]){
+  const body=ps.slice(ps.indexOf(`function ${start}(`)>=0?ps.indexOf(`function ${start}(`):ps.indexOf(`function ${start} {`),ps.indexOf(`function ${end}`));
+  assert.ok(body.includes(`Saved-DhcpCompatible $s '${expected}'`),start);
+ }
+ assert.doesNotMatch(ps,/\$s\.persistentDhcp -(?:eq|ne) '(?:Enabled|Disabled)'/);
+ const restore=ps.slice(ps.indexOf('function Restore {'),ps.indexOf('function Check-Overlap'));
+ assert.ok(restore.indexOf('persistentAddressRecords')<restore.indexOf("Set-Address $i 'dhcp' 'persistent'"));
+});

@@ -69,8 +69,16 @@ function Snapshot($i) {
     catch { throw 'SNAPSHOT_DNS_FAILED' }
     return @{dhcp=(Network-Enum $active.Dhcp 'dhcp'); persistentDhcp=(Network-Enum $persistent.Dhcp 'dhcp'); addresses=$addresses; persistentAddresses=$savedAddresses; routes=$routes; persistentRouteCount=$savedRoutes.Count; dns=$dns; persistentAddressRecords=$savedAddressRecords; persistentRoutes=$savedRoutes}
 }
+# DHCP is an ActiveStore-only property (including its reboot-persistent mode).
+# PersistentStore may return an interface row with no Dhcp value. Snapshot
+# records that as an empty string, not Enabled/Disabled. Older journals may
+# have a named value; keep checking it if present, never accept unknown values.
+# This does not replace the independent saved address/route checks.
+function Saved-DhcpCompatible($s,$expected) {
+    return ($expected -in @('Enabled','Disabled') -and $s.persistentDhcp -is [string] -and $s.persistentDhcp -in @('', $expected))
+}
 function Check-Baseline($s) {
-    if ($s.dhcp -ne 'Enabled' -or $s.persistentDhcp -ne 'Enabled') { throw 'BASELINE_DHCP_MODE' }
+    if ($s.dhcp -ne 'Enabled' -or !(Saved-DhcpCompatible $s 'Enabled')) { throw 'BASELINE_DHCP_MODE' }
     if (@($s.persistentAddresses).Count -ne 0) { throw 'BASELINE_SAVED_ADDRESS' }
     if ($s.persistentRouteCount -ne 0) { throw 'BASELINE_SAVED_ROUTE' }
     if (@($s.addresses | Where-Object { $_.origin -notin @('Dhcp','WellKnown') }).Count -ne 0) { throw 'BASELINE_ACTIVE_ADDRESS' }
@@ -92,7 +100,7 @@ function Same-List($left,$right) {
     return $true
 }
 function Check-StaticBaseline($s) {
-    if ($s.dhcp -ne 'Disabled' -or $s.persistentDhcp -ne 'Disabled') { throw 'BASELINE_DHCP_MODE' }
+    if ($s.dhcp -ne 'Disabled' -or !(Saved-DhcpCompatible $s 'Disabled')) { throw 'BASELINE_DHCP_MODE' }
     if ($null -eq $s.persistentAddressRecords -or $null -eq $s.persistentRoutes -or $null -eq $s.dns) { throw 'BASELINE_STATIC_INCOMPLETE' }
     $manual = @($s.addresses | Where-Object { $_.origin -ne 'WellKnown' })
     if ($manual.Count -lt 1 -or @($manual | Where-Object { $_.origin -ne 'Manual' }).Count -ne 0 -or @($s.persistentAddressRecords | Where-Object { $_.origin -ne 'Manual' }).Count -ne 0) { throw 'BASELINE_ACTIVE_ADDRESS' }
@@ -104,7 +112,7 @@ function Check-StaticBaseline($s) {
     if (!(Same-List @(Route-Keys $s.routes) @(Route-Keys $s.persistentRoutes))) { throw 'BASELINE_STATIC_ROUTE' }
 }
 function Static-Unchanged($s,$original) {
-    return ($s.dhcp -eq 'Disabled' -and $s.persistentDhcp -eq 'Disabled' -and
+    return ($s.dhcp -eq 'Disabled' -and (Saved-DhcpCompatible $s 'Disabled') -and
         (Same-List @(Address-Keys @($s.addresses | Where-Object ip -ne $ip)) @(Address-Keys $original.addresses)) -and
         (Same-List @(Address-Keys $s.persistentAddressRecords) @(Address-Keys $original.persistentAddressRecords)) -and
         (Same-List @(Route-Keys $s.routes) @(Route-Keys $original.routes)) -and
@@ -168,15 +176,19 @@ function Restore {
     $s = Snapshot $i
     # Do not overwrite a user's later manual configuration or unrelated persistent settings.
     if (@($s.addresses | Where-Object { $_.origin -notin @('Dhcp','WellKnown') -and ($_.origin -ne 'Manual' -or $_.ip -ne $ip -or $_.prefix -ne $prefix) }).Count -ne 0 -or @($s.persistentAddresses | Where-Object { $_ -ne $ip }).Count -ne 0 -or $s.persistentRouteCount -ne 0 -or @($s.routes | Where-Object { $_.protocol -notin @('Dhcp','Local') }).Count -ne 0) { throw 'CONFIG_CHANGED' }
-    if ($s.persistentDhcp -ne 'Enabled' -or @($s.persistentAddresses).Count -ne 0) {
-        # Only repair persistent state if it contains our exact test address or
-        # the active interface still bears our exact manual address.
-        if (@($s.persistentAddresses | Where-Object { $_ -eq $ip }).Count -eq 0 -and @($s.addresses | Where-Object { $_.ip -eq $ip -and $_.origin -eq 'Manual' }).Count -eq 0) { throw 'CONFIG_CHANGED' }
+    if (!(Saved-DhcpCompatible $s 'Enabled') -or @($s.persistentAddresses).Count -ne 0) {
+        # A blank saved Dhcp value does not require repair. Only attempt a
+        # persistent repair when the saved store actually contains our exact
+        # test address. An active temporary address alone proves nothing about
+        # a changed persistent store.
+        if (@($s.persistentAddresses | Where-Object { $_ -eq $ip }).Count -ne 1) { throw 'CONFIG_CHANGED' }
+        if ($null -eq $s.persistentAddressRecords -or @($s.persistentAddressRecords).Count -ne 1 -or
+            @($s.persistentAddressRecords | Where-Object { $_.ip -eq $ip -and $_.prefix -eq $prefix -and $_.origin -eq 'Manual' }).Count -ne 1) { throw 'CONFIG_CHANGED' }
         Set-Address $i 'dhcp' 'persistent'
     }
     if ($s.dhcp -ne 'Enabled' -or @($s.addresses | Where-Object { $_.ip -eq $ip -and $_.origin -eq 'Manual' }).Count -ne 0) { Set-Address $i 'dhcp' 'active' }
     $s = Snapshot $i
-    if ($s.dhcp -ne 'Enabled' -or $s.persistentDhcp -ne 'Enabled' -or @($s.persistentAddresses).Count -ne 0 -or @($s.addresses | Where-Object { $_.ip -eq $ip -and $_.origin -eq 'Manual' }).Count -ne 0) { throw 'RESTORE_VERIFY_FAILED' }
+    if ($s.dhcp -ne 'Enabled' -or !(Saved-DhcpCompatible $s 'Enabled') -or @($s.persistentAddresses).Count -ne 0 -or $s.persistentRouteCount -ne 0 -or @($s.addresses | Where-Object { $_.origin -notin @('Dhcp','WellKnown') }).Count -ne 0 -or @($s.routes | Where-Object { $_.protocol -notin @('Dhcp','Local') }).Count -ne 0) { throw 'RESTORE_VERIFY_FAILED' }
     Remove-Item -LiteralPath $journal -Force
 }
 function Check-Overlap($i) {
@@ -226,7 +238,7 @@ function Apply {
         $ready = $false
         for ($n=0; $n -lt 20; $n++) {
             $s = Snapshot $i
-            if ($s.persistentDhcp -ne 'Enabled' -or @($s.persistentAddresses).Count -ne 0 -or $s.persistentRouteCount -ne 0) { throw 'PERSISTENT_CHANGED' }
+            if (!(Saved-DhcpCompatible $s 'Enabled') -or @($s.persistentAddresses).Count -ne 0 -or $s.persistentRouteCount -ne 0) { throw 'PERSISTENT_CHANGED' }
             if ($s.dhcp -eq 'Disabled' -and @($s.addresses | Where-Object { $_.origin -notin @('WellKnown') }).Count -eq 1 -and @($s.addresses | Where-Object { $_.ip -eq $ip -and $_.prefix -eq $prefix -and $_.origin -eq 'Manual' -and $_.state -eq 'Preferred' }).Count -eq 1 -and @($s.routes | Where-Object destination -eq '0.0.0.0/0').Count -eq 0) { $ready=$true; break }
             Start-Sleep -Milliseconds 500
         }
@@ -275,7 +287,7 @@ function Pending-Adapter {
     if (@($s.addresses | Where-Object { $_.ip -eq $ip -and $_.prefix -eq $prefix -and $_.origin -eq 'Manual' -and $_.state -eq 'Preferred' }).Count -ne 1) { throw 'CONFIG_CHANGED' }
     if ($j.schema -eq 2) {
         if (!(Static-Unchanged $s $j.original) -or @($s.addresses | Where-Object { $_.ip -eq $ip -and $_.skip -eq $true }).Count -ne 1) { throw 'CONFIG_CHANGED' }
-    } elseif ($s.dhcp -ne 'Disabled' -or $s.persistentDhcp -ne 'Enabled' -or @($s.persistentAddresses).Count -ne 0 -or $s.persistentRouteCount -ne 0 -or @($s.addresses | Where-Object { $_.origin -notin @('WellKnown') }).Count -ne 1 -or @($s.routes | Where-Object { $_.protocol -ne 'Local' }).Count -ne 0) { throw 'CONFIG_CHANGED' }
+    } elseif ($s.dhcp -ne 'Disabled' -or !(Saved-DhcpCompatible $s 'Enabled') -or @($s.persistentAddresses).Count -ne 0 -or $s.persistentRouteCount -ne 0 -or @($s.addresses | Where-Object { $_.origin -notin @('WellKnown') }).Count -ne 1 -or @($s.routes | Where-Object { $_.protocol -ne 'Local' }).Count -ne 0) { throw 'CONFIG_CHANGED' }
     Check-Overlap $i
     # Reject custom more-specific routes even on the selected interface.
     if (@($s.routes | Where-Object { $_.destination -eq ($peerIp -replace '\.1$','.0/24') -and $_.nextHop -eq '0.0.0.0' -and $_.protocol -eq 'Local' }).Count -ne 1) { throw 'CONFIG_CHANGED' }

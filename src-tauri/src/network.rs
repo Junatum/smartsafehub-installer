@@ -461,7 +461,7 @@ fn decode(bytes: &[u8]) -> Result<Status,String> {
             "PENDING_RESTORE" => "이전 네트워크 설정을 먼저 복원해 주세요.",
             "UNSUPPORTED_CONFIG" => "일반 DHCP 또는 활성·영구 설정이 일치하는 고정 IP 유선 연결만 지원합니다. 특수 경로 및 혼합 설정은 변경하지 않습니다.",
             "BASELINE_INTERFACE_COUNT" => "인터페이스 설정을 하나로 확인하지 못했습니다. 안전을 위해 변경하지 않았습니다.",
-            "BASELINE_DHCP_MODE" => "현재 IP 할당 방식과 저장된 IP 할당 방식이 일치하지 않거나 확인되지 않습니다. 안전을 위해 변경하지 않았습니다.",
+            "BASELINE_DHCP_MODE" => "현재 IP 할당 방식을 확인하지 못했거나 기존 설정이 충돌합니다. 안전을 위해 변경하지 않았습니다.",
             "BASELINE_SAVED_ADDRESS" => "자동 IP 설정에 별도로 저장된 IP 주소가 있습니다. 안전을 위해 변경하지 않았습니다.",
             "BASELINE_SAVED_ROUTE" => "자동 IP 설정에 별도로 저장된 네트워크 경로가 있습니다. 안전을 위해 변경하지 않았습니다.",
             "BASELINE_ACTIVE_ADDRESS" => "현재 IP 주소에 자동 할당 이외의 설정이 있습니다. 안전을 위해 변경하지 않았습니다.",

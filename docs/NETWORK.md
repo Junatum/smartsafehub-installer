@@ -2,7 +2,7 @@
 
 macOS/Linux use a separate secondary IPv4 mechanism; see [Platforms](PLATFORMS.md).
 
-Development validation on Windows 10/11 x64, not an official end-user release. Default builds support real transfer, but do not confirm transfer or reset the router during network-only tests. Ordinary DHCP and static IPv4 physical Ethernet adapters with matching active/persistent settings are supported. Mixed DHCP/manual addresses and special routes are rejected. Wi-Fi, VPN, virtual adapters, DNS, IPv6 and firewall are not directly modified.
+Development validation on Windows 10/11 x64, not an official end-user release. Default builds support real transfer, but do not confirm transfer or reset the router during network-only tests. Ordinary DHCP and static IPv4 physical Ethernet adapters with consistent address/route settings are supported. DHCP mode is read from ActiveStore; a blank Dhcp property on a valid PersistentStore interface row is normal. Mixed DHCP/manual addresses and special routes are rejected. Wi-Fi, VPN, virtual adapters, DNS, IPv6 and firewall are not directly modified.
 
 ## Usage and elevation
 
@@ -40,7 +40,7 @@ Static IPv4 compares original active/persistent manual addresses, prefix/SkipAsS
 
 - UI supplies index/GUID/MAC. The backend re-enumerates physical Ethernet and verifies current index and Up state before changes. Restoration resolves the current index by GUID/MAC.
 - Journal selected adapter DHCP, active/persistent addresses, routes and DNS locally; flush and rename before modifying anything.
-- DHCP modifies ActiveStore only after validating original DHCP configuration. Verify persistent state, DAD Preferred and removal of default routes. Attempt repair of unexpected persistent changes only if the original was DHCP and ownership of the change can be established.
+- DHCP uses netsh `store=active` after validating original DHCP configuration. DHCP mode is an ActiveStore-only property (Microsoft NetTCPIP documentation); a blank saved mode does not imply a change. Verify saved addresses/routes independently, DAD Preferred and removal of default routes. Only attempt persistent repair if the exact temporary manual address and prefix are present in the saved store. Restore the original DHCP mode and verify no unexpected manual addresses/routes remain before clearing the journal. The journal is still required: DHCP mode may persist across reboots.
 - Static IPv4 adds only the install alias, leaving DHCP/persistent settings untouched. Verify DAD Preferred and preserved settings. If original addresses/gateway/DNS/persistent settings or alias prefix/origin/SkipAsSource change, do not remove automatically; keep the journal. Verify again after restoration. If alias already absent and original settings are intact, clean up journal. Never automatically overwrite unexpected persistent changes.
 - Attempt immediate restoration on failure. Retain journal on failure/disconnection; never overwrite unrelated manual changes. Block normal close during operations and allow retry after completion. Block close if restoration fails, except non-elevated development mode may close to restart with privilege.
 - Forced termination, power loss or OS shutdown cannot guarantee immediate restoration. ActiveStore changes may disappear on reboot; verify on next launch. No background service/scheduler.

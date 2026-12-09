@@ -60,7 +60,7 @@ foreach ($override in @(@{Virtual=$true},@{Hidden=$true},@{NdisPhysicalMedium=9}
 # provider failures, even when the query would otherwise return no rows.
 function Get-NetIPInterface {
     [CmdletBinding()]param($InterfaceIndex,$AddressFamily,$PolicyStore)
-    [pscustomobject]@{Dhcp=$(if ($script:numericEnums) {[uint8]1} else {'Enabled'})}
+    [pscustomobject]@{Dhcp=$(if ($PolicyStore -eq 'PersistentStore' -and $script:blankSavedDhcp) {$null} elseif ($script:numericEnums) {[uint8]1} else {'Enabled'})}
 }
 function Get-NetIPAddress {
     [CmdletBinding()]param($AddressFamily,$PolicyStore)
@@ -69,7 +69,7 @@ function Get-NetIPAddress {
         Write-Error -Message 'localized no matches' -Category ObjectNotFound -ErrorId 'CmdletizationQuery_NotFound_AddressFamily'; return
     }
     if ($script:queryFailure -eq 'active-address') { Write-Error -Message 'no active rows' -Category ObjectNotFound -ErrorId 'CmdletizationQuery_NotFound_AddressFamily'; return }
-    [pscustomobject]@{InterfaceIndex=4;IPAddress='192.168.1.20';PrefixLength=24;PrefixOrigin=$(if ($script:numericEnums) {[uint16]3} else {'Dhcp'});AddressState=$(if ($script:numericEnums) {[uint16]4} else {'Preferred'});SkipAsSource=$false}
+    [pscustomobject]@{InterfaceIndex=4;IPAddress='192.168.0.2';PrefixLength=24;PrefixOrigin=$(if ($script:numericEnums) {[uint16]3} else {'Dhcp'});AddressState=$(if ($script:numericEnums) {[uint16]4} else {'Preferred'});SkipAsSource=$false}
 }
 function Get-NetRoute {
     [CmdletBinding()]param($AddressFamily,$PolicyStore)
@@ -77,17 +77,18 @@ function Get-NetRoute {
         if ($script:queryFailure -eq 'route') { Write-Error -Message 'private provider detail' -Category ObjectNotFound -ErrorId 'ProviderFailed'; return }
         Write-Error -Message 'localized no matches' -Category ObjectNotFound -ErrorId 'CmdletizationQuery_NotFound'; return
     }
-    [pscustomobject]@{InterfaceIndex=4;DestinationPrefix='192.168.1.0/24';NextHop='0.0.0.0';Protocol=$(if ($script:numericEnums) {[uint16]2} else {'Local'});RouteMetric=256}
+    [pscustomobject]@{InterfaceIndex=4;DestinationPrefix='192.168.0.0/24';NextHop='0.0.0.0';Protocol=$(if ($script:numericEnums) {[uint16]2} else {'Local'});RouteMetric=256}
+    [pscustomobject]@{InterfaceIndex=4;DestinationPrefix='0.0.0.0/0';NextHop='192.168.0.1';Protocol=$(if ($script:numericEnums) {[uint16]19} else {'Dhcp'});RouteMetric=0}
 }
 function Get-DnsClientServerAddress {
     [CmdletBinding()]param($InterfaceIndex,$AddressFamily)
-    [pscustomobject]@{ServerAddresses=@()}
+    [pscustomobject]@{ServerAddresses=@('192.168.0.1')}
 }
-$script:queryFailure=''; $script:numericEnums=$false
+$script:queryFailure=''; $script:numericEnums=$false; $script:blankSavedDhcp=$true
 $snapshot=Snapshot 4
-Assert ($snapshot.dhcp -eq 'Enabled' -and $snapshot.persistentDhcp -eq 'Enabled' -and $snapshot.addresses.Count -eq 1 -and $snapshot.persistentAddresses.Count -eq 0 -and $snapshot.persistentRouteCount -eq 0) 'empty DHCP persistent store is valid'
+Assert ($snapshot.dhcp -eq 'Enabled' -and $snapshot.persistentDhcp -eq '' -and $snapshot.addresses.Count -eq 1 -and $snapshot.persistentAddresses.Count -eq 0 -and $snapshot.persistentRouteCount -eq 0) 'empty DHCP persistent store is valid'
 Check-Baseline $snapshot
-$script:numericEnums=$true
+$script:numericEnums=$true; $script:blankSavedDhcp=$false
 $numeric=Snapshot 4
 Check-Baseline $numeric
 Assert ($numeric.dhcp -eq 'Enabled' -and $numeric.persistentDhcp -eq 'Enabled' -and $numeric.addresses[0].origin -eq 'Dhcp' -and $numeric.addresses[0].state -eq 'Preferred' -and $numeric.routes[0].protocol -eq 'Local') 'numeric CIM enum normalization'
@@ -96,6 +97,9 @@ Assert ((Network-Enum $null 'dhcp') -eq '' -and (Network-Enum 99 'origin') -eq '
 $script:numericEnums=$false
 foreach ($case in @(
     @{key='persistentDhcp'; value='Disabled'; error='BASELINE_DHCP_MODE'},
+    @{key='persistentDhcp'; value='Unknown'; error='BASELINE_DHCP_MODE'},
+    @{key='persistentDhcp'; value=$null; error='BASELINE_DHCP_MODE'},
+    @{key='dhcp'; value=''; error='BASELINE_DHCP_MODE'},
     @{key='persistentAddresses'; value=@('10.0.0.2'); error='BASELINE_SAVED_ADDRESS'},
     @{key='persistentRouteCount'; value=1; error='BASELINE_SAVED_ROUTE'},
     @{key='addresses'; value=@(@{origin='Manual';ip='10.0.0.2'}); error='BASELINE_ACTIVE_ADDRESS'},
@@ -134,7 +138,7 @@ function Snapshot($i) {
         if ($script:specialRoute) { $routes+=@{destination='10.1.0.0/16';nextHop='10.0.0.1';protocol='NetMgmt';metric=10} }
         $dns=if ($script:dnsChanged) {@('8.8.8.8','1.1.1.1')} else {@('1.1.1.1','8.8.8.8')}
         if ($script:noGateway) { $routes=@(); $dns=@() }
-        $savedDhcp=if ($script:mixed) {'Enabled'} else {'Disabled'}
+        $savedDhcp=if ($script:mixed) {'Enabled'} elseif ($script:blankSavedDhcp) {''} else {'Disabled'}
         $savedRoutes=@($routes)
         if ($script:alias -and $script:probeRoute) { $routes+=@{destination=($peerIp -replace '\.1$','.0/24');nextHop='0.0.0.0';protocol='Local';metric=256} }
         return @{dhcp='Disabled';persistentDhcp=$savedDhcp;addresses=$addresses;persistentAddresses=@($saved | ForEach-Object {$_.ip});persistentAddressRecords=$saved;routes=$routes;persistentRoutes=$savedRoutes;persistentRouteCount=$savedRoutes.Count;dns=@($dns)}
@@ -143,7 +147,10 @@ function Snapshot($i) {
     if ($script:mode -eq 'static') { $addresses=@(@{ip=$ip;prefix=24;origin='Manual';state='Preferred'}); if ($script:probeRoute) { $routes=@(@{destination=($peerIp -replace '\.1$','.0/24');nextHop='0.0.0.0';protocol='Local';metric=256}) } }
     if ($script:mode -eq 'custom') { $addresses=@(@{ip='10.0.0.2';prefix=24;origin='Manual';state='Preferred'}) }
     $dhcp=if ($script:mode -eq 'dhcp') {'Enabled'} else {'Disabled'}
-    return @{dhcp=$dhcp;persistentDhcp='Enabled';addresses=$addresses;persistentAddresses=@();routes=$routes;persistentRouteCount=0;dns=@('1.1.1.1')}
+    $savedDhcp=if ($script:changedSavedDhcp) {'Disabled'} elseif ($script:blankSavedDhcp) {''} else {'Enabled'}
+    $saved=if ($script:changedSavedAddress) {@{ip='10.0.0.9';prefix=24;origin='Manual'}} else {$null}
+    $savedRecords=@($saved | Where-Object {$_})
+    return @{dhcp=$dhcp;persistentDhcp=$savedDhcp;addresses=$addresses;persistentAddresses=@($savedRecords | ForEach-Object {$_.ip});persistentAddressRecords=$savedRecords;routes=$routes;persistentRouteCount=0;dns=@('1.1.1.1')}
 }
 function Get-NetRoute { [CmdletBinding()]param($AddressFamily,$PolicyStore) if ($script:conflict) { [pscustomobject]@{InterfaceIndex=8;NextHop='0.0.0.0';DestinationPrefix=$script:conflictPrefix} } }
 function Get-NetIPAddress { [CmdletBinding()]param($AddressFamily,$PolicyStore) }
@@ -160,6 +167,7 @@ function Set-Address($i,$mode,$store) {
     Assert (Test-Path -LiteralPath $journal) 'write-ahead journal exists'
     Assert ($i -eq 4) 'only target interface'
     $script:writes++
+    $script:stores+=@($store)
     if ($mode -eq 'static') { $script:mode='static'; if ($script:applyFail) { throw 'NETSH_FAILED' } }
     else { if ($script:restoreFail) { throw 'NETSH_FAILED' }; $script:mode='dhcp' }
 }
@@ -179,6 +187,7 @@ function Remove-TestAddress($i) {
 function Reset-Case {
     if (Test-Path -LiteralPath $journal) { Remove-Item -LiteralPath $journal -Force }
     $script:applyFailure=$null
+    $script:blankSavedDhcp=$false; $script:changedSavedDhcp=$false; $script:changedSavedAddress=$false; $script:stores=@()
     $script:admin=$true; $script:missing=$false; $script:mode='dhcp'; $script:conflict=$false; $script:applyFail=$false; $script:restoreFail=$false; $script:writes=0
     $script:conflictPrefix='192.168.0.0/24'
     $script:wrongIndex=$false; $script:wrongBootNic=$false; $script:wrongBootRoute=$false; $script:bootSource=$null; $script:peerIp='192.168.0.1'
@@ -187,6 +196,24 @@ function Reset-Case {
 }
 try {
     Reset-Case; Apply; Assert ($script:mode -eq 'static') 'apply'; Assert (Test-Path $journal) 'pending'; Assert-Throws {Apply} 'PENDING_RESTORE'; Restore; Assert ($script:mode -eq 'dhcp' -and !(Test-Path $journal)) 'restore'; Restore; Assert ($script:writes -eq 2) 'idempotence'
+    # Actual Realtek/Windows observation: valid ActiveStore DHCP, blank saved
+    # Dhcp field, no saved addresses/routes. Exercise the full transaction,
+    # not just the initial guard; the read-only probe and journal must work too.
+    Reset-Case; $script:blankSavedDhcp=$true; $script:conflict=$true; $script:conflictPrefix='172.16.3.0/24'; Apply
+    Assert ((Read-Journal).original.persistentDhcp -eq '') 'blank saved mode survives journal serialization'
+    $script:probeRoute=$true; $script:peerAvailable=$true; $script:peerReachable=$true
+    Assert ((Probe) -eq '02-22-33-44-55-66') 'blank saved DHCP permits probe'
+    Restore; Assert ($script:mode -eq 'dhcp' -and !(Test-Path $journal) -and ($script:stores -join ',') -eq 'active,active') 'blank saved mode only writes ActiveStore'
+    Reset-Case; $script:blankSavedDhcp=$true; $script:applyFail=$true; Assert-Throws {Apply} 'APPLY_ROLLED_BACK'
+    Assert (!(Test-Path $journal) -and ($script:stores -join ',') -eq 'active,active') 'blank saved mode rollback'
+    Reset-Case; $script:blankSavedDhcp=$true; Apply; $script:changedSavedDhcp=$true
+    Assert-Throws {Restore} 'CONFIG_CHANGED'; Assert ($script:writes -eq 1 -and (Test-Path $journal)) 'contradictory saved mode never triggers persistent write'
+    $script:changedSavedDhcp=$false; Restore
+    Reset-Case; $script:blankSavedDhcp=$true; Apply; $script:changedSavedAddress=$true
+    Assert-Throws {Restore} 'CONFIG_CHANGED'; Assert ($script:writes -eq 1 -and (Test-Path $journal)) 'foreign persistent address preserved'
+    $script:changedSavedAddress=$false; Restore
+    Reset-Case; $script:blankSavedDhcp=$true; $script:mode='fixed'; Apply; Restore
+    Assert ($script:writes -eq 2 -and !(Test-Path $journal)) 'static mode with blank saved DHCP still requires matching saved addresses/routes'
     Reset-Case; $script:applyFail=$true; Assert-Throws {Apply} 'APPLY_ROLLED_BACK'; Assert ($script:mode -eq 'dhcp' -and !(Test-Path $journal)) 'rollback'; Assert ($script:applyFailure -eq 'NETSH_FAILED') 'rollback retains original failure'
     Reset-Case; $script:applyFail=$true; $script:restoreFail=$true; Assert-Throws {Apply} 'ROLLBACK_FAILED'; Assert (Test-Path $journal) 'failed rollback preserves journal'; Assert ($script:applyFailure -eq 'NETSH_FAILED') 'failed rollback retains cause'; $script:restoreFail=$false; Restore; Assert (!(Test-Path $journal)) 'retry'
     Reset-Case; Apply; $script:missing=$true; Assert-Throws {Restore} 'ADAPTER_MISSING'; Assert (Test-Path $journal) 'missing adapter preserves journal'; $script:missing=$false; Restore
