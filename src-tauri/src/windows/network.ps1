@@ -37,7 +37,55 @@ function Network-Enum($value,$kind) {
     return $text
 }
 function Address-Record($a) { @{ip=[string]$a.IPAddress; prefix=[int]$a.PrefixLength; origin=(Network-Enum $a.PrefixOrigin 'origin'); state=(Network-Enum $a.AddressState 'state'); skip=[bool]$a.SkipAsSource} }
-function Route-Record($r) { @{destination=[string]$r.DestinationPrefix; nextHop=[string]$r.NextHop; protocol=(Network-Enum $r.Protocol 'protocol'); metric=[int]$r.RouteMetric} }
+# NetTCPIP reports some DHCP default routes as NetMgmt (see Microsoft's
+# Find-NetRoute example). Only accept a computed, non-advertised default
+# with a finite lease; NetMgmt alone does not establish DHCP provenance.
+function Route-Record($r) {
+    $protocol = Network-Enum $r.Protocol 'protocol'
+    $lifetime = $r.ValidLifetime
+    $leased = ($protocol -eq 'NetMgmt' -and $r.DestinationPrefix -eq '0.0.0.0/0' -and
+        [string]$r.TypeOfRoute -in @('3','Computed') -and [string]$r.Publish -in @('0','No') -and
+        $r.IsStatic -ne $true -and $lifetime -is [TimeSpan] -and
+        $lifetime.TotalSeconds -gt 0 -and $lifetime.TotalSeconds -lt [uint32]::MaxValue)
+    return @{destination=[string]$r.DestinationPrefix; nextHop=[string]$r.NextHop; protocol=$protocol; metric=[int]$r.RouteMetric; leasedDefault=[bool]$leased}
+}
+# Only an on-subnet unicast gateway of a DHCP address can qualify. Never
+# accept arbitrary NetMgmt host/network routes, even if they are temporary.
+function Dhcp-GatewayOnLink($gateway,$addresses) {
+    $gw = $null
+    if (![Net.IPAddress]::TryParse([string]$gateway,[ref]$gw) -or $gw.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork) { return $false }
+    $right = $gw.GetAddressBytes()
+    if ($right[0] -eq 0 -or $right[0] -eq 127 -or $right[0] -ge 224) { return $false }
+    foreach ($a in @($addresses | Where-Object { $_.origin -eq 'Dhcp' -and $_.prefix -ge 1 -and $_.prefix -le 32 })) {
+        $addr = $null
+        if (![Net.IPAddress]::TryParse([string]$a.ip,[ref]$addr) -or $addr.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork -or $addr.Equals($gw)) { continue }
+        $left = $addr.GetAddressBytes(); $bits = [int]$a.prefix; $match = $true
+        for ($b=0; $b -lt $bits; $b++) {
+            $n=[int][Math]::Floor($b/8); $m=128 -shr ($b%8)
+            if (($left[$n] -band $m) -ne ($right[$n] -band $m)) { $match=$false; break }
+        }
+        if (!$match) { continue }
+        if ($bits -lt 31) {
+            $zero=$true; $ones=$true
+            for ($b=$bits; $b -lt 32; $b++) {
+                $n=[int][Math]::Floor($b/8); $m=128 -shr ($b%8)
+                if (($right[$n] -band $m) -ne 0) { $zero=$false } else { $ones=$false }
+            }
+            if ($zero -or $ones) { continue }
+        }
+        return $true
+    }
+    return $false
+}
+function Dhcp-RoutesCompatible($s) {
+    $other = @($s.routes | Where-Object { $_.protocol -notin @('Dhcp','Local') })
+    if ($other.Count -eq 0) { return $true }
+    if ($s.dhcp -ne 'Enabled' -or $s.persistentRouteCount -ne 0 -or $other.Count -ne 1 -or
+        @($s.routes | Where-Object destination -eq '0.0.0.0/0').Count -ne 1) { return $false }
+    $r = $other[0]
+    return ($r.protocol -eq 'NetMgmt' -and $r.destination -eq '0.0.0.0/0' -and
+        $r.leasedDefault -is [bool] -and $r.leasedDefault -and (Dhcp-GatewayOnLink $r.nextHop $s.addresses))
+}
 # NetTCPIP CDXML cmdlets can report an empty store as ObjectNotFound,
 # rather than returning an empty collection. Only the specific no-match error
 # from the expected cmdlet is an empty result; provider/access errors fail closed.
@@ -82,7 +130,7 @@ function Check-Baseline($s) {
     if (@($s.persistentAddresses).Count -ne 0) { throw 'BASELINE_SAVED_ADDRESS' }
     if ($s.persistentRouteCount -ne 0) { throw 'BASELINE_SAVED_ROUTE' }
     if (@($s.addresses | Where-Object { $_.origin -notin @('Dhcp','WellKnown') }).Count -ne 0) { throw 'BASELINE_ACTIVE_ADDRESS' }
-    if (@($s.routes | Where-Object { $_.protocol -notin @('Dhcp','Local') }).Count -ne 0) { throw 'BASELINE_ACTIVE_ROUTE' }
+    if (!(Dhcp-RoutesCompatible $s)) { throw 'BASELINE_ACTIVE_ROUTE' }
     if (@($s.addresses | Where-Object ip -eq $ip).Count -ne 0) { throw 'ADDRESS_IN_USE' }
 }
 # Static connections are never replaced: add only one ActiveStore address, and
@@ -175,7 +223,7 @@ function Restore {
     }
     $s = Snapshot $i
     # Do not overwrite a user's later manual configuration or unrelated persistent settings.
-    if (@($s.addresses | Where-Object { $_.origin -notin @('Dhcp','WellKnown') -and ($_.origin -ne 'Manual' -or $_.ip -ne $ip -or $_.prefix -ne $prefix) }).Count -ne 0 -or @($s.persistentAddresses | Where-Object { $_ -ne $ip }).Count -ne 0 -or $s.persistentRouteCount -ne 0 -or @($s.routes | Where-Object { $_.protocol -notin @('Dhcp','Local') }).Count -ne 0) { throw 'CONFIG_CHANGED' }
+    if (@($s.addresses | Where-Object { $_.origin -notin @('Dhcp','WellKnown') -and ($_.origin -ne 'Manual' -or $_.ip -ne $ip -or $_.prefix -ne $prefix) }).Count -ne 0 -or @($s.persistentAddresses | Where-Object { $_ -ne $ip }).Count -ne 0 -or $s.persistentRouteCount -ne 0 -or !(Dhcp-RoutesCompatible $s)) { throw 'CONFIG_CHANGED' }
     if (!(Saved-DhcpCompatible $s 'Enabled') -or @($s.persistentAddresses).Count -ne 0) {
         # A blank saved Dhcp value does not require repair. Only attempt a
         # persistent repair when the saved store actually contains our exact
@@ -188,7 +236,7 @@ function Restore {
     }
     if ($s.dhcp -ne 'Enabled' -or @($s.addresses | Where-Object { $_.ip -eq $ip -and $_.origin -eq 'Manual' }).Count -ne 0) { Set-Address $i 'dhcp' 'active' }
     $s = Snapshot $i
-    if ($s.dhcp -ne 'Enabled' -or !(Saved-DhcpCompatible $s 'Enabled') -or @($s.persistentAddresses).Count -ne 0 -or $s.persistentRouteCount -ne 0 -or @($s.addresses | Where-Object { $_.origin -notin @('Dhcp','WellKnown') }).Count -ne 0 -or @($s.routes | Where-Object { $_.protocol -notin @('Dhcp','Local') }).Count -ne 0) { throw 'RESTORE_VERIFY_FAILED' }
+    if ($s.dhcp -ne 'Enabled' -or !(Saved-DhcpCompatible $s 'Enabled') -or @($s.persistentAddresses).Count -ne 0 -or $s.persistentRouteCount -ne 0 -or @($s.addresses | Where-Object { $_.origin -notin @('Dhcp','WellKnown') }).Count -ne 0 -or !(Dhcp-RoutesCompatible $s)) { throw 'RESTORE_VERIFY_FAILED' }
     Remove-Item -LiteralPath $journal -Force
 }
 function Check-Overlap($i) {
@@ -239,7 +287,7 @@ function Apply {
         for ($n=0; $n -lt 20; $n++) {
             $s = Snapshot $i
             if (!(Saved-DhcpCompatible $s 'Enabled') -or @($s.persistentAddresses).Count -ne 0 -or $s.persistentRouteCount -ne 0) { throw 'PERSISTENT_CHANGED' }
-            if ($s.dhcp -eq 'Disabled' -and @($s.addresses | Where-Object { $_.origin -notin @('WellKnown') }).Count -eq 1 -and @($s.addresses | Where-Object { $_.ip -eq $ip -and $_.prefix -eq $prefix -and $_.origin -eq 'Manual' -and $_.state -eq 'Preferred' }).Count -eq 1 -and @($s.routes | Where-Object destination -eq '0.0.0.0/0').Count -eq 0) { $ready=$true; break }
+            if ($s.dhcp -eq 'Disabled' -and @($s.addresses | Where-Object { $_.origin -notin @('WellKnown') }).Count -eq 1 -and @($s.addresses | Where-Object { $_.ip -eq $ip -and $_.prefix -eq $prefix -and $_.origin -eq 'Manual' -and $_.state -eq 'Preferred' }).Count -eq 1 -and @($s.routes | Where-Object destination -eq '0.0.0.0/0').Count -eq 0 -and @($s.routes | Where-Object { $_.protocol -ne 'Local' }).Count -eq 0) { $ready=$true; break }
             Start-Sleep -Milliseconds 500
         }
         if (!$ready) { throw 'APPLY_VERIFY_FAILED' }

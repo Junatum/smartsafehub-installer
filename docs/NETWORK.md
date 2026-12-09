@@ -2,7 +2,7 @@
 
 macOS/Linux use a separate secondary IPv4 mechanism; see [Platforms](PLATFORMS.md).
 
-Development validation on Windows 10/11 x64, not an official end-user release. Default builds support real transfer, but do not confirm transfer or reset the router during network-only tests. Ordinary DHCP and static IPv4 physical Ethernet adapters with consistent address/route settings are supported. DHCP mode is read from ActiveStore; a blank Dhcp property on a valid PersistentStore interface row is normal. Mixed DHCP/manual addresses and special routes are rejected. Wi-Fi, VPN, virtual adapters, DNS, IPv6 and firewall are not directly modified.
+Development validation on Windows 10/11 x64, not an official end-user release. Default builds support real transfer, but do not confirm transfer or reset the router during network-only tests. Ordinary DHCP and static IPv4 physical Ethernet adapters with consistent address/route settings are supported. DHCP mode is read from ActiveStore; a blank Dhcp property on a valid PersistentStore interface row is normal. Mixed DHCP/manual addresses and special routes are rejected. A single NetMgmt default route is accepted in DHCP mode only when NetTCPIP reports a computed, non-advertised finite-lifetime route with an on-subnet DHCP gateway and no saved routes. Other NetMgmt routes remain rejected. Wi-Fi, VPN, virtual adapters, DNS, IPv6 and firewall are not directly modified.
 
 ## Usage and elevation
 

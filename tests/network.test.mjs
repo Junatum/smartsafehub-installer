@@ -131,3 +131,20 @@ test('Windows ActiveStore DHCP does not require a populated PersistentStore Dhcp
  const restore=ps.slice(ps.indexOf('function Restore {'),ps.indexOf('function Check-Overlap'));
  assert.ok(restore.indexOf('persistentAddressRecords')<restore.indexOf("Set-Address $i 'dhcp' 'persistent'"));
 });
+
+
+test('Windows DHCP route compatibility is restricted to a single computed finite on-link NetMgmt default',()=>{
+ const ps=read('src-tauri/src/windows/network.ps1');
+ const helper=ps.slice(ps.indexOf('function Route-Record'),ps.indexOf('function Read-NetworkRows'));
+ for(const guard of ['ValidLifetime','TypeOfRoute','Publish','IsStatic','[TimeSpan]','[uint32]::MaxValue','leasedDefault','Dhcp-GatewayOnLink','persistentRouteCount','other.Count -ne 1'])assert.ok(helper.includes(guard),guard);
+ assert.match(helper,/\$r\.destination -eq '0\.0\.0\.0\/0'/);
+ assert.match(helper,/\$r\.leasedDefault -is \[bool\]/);
+ assert.match(helper,/\$_\.origin -eq 'Dhcp'/);
+ const baseline=ps.slice(ps.indexOf('function Check-Baseline'),ps.indexOf('function Address-Keys'));
+ const restore=ps.slice(ps.indexOf('function Restore {'),ps.indexOf('function Check-Overlap'));
+ const pending=ps.slice(ps.indexOf('function Pending-Adapter'),ps.indexOf('function Probe'));
+ assert.match(baseline,/!\(Dhcp-RoutesCompatible \$s\)/);
+ assert.equal(restore.split('!(Dhcp-RoutesCompatible $s)').length-1,2);
+ assert.match(pending,/\$_\.protocol -ne 'Local'/);
+ assert.doesNotMatch(pending,/Dhcp-RoutesCompatible/);
+});

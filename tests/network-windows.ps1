@@ -108,6 +108,29 @@ foreach ($case in @(
     $candidate=$snapshot.Clone(); $candidate[$case.key]=$case.value
     Assert-Throws {Check-Baseline $candidate} $case.error
 }
+# A DHCP default route can be reported as NetMgmt, as in Microsoft's
+# Find-NetRoute example. Only a finite computed on-link default qualifies.
+$leaseRoute = @{DestinationPrefix='0.0.0.0/0';NextHop='192.168.0.1';Protocol=3;RouteMetric=0;
+    TypeOfRoute=3;Publish='No';ValidLifetime=[TimeSpan]::FromHours(8);IsStatic=$null}
+$candidate=$snapshot.Clone(); $candidate.routes=@((Route-Record ([pscustomobject]$leaseRoute)))
+Check-Baseline $candidate
+Assert ($candidate.routes[0].leasedDefault) 'finite NetMgmt default accepted with DHCP address'
+foreach ($override in @(
+    @{DestinationPrefix='10.0.0.0/24'}, @{NextHop='10.0.0.1'}, @{NextHop='0.0.0.0'},
+    @{NextHop='192.168.0.0'}, @{NextHop='192.168.0.255'}, @{NextHop='192.168.0.2'},
+    @{ValidLifetime=[TimeSpan]::MaxValue}, @{ValidLifetime=$null}, @{ValidLifetime=[TimeSpan]::Zero},
+    @{TypeOfRoute=2}, @{Publish='Yes'}, @{IsStatic=$true}
+)) {
+    $r=$leaseRoute.Clone(); foreach ($key in $override.Keys) { $r[$key]=$override[$key] }
+    $candidate=$snapshot.Clone(); $candidate.routes=@((Route-Record ([pscustomobject]$r)))
+    Assert-Throws {Check-Baseline $candidate} 'BASELINE_ACTIVE_ROUTE'
+}
+$candidate=$snapshot.Clone(); $candidate.routes=@((Route-Record ([pscustomobject]$leaseRoute)),@{destination='0.0.0.0/0';nextHop='192.168.0.3';protocol='Dhcp'})
+Assert-Throws {Check-Baseline $candidate} 'BASELINE_ACTIVE_ROUTE'
+$candidate=$snapshot.Clone(); $candidate.routes=@((Route-Record ([pscustomobject]$leaseRoute))); $candidate.persistentRouteCount=1
+Assert-Throws {Check-Baseline $candidate} 'BASELINE_SAVED_ROUTE'
+$candidate=$snapshot.Clone(); $candidate.routes=@((Route-Record ([pscustomobject]$leaseRoute))); $candidate.addresses=@()
+Assert-Throws {Check-Baseline $candidate} 'BASELINE_ACTIVE_ROUTE'
 $script:queryFailure='address'; Assert-Throws {Snapshot 4} 'SNAPSHOT_ADDRESS_FAILED'
 $script:queryFailure='route'; Assert-Throws {Snapshot 4} 'SNAPSHOT_ROUTE_FAILED'
 $script:queryFailure='active-address'; Assert-Throws {Snapshot 4} 'SNAPSHOT_ADDRESS_FAILED'
@@ -146,6 +169,10 @@ function Snapshot($i) {
     $addresses=@(); $routes=@()
     if ($script:mode -eq 'static') { $addresses=@(@{ip=$ip;prefix=24;origin='Manual';state='Preferred'}); if ($script:probeRoute) { $routes=@(@{destination=($peerIp -replace '\.1$','.0/24');nextHop='0.0.0.0';protocol='Local';metric=256}) } }
     if ($script:mode -eq 'custom') { $addresses=@(@{ip='10.0.0.2';prefix=24;origin='Manual';state='Preferred'}) }
+    if ($script:mode -eq 'dhcp' -and $script:netMgmtLease) {
+        $addresses=@(@{ip='192.168.0.2';prefix=24;origin='Dhcp';state='Preferred';skip=$false})
+        $routes=@((Route-Record ([pscustomobject]$leaseRoute)))
+    }
     $dhcp=if ($script:mode -eq 'dhcp') {'Enabled'} else {'Disabled'}
     $savedDhcp=if ($script:changedSavedDhcp) {'Disabled'} elseif ($script:blankSavedDhcp) {''} else {'Enabled'}
     $saved=if ($script:changedSavedAddress) {@{ip='10.0.0.9';prefix=24;origin='Manual'}} else {$null}
@@ -187,7 +214,7 @@ function Remove-TestAddress($i) {
 function Reset-Case {
     if (Test-Path -LiteralPath $journal) { Remove-Item -LiteralPath $journal -Force }
     $script:applyFailure=$null
-    $script:blankSavedDhcp=$false; $script:changedSavedDhcp=$false; $script:changedSavedAddress=$false; $script:stores=@()
+    $script:netMgmtLease=$false; $script:blankSavedDhcp=$false; $script:changedSavedDhcp=$false; $script:changedSavedAddress=$false; $script:stores=@()
     $script:admin=$true; $script:missing=$false; $script:mode='dhcp'; $script:conflict=$false; $script:applyFail=$false; $script:restoreFail=$false; $script:writes=0
     $script:conflictPrefix='192.168.0.0/24'
     $script:wrongIndex=$false; $script:wrongBootNic=$false; $script:wrongBootRoute=$false; $script:bootSource=$null; $script:peerIp='192.168.0.1'
@@ -204,6 +231,13 @@ try {
     $script:probeRoute=$true; $script:peerAvailable=$true; $script:peerReachable=$true
     Assert ((Probe) -eq '02-22-33-44-55-66') 'blank saved DHCP permits probe'
     Restore; Assert ($script:mode -eq 'dhcp' -and !(Test-Path $journal) -and ($script:stores -join ',') -eq 'active,active') 'blank saved mode only writes ActiveStore'
+    Reset-Case; $script:blankSavedDhcp=$true; $script:netMgmtLease=$true; Apply
+    Assert ((Read-Journal).original.routes[0].leasedDefault -eq $true) 'DHCP route evidence survives journal'
+    $script:probeRoute=$true; $script:peerAvailable=$true; $script:peerReachable=$true
+    Assert ((Probe) -eq '02-22-33-44-55-66') 'NetMgmt DHCP baseline allows probe on temporary local route'
+    Restore; Assert ($script:mode -eq 'dhcp' -and !(Test-Path $journal) -and ($script:stores -join ',') -eq 'active,active') 'NetMgmt DHCP restore validates renewed default route'
+    Reset-Case; $script:blankSavedDhcp=$true; $script:netMgmtLease=$true; $script:applyFail=$true; Assert-Throws {Apply} 'APPLY_ROLLED_BACK'
+    Assert (!(Test-Path $journal) -and ($script:stores -join ',') -eq 'active,active') 'NetMgmt DHCP rollback'
     Reset-Case; $script:blankSavedDhcp=$true; $script:applyFail=$true; Assert-Throws {Apply} 'APPLY_ROLLED_BACK'
     Assert (!(Test-Path $journal) -and ($script:stores -join ',') -eq 'active,active') 'blank saved mode rollback'
     Reset-Case; $script:blankSavedDhcp=$true; Apply; $script:changedSavedDhcp=$true
