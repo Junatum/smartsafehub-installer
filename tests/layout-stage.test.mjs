@@ -24,7 +24,7 @@ test('guide-first connection and recovery keep the existing safety controls', ()
  assert.match(connection, /\{lanPortLabel\}/);
  assert.match(connection, /checked=\{state.connected\} disabled=\{state.adapter===null\|\|busy\|\|networkBlocked\}/);
 
- assert.match(source, /그림은 참고용이며 모델명울 확인해주세요/);
+ assert.match(source, /그림은 참고용이며 모델명을 확인해주세요/);
  assert.match(source, /마지막 응답 수신\. 공유기 설치·부팅 대기/);
  assert.match(style, /\.connection i::before, \.connection i::after, \.failsafe-wire::before, \.failsafe-wire::after/);
  assert.match(pilot, /guide-columns pilot-layout/);
