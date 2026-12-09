@@ -33,3 +33,15 @@ test('native preflight stays before transfer and raw command details are not exp
  assert.ok(!diagnosticCodes.includes('rawError'));
  for(const code of ['recovery_revalidate_start','transfer_io_start','transfer_not_started','transfer_outcome_unknown']) assert.ok(diagnosticCodes.includes(code));
 });
+
+
+test('Windows recovery pins the outbound interface before WRQ without altering firewall policy',()=>{
+ const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+ const n=read('src-tauri/src/network.rs'),engine=read('engine/src/tftp.rs'),ui=read('src/main.tsx');
+ assert.match(n,/crate::platform::recovery_link\(self.request.index,&self.request.guid,&self.request.mac\)!="up"/);
+ assert.match(n,/self.request.index.to_be\(\)/);
+ assert.match(n,/setsockopt\(socket.as_raw_socket\(\) as usize,IPPROTO_IP,IP_UNICAST_IF/);
+ assert.ok(engine.indexOf('setup(&socket)')<engine.indexOf('let peer = exchange'));
+ assert.match(ui,/platform==='windows'&&transferState==='failed'&&tftpSummary\?\.outcome==='ack_timeout'&&tftpSummary.failedBlock===0/);
+ assert.doesNotMatch(n,/New-NetFirewallRule|Set-NetFirewallProfile/);
+});

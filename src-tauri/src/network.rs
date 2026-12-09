@@ -240,7 +240,20 @@ impl RecoverySession<'_> {
             let result=unsafe {libc::setsockopt(socket.as_raw_fd(),libc::IPPROTO_IP,libc::IP_BOUND_IF,(&index as *const libc::c_uint).cast(),std::mem::size_of_val(&index) as libc::socklen_t)};
             if result!=0 {return Err(std::io::Error::last_os_error());}
         }
-        #[cfg(not(target_os="macos"))]
+        #[cfg(target_os="windows")]
+        {
+            use std::os::windows::io::AsRawSocket;
+            use windows_sys::Win32::Networking::WinSock::{setsockopt, WSAGetLastError, IPPROTO_IP, IP_UNICAST_IF, SOCKET_ERROR};
+            // Keep the existing journal/route/MAC preflight. Pin outbound traffic
+            // to the selected NIC in addition to the fixed local IPv4 bind.
+            if crate::platform::recovery_link(self.request.index,&self.request.guid,&self.request.mac)!="up" {
+                return Err(std::io::Error::other("recovery interface unavailable"));
+            }
+            let index=self.request.index.to_be(); // Winsock expects network byte order.
+            let result=unsafe {setsockopt(socket.as_raw_socket() as usize,IPPROTO_IP,IP_UNICAST_IF,(&index as *const u32).cast(),std::mem::size_of_val(&index) as i32)};
+            if result==SOCKET_ERROR {return Err(std::io::Error::from_raw_os_error(unsafe {WSAGetLastError()}));}
+        }
+        #[cfg(not(any(target_os="macos",target_os="windows")))]
         let _=socket;
         Ok(())
     }

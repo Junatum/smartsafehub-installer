@@ -25,6 +25,11 @@ fn list_devices() -> Vec<DeviceDto> {
 async fn list_adapters() -> Result<Vec<platform::Adapter>, String> {
     tauri::async_runtime::spawn_blocking(platform::list_adapters).await.map_err(|_| "네트워크 조회 작업이 중단되었습니다.".to_string())?
 }
+// Read-only, exact NIC identity; not a network mutation or recovery authorization.
+#[tauri::command]
+async fn recovery_link(index:u32,guid:String,mac:String)->&'static str {
+    tauri::async_runtime::spawn_blocking(move || platform::recovery_link(index,&guid,&mac)).await.unwrap_or("unknown")
+}
 #[tauri::command]
 fn platform_info() -> &'static str { std::env::consts::OS }
 #[tauri::command]
@@ -296,7 +301,7 @@ fn main() {
     let _instance = network::instance_lock().expect("Another installer is running or the recovery directory is inaccessible");
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, stock_boot_open, boot_recheck, sysupgrade_export, diagnostics_save, local_factory_prepare, local_manifest_prepare, recovery_pilot_test, stock_prepare_auto, openssh_notices])
+        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, stock_boot_open, boot_recheck, sysupgrade_export, diagnostics_save, local_factory_prepare, local_manifest_prepare, recovery_pilot_test, stock_prepare_auto, openssh_notices, recovery_link])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]

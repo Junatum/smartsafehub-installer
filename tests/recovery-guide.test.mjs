@@ -118,3 +118,18 @@ test('자동 및 수동 카운트다운은 1초 준비 시간과 10초 유지 �
  assert.equal((ui.match(/1초 후 10초 카운트다운/g)||[]).length,2);
  assert.doesNotMatch(ui,/2초 후 10초 카운트다운/);
 });
+
+
+test('Windows recovery guide polls the exact NIC through a native read-only API',()=>{
+ const ui=read('src/RecoveryGuide.tsx'),app=read('src/main.tsx'),native=read('src-tauri/src/platform.rs'),main=read('src-tauri/src/main.rs');
+ assert.match(ui,/windows\?await invoke<Link>\('recovery_link',\{index:adapter.index,guid:adapter.guid,mac:adapter.mac\}\):selectedLink/);
+ assert.match(app,/windows=\{platform==='windows'\}/);
+ assert.match(main,/spawn_blocking\(move \|\| platform::recovery_link\(index,&guid,&mac\)\)/);
+ assert.match(native,/GetIfEntry2\(&mut row\)/);
+ assert.match(native,/!actual_guid.eq_ignore_ascii_case\(guid\)/);
+ assert.match(native,/!actual_mac.eq_ignore_ascii_case\(mac\)/);
+ assert.match(native,/\(1,2\|7,2\)=>"down"/);
+ assert.match(native,/row.PhysicalAddressLength!=6/);
+ assert.match(ui,/const POLL_MS=500/);
+ assert.equal(BUFFER_MS,1000);assert.equal(HOLD_MS,10000);
+});

@@ -8,7 +8,7 @@ import type { Guide, Link } from './recovery-guide.ts';
 
 const POLL_MS=500;
 
-export function RecoveryGuide({adapter,busy,ready,onReady,demo=false,onDiagnostic,audio}:{adapter:Adapter;busy:boolean;ready:boolean;onReady:(v:boolean)=>void;demo?:boolean;onDiagnostic?:(code:DiagnosticCode)=>void;audio:{current:AudioContext|null}}){
+export function RecoveryGuide({adapter,busy,ready,onReady,demo=false,windows=false,onDiagnostic,audio}:{adapter:Adapter;busy:boolean;ready:boolean;onReady:(v:boolean)=>void;demo?:boolean;windows?:boolean;onDiagnostic?:(code:DiagnosticCode)=>void;audio:{current:AudioContext|null}}){
   const [guide,setGuide]=useState(idleGuide),[link,setLink]=useState<Link>('unknown'),[soundFailed,setSoundFailed]=useState(false);
   const current=useRef<Guide>(guide),played=useRef(false),generation=useRef(0);
   const inFlight=useRef(false);
@@ -46,7 +46,7 @@ export function RecoveryGuide({adapter,busy,ready,onReady,demo=false,onDiagnosti
         inFlight.current=true;
         const id=generation.current;
         let value:Link='unknown';
-        try{value=selectedLink(adapter,await invoke<Adapter[]>('list_adapters'));}catch{/* read failure is not power-off */}
+        try{value=windows?await invoke<Link>('recovery_link',{index:adapter.index,guid:adapter.guid,mac:adapter.mac}):selectedLink(adapter,await invoke<Adapter[]>('list_adapters'));}catch{/* read failure is not power-off */}
         finally{inFlight.current=false;}
         if(!disposed&&id===generation.current&&watching(current.current)){
           setLink(value);update(observeLink(current.current,value,performance.now()));
@@ -56,7 +56,7 @@ export function RecoveryGuide({adapter,busy,ready,onReady,demo=false,onDiagnosti
     }
     void poll();
     return ()=>{disposed=true;if(timer!==undefined)window.clearTimeout(timer);};
-  },[isWatching,adapter,demo]);
+  },[isWatching,adapter,demo,windows]);
   useEffect(()=>{onDiagnostic?.(`reset_${guide.phase.replace('-','_')}` as DiagnosticCode);},[guide.phase]);
   function simulatedLink(value:Link){
     if(!demo||!watching(current.current))return;
