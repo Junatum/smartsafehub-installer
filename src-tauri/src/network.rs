@@ -431,6 +431,15 @@ fn decode(bytes: &[u8]) -> Result<Status,String> {
             "ADMIN_REQUIRED" => "win_network_admin",
             "PENDING_REQUIRED"|"PENDING_RESTORE" => "win_network_pending",
             "UNSUPPORTED_CONFIG" => "win_network_baseline",
+            "BASELINE_INTERFACE_COUNT" => "win_network_baseline_interface_count",
+            "BASELINE_DHCP_MODE" => "win_network_baseline_dhcp_mode",
+            "BASELINE_SAVED_ADDRESS" => "win_network_baseline_saved_address",
+            "BASELINE_SAVED_ROUTE" => "win_network_baseline_saved_route",
+            "BASELINE_ACTIVE_ADDRESS" => "win_network_baseline_active_address",
+            "BASELINE_ACTIVE_ROUTE" => "win_network_baseline_active_route",
+            "BASELINE_STATIC_INCOMPLETE" => "win_network_baseline_static_incomplete",
+            "BASELINE_STATIC_ADDRESS" => "win_network_baseline_static_address",
+            "BASELINE_STATIC_ROUTE" => "win_network_baseline_static_route",
             "ADDRESS_IN_USE" => "win_network_address_in_use",
             "SUBNET_CONFLICT" => "win_network_subnet_conflict",
             "ADAPTER_CHANGED"|"ADAPTER_MISSING"|"BAD_IDENTITY" => "win_network_adapter",
@@ -451,6 +460,15 @@ fn decode(bytes: &[u8]) -> Result<Status,String> {
             "BAD_PEER" => "복구 대상의 네트워크 주소를 확인하지 못했습니다.",
             "PENDING_RESTORE" => "이전 네트워크 설정을 먼저 복원해 주세요.",
             "UNSUPPORTED_CONFIG" => "일반 DHCP 또는 활성·영구 설정이 일치하는 고정 IP 유선 연결만 지원합니다. 특수 경로 및 혼합 설정은 변경하지 않습니다.",
+            "BASELINE_INTERFACE_COUNT" => "인터페이스 설정을 하나로 확인하지 못했습니다. 안전을 위해 변경하지 않았습니다.",
+            "BASELINE_DHCP_MODE" => "현재 IP 할당 방식과 저장된 IP 할당 방식이 일치하지 않거나 확인되지 않습니다. 안전을 위해 변경하지 않았습니다.",
+            "BASELINE_SAVED_ADDRESS" => "자동 IP 설정에 별도로 저장된 IP 주소가 있습니다. 안전을 위해 변경하지 않았습니다.",
+            "BASELINE_SAVED_ROUTE" => "자동 IP 설정에 별도로 저장된 네트워크 경로가 있습니다. 안전을 위해 변경하지 않았습니다.",
+            "BASELINE_ACTIVE_ADDRESS" => "현재 IP 주소에 자동 할당 이외의 설정이 있습니다. 안전을 위해 변경하지 않았습니다.",
+            "BASELINE_ACTIVE_ROUTE" => "현재 네트워크에 자동 경로 이외의 설정이 있습니다. 안전을 위해 변경하지 않았습니다.",
+            "BASELINE_STATIC_INCOMPLETE" => "고정 IP 설정의 일부 정보를 확인하지 못했습니다. 안전을 위해 변경하지 않았습니다.",
+            "BASELINE_STATIC_ADDRESS" => "현재 고정 IP 주소와 저장된 주소가 일치하지 않습니다. 안전을 위해 변경하지 않았습니다.",
+            "BASELINE_STATIC_ROUTE" => "고정 IP의 네트워크 경로가 지원 범위와 일치하지 않습니다. 안전을 위해 변경하지 않았습니다.",
             "ADDRESS_IN_USE" | "SUBNET_CONFLICT" => "테스트 IP 또는 대역이 이미 사용 중입니다. 다른 네트워크 연결을 확인하세요.",
             "ADAPTER_CHANGED" | "ADAPTER_MISSING" | "BAD_IDENTITY" => "유선 어댑터가 변경되었거나 연결되지 않았습니다. 같은 어댑터를 다시 연결하세요.",
             "CONFIG_CHANGED" | "BAD_JOURNAL" => "기존 설정과 복구 기록이 일치하지 않아 자동 복원을 중단했습니다. 수동 확인이 필요합니다.",
@@ -597,6 +615,14 @@ mod tests {
         let error=decode(br#"{"error":"APPLY_ROLLED_BACK","cause":"private 192.168.0.100"}"#).unwrap_err();
         assert!(error.starts_with("[win_network_other]"));
         assert!(!error.contains("192.168"));
+    }
+    #[test] fn windows_baseline_reports_fixed_reason_without_private_data() {
+        for (reason,category) in [("DHCP_MODE","dhcp_mode"),("SAVED_ADDRESS","saved_address"),("SAVED_ROUTE","saved_route"),("ACTIVE_ADDRESS","active_address"),("ACTIVE_ROUTE","active_route"),("STATIC_ADDRESS","static_address"),("STATIC_ROUTE","static_route"),("STATIC_INCOMPLETE","static_incomplete"),("INTERFACE_COUNT","interface_count")] {
+            let payload=serde_json::json!({"error":format!("BASELINE_{reason}"),"private":"192.168.0.100"});
+            let error=decode(payload.to_string().as_bytes()).unwrap_err();
+            assert!(error.starts_with(&format!("[win_network_baseline_{category}]")));
+            assert!(!error.contains("192.168.0.100"));
+        }
     }
     #[test] fn decode_fails_closed() {
         assert!(decode(b"{}").is_err()); assert!(decode(b"not json").is_err());

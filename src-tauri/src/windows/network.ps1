@@ -22,8 +22,22 @@ function Resolve-Adapter($id, $mac) {
     if ($found.Count -ne 1) { throw 'ADAPTER_MISSING' }
     return $found[0]
 }
-function Address-Record($a) { @{ip=[string]$a.IPAddress; prefix=[int]$a.PrefixLength; origin=[string]$a.PrefixOrigin; state=[string]$a.AddressState; skip=[bool]$a.SkipAsSource} }
-function Route-Record($r) { @{destination=[string]$r.DestinationPrefix; nextHop=[string]$r.NextHop; protocol=[string]$r.Protocol; metric=[int]$r.RouteMetric} }
+# NetTCPIP may expose named enums or their documented numeric values.
+# Unknown values remain unknown and cannot satisfy a safety check.
+function Network-Enum($value,$kind) {
+    $names = switch ($kind) {
+        'dhcp' { @{ '0'='Disabled'; '1'='Enabled' } }
+        'origin' { @{ '1'='Manual'; '2'='WellKnown'; '3'='Dhcp' } }
+        'state' { @{ '0'='Invalid'; '1'='Tentative'; '2'='Duplicate'; '3'='Deprecated'; '4'='Preferred' } }
+        'protocol' { @{ '2'='Local'; '3'='NetMgmt'; '19'='Dhcp' } }
+        default { throw 'SNAPSHOT_FAILED' }
+    }
+    $text = [string]$value
+    if ($names.ContainsKey($text)) { return $names[$text] }
+    return $text
+}
+function Address-Record($a) { @{ip=[string]$a.IPAddress; prefix=[int]$a.PrefixLength; origin=(Network-Enum $a.PrefixOrigin 'origin'); state=(Network-Enum $a.AddressState 'state'); skip=[bool]$a.SkipAsSource} }
+function Route-Record($r) { @{destination=[string]$r.DestinationPrefix; nextHop=[string]$r.NextHop; protocol=(Network-Enum $r.Protocol 'protocol'); metric=[int]$r.RouteMetric} }
 # NetTCPIP CDXML cmdlets can report an empty store as ObjectNotFound,
 # rather than returning an empty collection. Only the specific no-match error
 # from the expected cmdlet is an empty result; provider/access errors fail closed.
@@ -45,7 +59,7 @@ function Snapshot($i) {
         $active = Get-NetIPInterface -InterfaceIndex $i -AddressFamily IPv4 -PolicyStore ActiveStore -ErrorAction Stop
         $persistent = Get-NetIPInterface -InterfaceIndex $i -AddressFamily IPv4 -PolicyStore PersistentStore -ErrorAction Stop
     } catch { throw 'SNAPSHOT_INTERFACE_FAILED' }
-    if (@($active).Count -ne 1 -or @($persistent).Count -ne 1) { throw 'UNSUPPORTED_CONFIG' }
+    if ($null -eq $active -or $null -eq $persistent -or @($active).Count -ne 1 -or @($persistent).Count -ne 1) { throw 'BASELINE_INTERFACE_COUNT' }
     $addresses = @(Read-NetworkRows 'address' 'ActiveStore' | Where-Object InterfaceIndex -eq $i | ForEach-Object { Address-Record $_ })
     $savedAddressRecords = @(Read-NetworkRows 'address' 'PersistentStore' | Where-Object InterfaceIndex -eq $i | ForEach-Object { Address-Record $_ })
     $savedAddresses = @($savedAddressRecords | ForEach-Object { $_.ip })
@@ -53,10 +67,14 @@ function Snapshot($i) {
     $savedRoutes = @(Read-NetworkRows 'route' 'PersistentStore' | Where-Object InterfaceIndex -eq $i | ForEach-Object { Route-Record $_ })
     try { $dns = @((Get-DnsClientServerAddress -InterfaceIndex $i -AddressFamily IPv4 -ErrorAction Stop).ServerAddresses | Where-Object { $_ }) }
     catch { throw 'SNAPSHOT_DNS_FAILED' }
-    return @{dhcp=[string]$active.Dhcp; persistentDhcp=[string]$persistent.Dhcp; addresses=$addresses; persistentAddresses=$savedAddresses; routes=$routes; persistentRouteCount=$savedRoutes.Count; dns=$dns; persistentAddressRecords=$savedAddressRecords; persistentRoutes=$savedRoutes}
+    return @{dhcp=(Network-Enum $active.Dhcp 'dhcp'); persistentDhcp=(Network-Enum $persistent.Dhcp 'dhcp'); addresses=$addresses; persistentAddresses=$savedAddresses; routes=$routes; persistentRouteCount=$savedRoutes.Count; dns=$dns; persistentAddressRecords=$savedAddressRecords; persistentRoutes=$savedRoutes}
 }
 function Check-Baseline($s) {
-    if ($s.dhcp -ne 'Enabled' -or $s.persistentDhcp -ne 'Enabled' -or @($s.persistentAddresses).Count -ne 0 -or $s.persistentRouteCount -ne 0 -or @($s.addresses | Where-Object { $_.origin -notin @('Dhcp','WellKnown') }).Count -ne 0 -or @($s.routes | Where-Object { $_.protocol -notin @('Dhcp','Local') }).Count -ne 0) { throw 'UNSUPPORTED_CONFIG' }
+    if ($s.dhcp -ne 'Enabled' -or $s.persistentDhcp -ne 'Enabled') { throw 'BASELINE_DHCP_MODE' }
+    if (@($s.persistentAddresses).Count -ne 0) { throw 'BASELINE_SAVED_ADDRESS' }
+    if ($s.persistentRouteCount -ne 0) { throw 'BASELINE_SAVED_ROUTE' }
+    if (@($s.addresses | Where-Object { $_.origin -notin @('Dhcp','WellKnown') }).Count -ne 0) { throw 'BASELINE_ACTIVE_ADDRESS' }
+    if (@($s.routes | Where-Object { $_.protocol -notin @('Dhcp','Local') }).Count -ne 0) { throw 'BASELINE_ACTIVE_ROUTE' }
     if (@($s.addresses | Where-Object ip -eq $ip).Count -ne 0) { throw 'ADDRESS_IN_USE' }
 }
 # Static connections are never replaced: add only one ActiveStore address, and
@@ -74,15 +92,16 @@ function Same-List($left,$right) {
     return $true
 }
 function Check-StaticBaseline($s) {
-    if ($s.dhcp -ne 'Disabled' -or $s.persistentDhcp -ne 'Disabled' -or $null -eq $s.persistentAddressRecords -or $null -eq $s.persistentRoutes -or $null -eq $s.dns) { throw 'UNSUPPORTED_CONFIG' }
+    if ($s.dhcp -ne 'Disabled' -or $s.persistentDhcp -ne 'Disabled') { throw 'BASELINE_DHCP_MODE' }
+    if ($null -eq $s.persistentAddressRecords -or $null -eq $s.persistentRoutes -or $null -eq $s.dns) { throw 'BASELINE_STATIC_INCOMPLETE' }
     $manual = @($s.addresses | Where-Object { $_.origin -ne 'WellKnown' })
-    if ($manual.Count -lt 1 -or @($manual | Where-Object { $_.origin -ne 'Manual' }).Count -ne 0 -or @($s.persistentAddressRecords | Where-Object { $_.origin -ne 'Manual' }).Count -ne 0) { throw 'UNSUPPORTED_CONFIG' }
+    if ($manual.Count -lt 1 -or @($manual | Where-Object { $_.origin -ne 'Manual' }).Count -ne 0 -or @($s.persistentAddressRecords | Where-Object { $_.origin -ne 'Manual' }).Count -ne 0) { throw 'BASELINE_ACTIVE_ADDRESS' }
     if (@($s.addresses | Where-Object ip -eq $ip).Count -ne 0 -or @($s.persistentAddresses | Where-Object { $_ -eq $ip }).Count -ne 0) { throw 'ADDRESS_IN_USE' }
-    if (!(Same-List @(Address-Keys $s.addresses) @(Address-Keys $s.persistentAddressRecords))) { throw 'UNSUPPORTED_CONFIG' }
+    if (!(Same-List @(Address-Keys $s.addresses) @(Address-Keys $s.persistentAddressRecords))) { throw 'BASELINE_STATIC_ADDRESS' }
     # Ordinary static routes: default gateway(s) and OS-generated local routes.
     # VPN/custom host or network routes are not validated by this release.
-    if (@(@($s.routes) + @($s.persistentRoutes) | Where-Object { $_ -and $_.protocol -ne 'Local' -and ($_.destination -ne '0.0.0.0/0' -or $_.protocol -ne 'NetMgmt') }).Count -ne 0) { throw 'UNSUPPORTED_CONFIG' }
-    if (!(Same-List @(Route-Keys $s.routes) @(Route-Keys $s.persistentRoutes))) { throw 'UNSUPPORTED_CONFIG' }
+    if (@(@($s.routes) + @($s.persistentRoutes) | Where-Object { $_ -and $_.protocol -ne 'Local' -and ($_.destination -ne '0.0.0.0/0' -or $_.protocol -ne 'NetMgmt') }).Count -ne 0) { throw 'BASELINE_STATIC_ROUTE' }
+    if (!(Same-List @(Route-Keys $s.routes) @(Route-Keys $s.persistentRoutes))) { throw 'BASELINE_STATIC_ROUTE' }
 }
 function Static-Unchanged($s,$original) {
     return ($s.dhcp -eq 'Disabled' -and $s.persistentDhcp -eq 'Disabled' -and
@@ -286,7 +305,7 @@ function Boot-Candidate([bool]$stock = $false) {
     $found = @(Find-NetRoute -RemoteIPAddress $peerIp -ErrorAction Stop)
     $source = @($found | Where-Object { $_.IPAddress -and $_.InterfaceIndex -eq $i })
     $route = @($found | Where-Object { $_.DestinationPrefix -and $_.InterfaceIndex -eq $i })
-    if ($source.Count -ne 1 -or $route.Count -ne 1 -or $route[0].DestinationPrefix -ne "$subnet.0/24" -or $route[0].NextHop -ne '0.0.0.0' -or $route[0].Protocol -ne 'Local') { return $null }
+    if ($source.Count -ne 1 -or $route.Count -ne 1 -or $route[0].DestinationPrefix -ne "$subnet.0/24" -or $route[0].NextHop -ne '0.0.0.0' -or (Network-Enum $route[0].Protocol 'protocol') -ne 'Local') { return $null }
     $src = [string]$source[0].IPAddress
     if ($src -notmatch ('^' + [regex]::Escape($subnet) + '\.[0-9]{1,3}$') -or $src -in @("$subnet.0","$subnet.1","$subnet.255")) { return $null }
     $s = Snapshot $i

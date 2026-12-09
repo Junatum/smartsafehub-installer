@@ -100,3 +100,19 @@ test('Windows failure parser rejects arbitrary native text and recognizes only e
  const native=read('src-tauri/src/diagnostics.rs');
  for(const code of diagnosticCodes.filter(c=>c.startsWith('win_network_')))assert.ok(native.includes(code.split('_').map(p=>p[0].toUpperCase()+p.slice(1)).join('')),code);
 });
+
+
+test('Windows baseline categories preserve fail-closed guards and support numeric enums',()=>{
+ const ps=read('src-tauri/src/windows/network.ps1'),native=read('src-tauri/src/network.rs');
+ for(const reason of ['interface_count','dhcp_mode','saved_address','saved_route','active_address','active_route','static_incomplete','static_address','static_route']){
+  const code=`win_network_baseline_${reason}`;
+  assert.ok(ps.includes(`throw 'BASELINE_${reason.toUpperCase()}'`),reason);
+  assert.ok(native.includes(`"BASELINE_${reason.toUpperCase()}" => "${code}"`),reason);
+  assert.deepEqual(windowsNetworkFailure(`[${code}] blocked`),[code]);
+ }
+ assert.match(ps,/Network-Enum \$active\.Dhcp 'dhcp'/);
+ assert.match(ps,/Network-Enum \$a\.PrefixOrigin 'origin'/);
+ assert.match(ps,/Network-Enum \$r\.Protocol 'protocol'/);
+ assert.match(ps,/Network-Enum \$a\.AddressState 'state'/);
+ assert.match(ps,/Network-Enum \$route\[0\]\.Protocol 'protocol'/);
+});

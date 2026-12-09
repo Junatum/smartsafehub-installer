@@ -60,7 +60,7 @@ foreach ($override in @(@{Virtual=$true},@{Hidden=$true},@{NdisPhysicalMedium=9}
 # provider failures, even when the query would otherwise return no rows.
 function Get-NetIPInterface {
     [CmdletBinding()]param($InterfaceIndex,$AddressFamily,$PolicyStore)
-    [pscustomobject]@{Dhcp='Enabled'}
+    [pscustomobject]@{Dhcp=$(if ($script:numericEnums) {[uint8]1} else {'Enabled'})}
 }
 function Get-NetIPAddress {
     [CmdletBinding()]param($AddressFamily,$PolicyStore)
@@ -69,7 +69,7 @@ function Get-NetIPAddress {
         Write-Error -Message 'localized no matches' -Category ObjectNotFound -ErrorId 'CmdletizationQuery_NotFound_AddressFamily'; return
     }
     if ($script:queryFailure -eq 'active-address') { Write-Error -Message 'no active rows' -Category ObjectNotFound -ErrorId 'CmdletizationQuery_NotFound_AddressFamily'; return }
-    [pscustomobject]@{InterfaceIndex=4;IPAddress='192.168.1.20';PrefixLength=24;PrefixOrigin='Dhcp';AddressState='Preferred';SkipAsSource=$false}
+    [pscustomobject]@{InterfaceIndex=4;IPAddress='192.168.1.20';PrefixLength=24;PrefixOrigin=$(if ($script:numericEnums) {[uint16]3} else {'Dhcp'});AddressState=$(if ($script:numericEnums) {[uint16]4} else {'Preferred'});SkipAsSource=$false}
 }
 function Get-NetRoute {
     [CmdletBinding()]param($AddressFamily,$PolicyStore)
@@ -77,16 +77,33 @@ function Get-NetRoute {
         if ($script:queryFailure -eq 'route') { Write-Error -Message 'private provider detail' -Category ObjectNotFound -ErrorId 'ProviderFailed'; return }
         Write-Error -Message 'localized no matches' -Category ObjectNotFound -ErrorId 'CmdletizationQuery_NotFound'; return
     }
-    [pscustomobject]@{InterfaceIndex=4;DestinationPrefix='192.168.1.0/24';NextHop='0.0.0.0';Protocol='Local';RouteMetric=256}
+    [pscustomobject]@{InterfaceIndex=4;DestinationPrefix='192.168.1.0/24';NextHop='0.0.0.0';Protocol=$(if ($script:numericEnums) {[uint16]2} else {'Local'});RouteMetric=256}
 }
 function Get-DnsClientServerAddress {
     [CmdletBinding()]param($InterfaceIndex,$AddressFamily)
     [pscustomobject]@{ServerAddresses=@()}
 }
-$script:queryFailure=''
+$script:queryFailure=''; $script:numericEnums=$false
 $snapshot=Snapshot 4
 Assert ($snapshot.dhcp -eq 'Enabled' -and $snapshot.persistentDhcp -eq 'Enabled' -and $snapshot.addresses.Count -eq 1 -and $snapshot.persistentAddresses.Count -eq 0 -and $snapshot.persistentRouteCount -eq 0) 'empty DHCP persistent store is valid'
 Check-Baseline $snapshot
+$script:numericEnums=$true
+$numeric=Snapshot 4
+Check-Baseline $numeric
+Assert ($numeric.dhcp -eq 'Enabled' -and $numeric.persistentDhcp -eq 'Enabled' -and $numeric.addresses[0].origin -eq 'Dhcp' -and $numeric.addresses[0].state -eq 'Preferred' -and $numeric.routes[0].protocol -eq 'Local') 'numeric CIM enum normalization'
+Assert ((Network-Enum ([uint16]19) 'protocol') -eq 'Dhcp' -and (Network-Enum 3 'protocol') -eq 'NetMgmt' -and (Network-Enum 0 'dhcp') -eq 'Disabled') 'documented numeric values only'
+Assert ((Network-Enum $null 'dhcp') -eq '' -and (Network-Enum 99 'origin') -eq '99') 'missing and unknown values never become trusted defaults'
+$script:numericEnums=$false
+foreach ($case in @(
+    @{key='persistentDhcp'; value='Disabled'; error='BASELINE_DHCP_MODE'},
+    @{key='persistentAddresses'; value=@('10.0.0.2'); error='BASELINE_SAVED_ADDRESS'},
+    @{key='persistentRouteCount'; value=1; error='BASELINE_SAVED_ROUTE'},
+    @{key='addresses'; value=@(@{origin='Manual';ip='10.0.0.2'}); error='BASELINE_ACTIVE_ADDRESS'},
+    @{key='routes'; value=@(@{protocol='NetMgmt';destination='10.0.0.0/24'}); error='BASELINE_ACTIVE_ROUTE'}
+)) {
+    $candidate=$snapshot.Clone(); $candidate[$case.key]=$case.value
+    Assert-Throws {Check-Baseline $candidate} $case.error
+}
 $script:queryFailure='address'; Assert-Throws {Snapshot 4} 'SNAPSHOT_ADDRESS_FAILED'
 $script:queryFailure='route'; Assert-Throws {Snapshot 4} 'SNAPSHOT_ROUTE_FAILED'
 $script:queryFailure='active-address'; Assert-Throws {Snapshot 4} 'SNAPSHOT_ADDRESS_FAILED'
@@ -174,7 +191,7 @@ try {
     Reset-Case; $script:applyFail=$true; $script:restoreFail=$true; Assert-Throws {Apply} 'ROLLBACK_FAILED'; Assert (Test-Path $journal) 'failed rollback preserves journal'; Assert ($script:applyFailure -eq 'NETSH_FAILED') 'failed rollback retains cause'; $script:restoreFail=$false; Restore; Assert (!(Test-Path $journal)) 'retry'
     Reset-Case; Apply; $script:missing=$true; Assert-Throws {Restore} 'ADAPTER_MISSING'; Assert (Test-Path $journal) 'missing adapter preserves journal'; $script:missing=$false; Restore
     Reset-Case; Apply; $script:mode='custom'; Assert-Throws {Restore} 'CONFIG_CHANGED'; Assert ($script:writes -eq 1 -and (Test-Path $journal)) 'manual change preserved'
-    Reset-Case; $script:mode='custom'; Assert-Throws {Apply} 'UNSUPPORTED_CONFIG'; Assert ($script:writes -eq 0 -and !(Test-Path $journal)) 'mixed static/DHCP rejected'
+    Reset-Case; $script:mode='custom'; Assert-Throws {Apply} 'BASELINE_DHCP_MODE'; Assert ($script:writes -eq 0 -and !(Test-Path $journal)) 'mixed static/DHCP rejected'
     Reset-Case; $script:admin=$false; Assert-Throws {Apply} 'ADMIN_REQUIRED'; Assert ($script:writes -eq 0) 'no elevation, no mutation'
     Reset-Case; $script:conflict=$true; Assert-Throws {Apply} 'SUBNET_CONFLICT'; Assert ($script:writes -eq 0) 'subnet overlap rejected'
     Reset-Case; $script:mode='fixed'; $before=Snapshot 4; Apply
@@ -189,8 +206,8 @@ try {
     Reset-Case; $script:mode='fixed'; Apply; $script:manualChange=$true; Assert-Throws {Restore} 'CONFIG_CHANGED'; Assert ($script:writes -eq 1 -and (Test-Path $journal)) 'new static IP preserved'; $script:manualChange=$false; Restore
     Reset-Case; $script:mode='fixed'; Apply; $script:dnsChanged=$true; Assert-Throws {Restore} 'CONFIG_CHANGED'; Assert ($script:writes -eq 1 -and (Test-Path $journal)) 'DNS order change preserved'; $script:dnsChanged=$false; Restore
     Reset-Case; $script:mode='fixed'; Apply; $script:aliasChanged=$true; Assert-Throws {Restore} 'CONFIG_CHANGED'; Assert ($script:writes -eq 1 -and (Test-Path $journal)) 'modified alias not removed'; $script:aliasChanged=$false; Restore
-    Reset-Case; $script:mode='fixed'; $script:specialRoute=$true; Assert-Throws {Apply} 'UNSUPPORTED_CONFIG'; Assert ($script:writes -eq 0) 'custom route rejected'
-    Reset-Case; $script:mode='fixed'; $script:mixed=$true; Assert-Throws {Apply} 'UNSUPPORTED_CONFIG'; Assert ($script:writes -eq 0) 'mixed store rejected'
+    Reset-Case; $script:mode='fixed'; $script:specialRoute=$true; Assert-Throws {Apply} 'BASELINE_STATIC_ROUTE'; Assert ($script:writes -eq 0) 'custom route rejected'
+    Reset-Case; $script:mode='fixed'; $script:mixed=$true; Assert-Throws {Apply} 'BASELINE_DHCP_MODE'; Assert ($script:writes -eq 0) 'mixed store rejected'
     Reset-Case; $script:mode='fixed'; $script:admin=$false; Assert-Throws {Apply} 'ADMIN_REQUIRED'; Assert ($script:writes -eq 0) 'static without privilege rejected'
     Reset-Case; $script:mode='fixed'; $script:noGateway=$true; Apply; Restore; Assert ($script:writes -eq 2 -and !(Test-Path $journal)) 'no default route or DNS supported'
     Reset-Case; $script:mode='fixed'; $script:existingTarget=$true; Assert-Throws {Apply} 'ADDRESS_IN_USE'; Assert ($script:writes -eq 0 -and !(Test-Path $journal)) 'existing test address never removed'
