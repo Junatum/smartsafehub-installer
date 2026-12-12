@@ -2,7 +2,7 @@
 
 SmartSafeHub Installer is a desktop utility for installing SmartSafeHub firmware on supported routers. It uses Tauri 2, Rust, Preact, TypeScript and Vite, with a Korean-language installation wizard.
 
-**Version 1.0.21 — Developer Preview.** The version number identifies the software, not completion of hardware validation or an official end-user binary release. Both recovery profiles remain unverified. The installer can change host networking and flash real router firmware. Test only with spare, isolated equipment and an available OEM recovery method.
+**Version 1.0.22 — Developer Preview.** The version number identifies the software, not completion of hardware validation or an official end-user binary release. Both recovery profiles remain unverified. The installer can change host networking and flash real router firmware. Test only with spare, isolated equipment and an available OEM recovery method.
 
 A successful AX3000SM installation and RESET timer operation on macOS were reported during pre-public development on November 29, 2026. Repeated installation, failure recovery and other platform combinations still require validation.
 
@@ -121,3 +121,5 @@ Prepare the matched Factory and Sysupgrade before disconnecting the Internet. Th
 ### Embedded Windows SSH
 
 Windows x64 builds include a pinned client-only Win32-OpenSSH payload. No Windows optional feature, server, or runtime download is required. See [embedded SSH build and validation](docs/WINDOWS-SSH.md). The upstream package is a non-production Preview; do not publish an official binary until dependency licensing and physical tests are complete.
+
+See [Installer legal disclosures and release prerequisites](docs/LEGAL-RELEASE.md) for the scope of the local notices, acknowledgement, and outstanding distribution requirements.

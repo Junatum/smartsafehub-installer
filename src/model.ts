@@ -70,7 +70,7 @@ export function installationProgress(bytes:{acknowledged:number;total:number},bo
   const fraction=bytes.total>0?Math.max(0,Math.min(1,bytes.acknowledged/bytes.total)):0;
   const elapsed=1-Math.max(0,Math.min(1,boot.remaining/120));
   if(state==='acked'){
-    if(report?.observation==='stock_manual')return {percent:99,completed:2,current:2,label:'공식 펌웨어 초기화 및 설정 유지 확인 필요'};
+    if(report?.observation==='stock_manual')return {percent:99,completed:2,current:2,label:'제조사 펌웨어 초기화 및 설정 유지 확인 필요'};
     if(net?.pending!==false)return {percent:80,completed:2,current:2,label:'네트워크 복원 확인 필요'};
     if(report?.identity==='mismatch')return {percent:99,completed:3,current:3,label:'모델 또는 펌웨어 불일치'};
     if(report?.expectedModel==='iptime-ax3000sm'&&report.identity!=='match')return {percent:99,completed:3,current:3,label:'공유기 모델 및 펌웨어 확인 필요'};
@@ -109,7 +109,7 @@ export function canOpenRouterWebsite(s:Wizard, report:BootReport|null, net:Netwo
   return canSwitchMode(a) && !a.demo && (s.step===4 || s.step===5) && transferState==='acked' && !!report && report.expectedModel===s.device && net?.pending===false;
 }
 export function canPrepareFirmware(s:Wizard,a:ActionState,preparing:boolean):boolean {
-  return canSwitchMode(a) && !a.demo && s.consent && !!s.device && !preparing;
+  return s.step===1 && canSwitchMode(a) && !a.demo && s.consent && !!s.device && !preparing;
 }
 // Mark the attempt before invoking the action, including failed attempts. Reset only
 // when leaving the consent step (or when the UI explicitly clears the firmware).

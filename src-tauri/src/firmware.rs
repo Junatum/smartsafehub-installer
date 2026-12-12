@@ -101,7 +101,7 @@ fn read_stock_file(path:&Path)->Result<Vec<u8>,String> {
 }
 
 pub fn pick_stock(code:&str,confirmed:bool,pick:impl FnOnce()->Result<Option<PathBuf>,String>)->Result<Option<FirmwareInfo>,String> {
-    if !confirmed || code!=crate::oem_recovery::MODEL {return Err("지원 모델과 공식 펌웨어 복원 위험을 확인하세요.".into());}
+    if !confirmed || code!=crate::oem_recovery::MODEL {return Err("지원 모델과 제조사 펌웨어 복원 위험을 확인하세요.".into());}
     // Hold both cache locks through the picker, bounded read and publication. Cancel/error
     // must never leave an older image or its one-use recovery receipt available.
     let mut cache=CACHE.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
@@ -212,7 +212,7 @@ pub fn pick_local_manifest(code:&str,confirmed:bool,pick:impl FnOnce()->Result<O
 pub fn prepare_stock_recovery(req:&crate::network::Request, session:&crate::network::FailsafeSession)->Result<crate::oem_recovery::Prepared,String> {
     let _cache=CACHE.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
     let mut stock=STOCK.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
-    let entry=stock.as_mut().ok_or("공식 펌웨어 파일을 먼저 선택하세요.")?;
+    let entry=stock.as_mut().ok_or("제조사 펌웨어 파일을 먼저 선택하세요.")?;
     if entry.receipt.is_some() || entry.attempted {return Err("이미 복원 준비를 시도했습니다. 일반 부팅하지 말고 상태를 점검하세요.".into());}
     let size=entry.image.bytes_for(&req.model)?.len();
     entry.attempted=true; // A lost reply must never allow another destructive request.
@@ -231,7 +231,7 @@ pub fn prepare_stock_auto(req:&crate::network::Request, session:&crate::network:
     approve:impl FnOnce(&crate::oem_recovery::Prepared)->Result<bool,String>) -> Result<Option<crate::oem_recovery::Prepared>,String> {
     let _cache=CACHE.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
     let mut stock=STOCK.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
-    let entry=stock.as_mut().ok_or("공식 펌웨어 파일을 먼저 선택하세요.")?;
+    let entry=stock.as_mut().ok_or("제조사 펌웨어 파일을 먼저 선택하세요.")?;
     if entry.receipt.is_some() || entry.attempted {return Err("이미 복원 준비를 시도했습니다. 상태를 직접 점검하세요.".into());}
     let minimum=crate::oem_recovery::required_pebs(entry.image.bytes_for(&req.model)?.len());
     let attempted=std::cell::Cell::new(false);
@@ -257,9 +257,9 @@ fn receipt_matches(receipt:Option<&StockReceipt>, req:&crate::network::Request, 
 pub fn take_stock(req:&crate::network::Request, peer:&str, direct_boot:bool)->Result<installer_engine::stock::LocalStock,String> {
     let _cache=CACHE.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
     let mut stock=STOCK.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
-    let entry=stock.take().ok_or("공식 펌웨어 파일을 먼저 선택하세요.")?;
+    let entry=stock.take().ok_or("제조사 펌웨어 파일을 먼저 선택하세요.")?;
     if !direct_boot || !receipt_matches(entry.receipt.as_ref(),req,peer) {
-        return Err("현재 파일·어댑터와 일치하는 Failsafe 복원 준비 결과 또는 동일한 복구 MAC을 확인하지 못했습니다. 공식 펌웨어 전송을 중단합니다.".into());
+        return Err("현재 파일·어댑터와 일치하는 Failsafe 복원 준비 결과 또는 동일한 복구 MAC을 확인하지 못했습니다. 제조사 펌웨어 전송을 중단합니다.".into());
     }
     entry.image.bytes_for(&req.model)?;
     Ok(entry.image)

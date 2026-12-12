@@ -231,3 +231,40 @@ input:disabled, select:disabled { background: var(--disabled); color: var(--disa
 }
 
 .ssh-notices { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 20rem; overflow: auto; font-size: 12px; }
+
+/* Legal information is local and never opens remote content in the WebView. */
+.independence-notice { font-size: 13px; line-height: 1.45; margin: 8px 0; }
+.legal-risks { padding-left: 20px; margin: 8px 0; font-size: 13px; line-height: 1.5; }
+.legal-risks li + li { margin-top: 4px; }
+.legal-dialog { width: min(780px, calc(100% - 32px)); max-height: calc(100% - 32px); padding: 0; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.legal-dialog[open] { display: flex; flex-direction: column; }
+.legal-dialog::backdrop { background: rgba(0, 0, 0, .5); }
+.legal-dialog-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--border); flex: none; }
+.legal-dialog-header h2 { margin: 0; }
+.legal-dialog-content { min-height: 0; overflow: auto; padding: 16px 20px; overflow-wrap: anywhere; }
+.legal-dialog-content section + section { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
+.legal-dialog-content li { margin-bottom: 6px; line-height: 1.5; }
+.legal-dialog-content details { padding: 8px 0; }
+.legal-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; }
+.legal-address { user-select: text; }
+.legal-prep-columns .check { margin-bottom: 0; }
+
+.legal-risk-panel { padding: 14px var(--panel-padding); }
+.legal-risk-panel > p { margin: 4px 0; font-size: 13px; }
+.legal-prep-columns { margin-block: 10px; }
+
+.legal-prep-action { display: grid; gap: 10px; min-width: 0; }
+.legal-prep-action > .info { padding: 14px var(--panel-padding); }
+.legal-prep-action .check { font-size: 14px; }
+.legal-prep-action > .info { margin: 0; }
+.legal-prep-columns .legal-risks li { margin: 3px 0; line-height: 1.45; }
+@media (min-width: 1000px) {
+  .shell[data-step="1"] .wizard-content:has(.legal-prep-columns) { padding-block: 12px; }
+  .legal-prep-columns .info > strong { margin-bottom: 4px; }
+  .legal-prep-columns .muted { margin-block: 4px 6px; }
+}
+@media (min-width: 1000px) {
+  main:has(.legal-prep-columns) > p { margin-bottom: 6px; }
+  .legal-prep-columns { margin-block: 6px; }
+  .legal-prep-action { gap: 8px; }
+}

@@ -15,7 +15,7 @@ impl LocalStock {
 }
 pub const STOCK_EXTENSIONS: [&str;7] = [".bin",".img",".trx",".chk",".fw",".ubi",".itb"];
 pub fn prepare(code:&str,bytes:&[u8],confirmed:bool,extension:&str)->Result<LocalStock,String> {
-    if !confirmed || !crate::recovery::transfer_allowed(code) {return Err("지원 모델과 공식 펌웨어 복원 위험을 확인하세요.".into());}
+    if !confirmed || !crate::recovery::transfer_allowed(code) {return Err("지원 모델과 제조사 펌웨어 복원 위험을 확인하세요.".into());}
     let extension=STOCK_EXTENSIONS.iter().copied().find(|ext|ext.eq_ignore_ascii_case(extension)).ok_or("지원하지 않는 펌웨어 파일 확장자입니다.")?;
     if bytes.is_empty() || bytes.len()>MAX_IMAGE { return Err("파일이 비어 있거나 TFTP 전송 용량 한도를 초과합니다.".into()); }
     let info=FirmwareInfo{device_code:code.into(),version:String::new(),build_id:String::new(),filename:format!("local-firmware{extension}"),size_bytes:bytes.len(),expires_at:now()?.saturating_add(TTL),sha256:format!("{:x}",Sha256::digest(bytes))};

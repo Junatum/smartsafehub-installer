@@ -269,7 +269,7 @@ pub fn open() -> Result<(),String> {
 
 /// Open only the fixed OEM candidate after the operator asks, with no change to PC settings.
 pub fn open_stock()->Result<(),String>{
-    let request=STOCK_REQUEST.lock().map_err(|_|"복원 확인 상태 오류")?.clone().ok_or("확인할 공식 펌웨어 복원 결과가 없습니다.")?;
+    let request=STOCK_REQUEST.lock().map_err(|_|"복원 확인 상태 오류")?.clone().ok_or("확인할 제조사 펌웨어 복원 결과가 없습니다.")?;
     let mut ready=false;
     for attempt in 0..5 {
         match network::check_stock_browser_target(&request){Ok(true)=>{ready=true;break;},Ok(false)=>{},Err(_)=>break,}

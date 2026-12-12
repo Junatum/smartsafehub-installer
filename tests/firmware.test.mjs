@@ -21,11 +21,11 @@ test('HTTPS transport restrictions and verified cache is memory-only',()=>{
  assert.doesNotMatch(e,/ed25519_dalek|load_trust|NoTrust|InvalidTrust/);
  assert.doesNotMatch(read('engine/Cargo.toml'),/^ed25519-dalek\s*=|^base64\s*=/m);
 });
-test('download IPC accepts a model only and UI never handles raw bytes or token URLs',()=>{
+test('download IPC accepts a model and explicit risk acknowledgement only and UI never handles raw bytes or token URLs',()=>{
  const main=read('src-tauri/src/main.rs'), ui=read('src/main.tsx');
- assert.match(main,/async fn firmware_prepare\(code: String\)/);
+ assert.match(main,/async fn firmware_prepare\(code: String, confirmed: bool\)/);
  assert.doesNotMatch(main,/\b(?:upload|flash|transfer)_firmware\b/);
- assert.match(ui,/invoke<FirmwareInfo>\('firmware_prepare',\{code:state.device\}\)/);
+ assert.match(ui,/invoke<FirmwareInfo>\('firmware_prepare',\{code:state.device,confirmed:state.consent\}\)/);
  assert.match(ui,/await invoke\('firmware_clear'\)/);
  assert.doesNotMatch(ui,/firmwareConfigured|firmware_configured|운영 검증 키/);
  assert.doesNotMatch(main,/firmware_configured/);

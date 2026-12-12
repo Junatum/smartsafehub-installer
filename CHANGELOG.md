@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.22
+
+### Added
+- Display manufacturer independence, installation and restoration risks, and local data handling notices before firmware preparation.
+- Provide an in-app legal information dialog with the GPL text, preliminary third-party notices, embedded OpenSSH notices and corresponding-source guidance.
+
+### Changed
+- Use manufacturer firmware terminology and require explicit installation risk acknowledgement at the download IPC boundary.
+- Reset preparation acknowledgement when returning to the preparation or device selection step; preserve all transfer and recovery safety gates.
+
+### Tests
+- Cover preparation acknowledgement, mode and step boundaries, local notices, and release prerequisites.
+
 ## 1.0.21
 
 ### Changed
