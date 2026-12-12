@@ -30,27 +30,33 @@ test('developer preview documents distinguish licensing, official release and th
  assert.match(read('SECURITY.md'),/private vulnerability reporting/);
  assert.match(read('CONTRIBUTING.md'),/GPL-3\.0-or-later/);
  const notices=read('THIRD-PARTY-NOTICES.md');
- for(const path of ['src/assets/iptime-ax3000sm-illustration.png','src/assets/iptime-ax3000se-illustration.png'])assert.ok(notices.includes(path));
+ for(const path of ['src/assets/iptime-ax3000sm.webp','src/assets/iptime-ax3000se.webp'])assert.ok(notices.includes(path));
  assert.match(notices,/not a completed dependency or asset license audit/);
  assert.match(read('docs/PUBLIC-REPOSITORY.md'),/new public repository/);
 });
 
-test('local router illustrations are distinct transparent PNGs with correct model mapping',()=>{
+test('local router illustrations are distinct transparent WebPs with correct model mapping',()=>{
  const app=read('src/main.tsx');
  const assets=[];
  for(const [model,alias] of [['ax3000sm','sm'],['ax3000se','se']]){
-  const path=`src/assets/iptime-${model}-illustration.png`;
+  const path=`src/assets/iptime-${model}.webp`;
   const asset=new URL('../'+path,import.meta.url);
   assert.ok(existsSync(asset),path);
-  const png=readFileSync(asset);
-  assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
-  assert.equal(png.toString('ascii',12,16),'IHDR');
-  assert.equal(png.readUInt32BE(16),512);
-  assert.equal(png.readUInt32BE(20),512);
-  assert.equal(png[25],6,'RGBA PNG');
-  assets.push(png);
-  assert.ok(!existsSync(new URL(`../src/assets/iptime-${model}.png`,import.meta.url)));
-  assert.ok(app.includes(`import ${alias} from './assets/iptime-${model}-illustration.png'`));
+  const webp=readFileSync(asset);
+  assert.equal(webp.toString('ascii',0,4),'RIFF');
+  assert.equal(webp.readUInt32LE(4)+8,webp.length);
+  assert.equal(webp.toString('ascii',8,12),'WEBP');
+  assert.equal(webp.toString('ascii',12,16),'VP8X');
+  assert.equal(webp.readUInt32LE(16),10);
+  assert.ok(webp[20]&0x10,'WebP alpha flag');
+  assert.equal(webp.readUIntLE(24,3)+1,1254);
+  assert.equal(webp.readUIntLE(27,3)+1,1254);
+  assets.push(webp);
+  for(const old of [`iptime-${model}.png`,`iptime-${model}-illustration.png`]){
+   assert.ok(!existsSync(new URL('../src/assets/'+old,import.meta.url)),old);
+   assert.ok(!app.includes(old),old);
+  }
+  assert.ok(app.includes(`import ${alias} from './assets/iptime-${model}.webp'`));
   assert.ok(app.includes(`'iptime-${model}':${alias}`));
  }
  assert.notDeepEqual(assets[0],assets[1]);
@@ -62,9 +68,9 @@ test('local router illustrations are distinct transparent PNGs with correct mode
 
 test('artwork provenance is recorded without claiming derivative rights clearance',()=>{
  const notices=read('THIRD-PARTY-NOTICES.md');
- assert.match(notices,/OpenAI image generation/);
- assert.match(notices,/former product photographs as visual references/);
- assert.match(notices,/not included in the public source snapshot/);
+ assert.match(notices,/supplied by the maintainer on 2026-12-12/);
+ assert.match(notices,/illustrations based on self-taken photographs/);
+ assert.match(notices,/personally photographed the hardware/);
  assert.match(notices,/AI generation and restyling do not establish independent copyright clearance/);
  assert.match(read('docs/PUBLIC-REPOSITORY.md'),/confirm exact provenance and redistribution rights before publication/);
 });

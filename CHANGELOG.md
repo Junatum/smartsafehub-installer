@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.21
+
+### Changed
+- Replace the AX3000SM and AX3000SE model-selection illustrations with the supplied transparent WebP assets, without changing recovery profiles or installation logic.
+- Update artwork provenance and retain the publication rights review gate.
+
+### Tests
+- Check WebP dimensions, transparency metadata, distinct model mapping and removal of superseded assets.
+
 ## 1.0.20
 
 ### Added

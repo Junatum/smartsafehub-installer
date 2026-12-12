@@ -4,16 +4,16 @@ The GPL-3.0-or-later declaration applies to first-party Installer source and doc
 
 - JavaScript dependencies: see `package.json`, `package-lock.json`, and the license notices shipped with each package.
 - Rust dependencies: see the workspace Cargo manifests and `Cargo.lock`; check the license and notices of each resolved crate, including transitive and platform-specific dependencies.
-- Router illustrations: `src/assets/iptime-ax3000sm-illustration.png` and `src/assets/iptime-ax3000se-illustration.png` are local, unbranded, vector-style PNG artwork for model identification. See the provenance and review notes below.
+- Router illustrations: `src/assets/iptime-ax3000sm.webp` and `src/assets/iptime-ax3000se.webp` are local, unbranded, photo-based WebP illustrations for model identification. See the provenance and review notes below.
 - Project logos/icons and other artwork: verify ownership and any third-party notices before publication. Trademark use is separate from copyright; see [TRADEMARKS.md](TRADEMARKS.md).
 - Hub API responses, downloaded firmware, and upstream firmware packages are not relicensed by this repository. Their own terms apply.
 
 ## Router illustrations
 
-- The replacement illustrations were generated with OpenAI image generation on 2026-12-01 using the former product photographs as visual references. They preserve recognizable hardware characteristics, omit manufacturer branding and use a simplified illustration style. The files are transparent PNGs, not editable vector sources.
-- Reference photographs are not included in the public source snapshot. Manufacturer attribution: ipTIME / EFM Networks Co., Ltd.; https://www.iptime.co.kr/.
-- Reference policy: [ipTIME seller-material copyright and usage policy](https://www.iptime.co.kr/seller/16090) (2015-04-10, previously checked 2026-11-30). The former photographs' exact provenance and permission remain unverified.
-- AI generation and restyling do not establish independent copyright clearance. Review whether the replacement artwork reproduces protected expression from the reference photographs and obtain any necessary permission or replace it with independently produced artwork before public redistribution. No third-party rights are granted or relicensed by this notice.
+- The current illustrations were supplied by the maintainer on 2026-12-12 and confirmed by the maintainer to be illustrations based on self-taken photographs of the actual hardware. Both files are transparent WebP images (1254 x 1254 pixels). The previous PNG illustrations are no longer used or included in the current source tree.
+- The maintainer confirmed on 2026-12-12 that they personally photographed the hardware and used those photographs to create the illustrations, rather than using manufacturer-supplied photographs. Retain the original photographs and creation records outside the distributable tree. Record the applicable artwork redistribution terms and any later transfer of rights before public distribution. This provenance is based on the maintainer’s statement; it is not an independent legal clearance.
+- Manufacturer attribution: ipTIME / EFM Networks Co., Ltd.; https://www.iptime.co.kr/. The [ipTIME seller-material copyright and usage policy](https://www.iptime.co.kr/seller/16090) is not assumed to cover these assets.
+- AI generation and restyling do not establish independent copyright clearance. No third-party rights are granted or relicensed by this notice.
 - SmartSafeHub Installer is independent and is not presented as affiliated with or endorsed by EFM Networks.
 
 Before public launch and binary distribution, complete the license compatibility audit, preserve required copyright/NOTICE files and provide the required corresponding source and other notices. Do not infer license compatibility merely from a dependency name or a lockfile.
