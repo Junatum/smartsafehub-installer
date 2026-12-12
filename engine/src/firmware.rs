@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{io::Read, time::{Duration, SystemTime, UNIX_EPOCH}};
 
+pub const INSTALL_REGION: &str = "KR";
 const ORIGIN: &str = "https://www.smartsafehub.com";
 const MAX_MANIFEST: usize = 32 * 1024;
 const MAX_TTL: u64 = 900;
@@ -30,7 +31,7 @@ impl Error {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
-    schema: u32, device_code: String, profile: String,
+    schema: u32, region: String, device_code: String, profile: String,
     channel: String, image_kind: String, build_id: String, version: String,
     filename: String, size_bytes: usize, sha256: String, issued_at: u64,
     expires_at: u64, download_url: String,
@@ -120,7 +121,7 @@ fn verify_kind(raw: &[u8], code: &str, timestamp: u64, kind: &str) -> Result<Man
     let device = crate::devices::find(code).ok_or(Error::Unsupported)?;
     if raw.len() > MAX_MANIFEST { return Err(Error::TooLarge); }
     let m: Manifest = serde_json::from_slice(raw).map_err(|_| Error::Format)?;
-    if m.schema != 1 || m.device_code != code || m.profile != device.profile || m.channel != "stable" || m.image_kind != kind || !safe_segment(&m.build_id, 128) || !valid_version(&m.version) || !safe_segment(&m.filename, 200) || !(if kind == "factory" { device.accepts_filename(&m.filename) && !m.filename.contains("sysupgrade") } else { sysupgrade_filename(code, &m.filename) }) || m.filename.contains("initramfs") || m.sha256.len() != 64 || !m.sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) { return Err(Error::Policy); }
+    if m.schema != 1 || m.region != INSTALL_REGION || m.device_code != code || m.profile != device.profile || m.channel != "stable" || m.image_kind != kind || !safe_segment(&m.build_id, 128) || !valid_version(&m.version) || !safe_segment(&m.filename, 200) || !(if kind == "factory" { device.accepts_filename(&m.filename) && !m.filename.contains("sysupgrade") } else { sysupgrade_filename(code, &m.filename) }) || m.filename.contains("initramfs") || m.sha256.len() != 64 || !m.sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) { return Err(Error::Policy); }
     if m.size_bytes == 0 || m.size_bytes > crate::tftp::MAX_IMAGE { return Err(Error::Size); }
     check_time(&m, timestamp)?;
     download_url(&m)?;
@@ -138,10 +139,10 @@ fn build_request(client: &Client, fetch: Fetch) -> reqwest::blocking::RequestBui
         Fetch::Resolve(code) => client.post(format!("{ORIGIN}/api/v1/firmware/resolve"))
             .header("Content-Type", "application/json")
             .header("Accept", "application/json")
-            .body(serde_json::json!({"schema":1,"device_code":code,"channel":"stable","purpose":"install"}).to_string()),
+            .body(serde_json::json!({"schema":1,"region":INSTALL_REGION,"device_code":code,"channel":"stable","purpose":"install"}).to_string()),
         Fetch::ResolvePair(code) => client.post(format!("{ORIGIN}/api/v1/firmware/resolve"))
             .header("Content-Type", "application/json").header("Accept", "application/json")
-            .body(serde_json::json!({"schema":1,"device_code":code,"channel":"stable","purpose":"install_pair"}).to_string()),
+            .body(serde_json::json!({"schema":1,"region":INSTALL_REGION,"device_code":code,"channel":"stable","purpose":"install_pair"}).to_string()),
         Fetch::Download(url) => client.get(url),
     };
     request.header("Accept-Encoding", "identity")
@@ -225,7 +226,7 @@ mod tests {
     const NOW: u64 = 1_800_000_000;
     fn manifest() -> Manifest {
         let filename = "openwrt-iptime_ax3000sm-squashfs-factory.bin";
-        Manifest { schema:1, device_code:CODE.into(), profile:"iptime_ax3000sm".into(), channel:"stable".into(), image_kind:"factory".into(), build_id:"build-1".into(), version:"1.0.0".into(), filename:filename.into(), size_bytes:IMAGE.len(), sha256:format!("{:x}",Sha256::digest(IMAGE)), issued_at:NOW, expires_at:NOW+900, download_url:format!("{ORIGIN}/firmware/download/{CODE}/stable/build-1/{filename}/?token=abc:123") }
+        Manifest { schema:1, region:INSTALL_REGION.into(), device_code:CODE.into(), profile:"iptime_ax3000sm".into(), channel:"stable".into(), image_kind:"factory".into(), build_id:"build-1".into(), version:"1.0.0".into(), filename:filename.into(), size_bytes:IMAGE.len(), sha256:format!("{:x}",Sha256::digest(IMAGE)), issued_at:NOW, expires_at:NOW+900, download_url:format!("{ORIGIN}/firmware/download/{CODE}/stable/build-1/{filename}/?token=abc:123") }
     }
     fn run(m: &Manifest, image: &[u8]) -> Result<VerifiedFirmware, Error> {
         let raw = serde_json::to_vec(m).unwrap(); let mut calls = 0;
@@ -254,6 +255,13 @@ mod tests {
         image.info.expires_at = 0;
         assert!(matches!(image.bytes_for(CODE), Err(Error::Expired)));
     }
+    #[test] fn rejects_wrong_or_missing_region() {
+        let mut m = manifest(); m.region = "JP".into();
+        assert!(matches!(run(&m, IMAGE), Err(Error::Policy)));
+        let mut raw = serde_json::to_value(manifest()).unwrap();
+        raw.as_object_mut().unwrap().remove("region");
+        assert!(matches!(verify_manifest(&serde_json::to_vec(&raw).unwrap(), CODE, NOW), Err(Error::Format)));
+    }
     #[test] fn existing_resolve_api_uses_post_and_download_uses_get() {
         let client = Client::builder().https_only(true).build().unwrap();
         let request = build_request(&client, Fetch::Resolve(CODE.into())).build().unwrap();
@@ -261,7 +269,7 @@ mod tests {
         assert_eq!(request.url().as_str(), format!("{ORIGIN}/api/v1/firmware/resolve"));
         assert_eq!(request.headers()["content-type"], "application/json");
         let body: serde_json::Value = serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
-        assert_eq!(body, serde_json::json!({"schema":1,"device_code":CODE,"channel":"stable","purpose":"install"}));
+        assert_eq!(body, serde_json::json!({"schema":1,"region":INSTALL_REGION,"device_code":CODE,"channel":"stable","purpose":"install"}));
         let download = build_request(&client, Fetch::Download(download_url(&manifest()).unwrap())).build().unwrap();
         assert_eq!(download.method(), reqwest::Method::GET);
         assert!(download.body().is_none());
@@ -307,9 +315,11 @@ mod tests {
         let bytes=fixture["image"].as_str().unwrap().as_bytes();
         let mut calls=0;
         let v=prepare_with("iptime-ax3000se",|_,_|{calls+=1;Ok(if calls==1{raw.clone()}else{bytes.to_vec()})},||Ok(NOW)).unwrap();
+        assert_eq!(calls,2);
         assert_eq!(v.info().version,"1.2.3");assert_eq!(v.bytes,bytes);
         assert_eq!(v.bytes_for("iptime-ax3000sm"),Err(Error::Policy));
         let m=verify_manifest(&raw,"iptime-ax3000se",NOW).unwrap();
+        assert_eq!(m.region,INSTALL_REGION);
         assert_eq!(m.expires_at-m.issued_at,900);
         assert_eq!(download_url(&m).unwrap().query_pairs().next().unwrap().1,".abc:123:def");
         let mut tampered=bytes.to_vec();tampered[0]^=1;

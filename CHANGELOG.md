@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.23
+
+### Added
+- Require regional metadata in Hub installation manifests and local developer manifests without changing the installation screen for the current domestic market.
+
+### Tests
+- Reject missing or mismatched country metadata before download/transfer.
+
 ## 1.0.22
 
 ### Added

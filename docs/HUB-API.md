@@ -19,6 +19,7 @@ HTTP 200 contains the JSON object itself, without a signature or Base64 wrapper.
 ```json
 {
   "schema": 1,
+  "region": "KR",
   "device_code": "iptime-ax3000sm",
   "profile": "iptime_ax3000sm",
   "channel": "stable",
@@ -33,6 +34,8 @@ HTTP 200 contains the JSON object itself, without a signature or Base64 wrapper.
   "download_url": "https://www.smartsafehub.com/firmware/download/iptime-ax3000sm/stable/example-build/openwrt-iptime_ax3000sm-squashfs-factory.bin/?token=example"
 }
 ```
+
+Installer 1.0.23 requires Hub 1.4.250 or later and a published regional KR firmware. The request includes `region: "KR"`; both parts of an install pair must match it. Older clients omitting region retain their legacy response shape. JP is not enabled.
 
 This is an illustrative response, not actual firmware metadata. Missing, extra, duplicate or incorrectly typed fields fail validation. The server uses actual `build_id`, `release_version` (X.Y.Z), `filename`, `size_bytes` and `sha256`. Path components allow ASCII alphanumerics and `._-` only (not standalone `.` or `..`). Build IDs are at most 128 characters and filenames at most 200. `sha256` is 64 lowercase hexadecimal characters. `issued_at` and `expires_at` are integer UTC Unix seconds; expiry is at most 900 seconds after issuance and no later than token expiry. Allow at most 60 seconds of future issuance skew; check expiry before and after download and immediately before use.
 

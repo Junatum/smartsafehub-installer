@@ -31,3 +31,18 @@ test('download IPC accepts a model and explicit risk acknowledgement only and UI
  assert.doesNotMatch(main,/firmware_configured/);
  assert.doesNotMatch(ui,/downloadUrl|download_url|fetch\(/);
 });
+
+test('regional release requires KR on both online and local manifest paths',()=>{
+ const e=read('engine/src/firmware.rs'), n=read('src-tauri/src/firmware.rs');
+ assert.match(e,/m\.region != INSTALL_REGION/);
+ assert.match(e,/"region":INSTALL_REGION/);
+ assert.match(n,/m\.region!=firmware::INSTALL_REGION/);
+ assert.match(n,/m\.regulatory!=serde_json::json!/);
+});
+
+
+test('single supported region is not displayed in the installer',()=>{
+ const ui=read('src/main.tsx');
+ assert.doesNotMatch(ui,/사용 국가:|대한민국 \(KR\)/);
+ assert.doesNotMatch(read('src-tauri/src/firmware.rs'),/"locked":true/);
+});

@@ -1,6 +1,7 @@
 {
   "manifest": {
     "schema": 1,
+    "region": "KR",
     "device_code": "iptime-ax3000se",
     "profile": "iptime_ax3000se",
     "channel": "stable",

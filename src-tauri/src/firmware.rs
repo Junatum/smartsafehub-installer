@@ -142,6 +142,7 @@ const LOCAL_MANIFEST_MAX:u64=1024*1024;
 #[derive(serde::Deserialize)]
 struct LocalBuildManifest {
     artifact_type:String, build_status:String, channel:String, branch:String,
+    region:String, regulatory:serde_json::Value,
     device_code:String, build_id:String, openwrt_git_sha:String, openwrt_git_short_sha:String,
     files:Vec<LocalBuildFile>,
 }
@@ -156,7 +157,7 @@ fn full_build_id(id:&str)->bool {
 fn parse_local_manifest(raw:&[u8],code:&str)->Result<(LocalBuildManifest,usize,usize),String>{
     if raw.len() as u64>LOCAL_MANIFEST_MAX {return Err("펌웨어 manifest 크기 한도 초과".into());}
     let m:LocalBuildManifest=serde_json::from_slice(raw).map_err(|_|"펌웨어 manifest JSON 형식 오류")?;
-    if code!=firmware::LOCAL_FACTORY_MODEL || m.device_code!=code || m.artifact_type!="firmware" || m.build_status!="success" || m.channel!="beta" || m.branch!="develop" || !full_build_id(&m.build_id) ||
+    if m.region!=firmware::INSTALL_REGION || m.regulatory!=serde_json::json!({"schema":1,"region":firmware::INSTALL_REGION,"country":firmware::INSTALL_REGION}) || code!=firmware::LOCAL_FACTORY_MODEL || m.device_code!=code || m.artifact_type!="firmware" || m.build_status!="success" || m.channel!="beta" || m.branch!="develop" || !full_build_id(&m.build_id) ||
         m.openwrt_git_sha.len()!=40 || !m.openwrt_git_sha.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')) ||
         !m.openwrt_git_sha.starts_with(m.openwrt_git_short_sha.as_str()) || m.build_id.split_once('-').map(|(_,s)|s)!=Some(m.openwrt_git_short_sha.as_str()) {
         return Err("성공한 동일 AX3000SM Beta 빌드의 전체 ROM build_id 및 manifest를 확인하세요.".into());
@@ -280,13 +281,13 @@ pub fn take_stock(req:&crate::network::Request, peer:&str, direct_boot:bool)->Re
     }
     static PICKER_TEST: Mutex<()> = Mutex::new(());
     fn manifest_fixture()->serde_json::Value {
-        serde_json::json!({"artifact_type":"firmware","build_status":"success","channel":"beta","branch":"develop","device_code":"iptime-ax3000sm","build_id":"20261205T010914Z-252b729f6060","openwrt_git_sha":format!("252b729f6060{}","a".repeat(28)),"openwrt_git_short_sha":"252b729f6060","files":[{"file_type":"factory","filename":"iptime_ax3000sm-squashfs-factory.bin","size_bytes":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},{"file_type":"sysupgrade","filename":"iptime_ax3000sm-squashfs-sysupgrade.bin","size_bytes":3,"sha256":"cb8379ac2098aa165029e3938a51da0bcecfc008fd6795f401178647f96c5b34"}]})
+        serde_json::json!({"region":"KR","regulatory":{"schema":1,"region":"KR","country":"KR"},"artifact_type":"firmware","build_status":"success","channel":"beta","branch":"develop","device_code":"iptime-ax3000sm","build_id":"20261205T010914Z-252b729f6060","openwrt_git_sha":format!("252b729f6060{}","a".repeat(28)),"openwrt_git_short_sha":"252b729f6060","files":[{"file_type":"factory","filename":"iptime_ax3000sm-squashfs-factory.bin","size_bytes":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},{"file_type":"sysupgrade","filename":"iptime_ax3000sm-squashfs-sysupgrade.bin","size_bytes":3,"sha256":"cb8379ac2098aa165029e3938a51da0bcecfc008fd6795f401178647f96c5b34"}]})
     }
     #[test] fn manifest_rejects_malformed_identity_and_unsafe_files(){
         let valid=manifest_fixture();
         let parse=|v:&serde_json::Value|parse_local_manifest(&serde_json::to_vec(v).unwrap(),firmware::LOCAL_FACTORY_MODEL);
         assert!(parse(&valid).is_ok());
-        for (key,value) in [("channel","stable"),("branch","main"),("build_status","failed"),("device_code","iptime-ax3000se"),("build_id","20261205T010914"),("openwrt_git_short_sha","000000000000")] {
+        for (key,value) in [("region","JP"),("channel","stable"),("branch","main"),("build_status","failed"),("device_code","iptime-ax3000se"),("build_id","20261205T010914"),("openwrt_git_short_sha","000000000000")] {
             let mut v=valid.clone();v[key]=serde_json::json!(value);assert!(parse(&v).is_err(),"{key}");
         }
         for (key,value) in [("filename",serde_json::json!("../iptime_ax3000sm-squashfs-factory.bin")),("sha256",serde_json::json!("bad")),("size_bytes",serde_json::json!(0))] {
