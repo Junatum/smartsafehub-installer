@@ -6,7 +6,8 @@ const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 test('Windows TFTP rule scoped to native socket and confirmed transfer, never an IPC command',()=>{
  const main=read('src-tauri/src/main.rs'), native=read('src-tauri/src/firewall.rs'), ps=read('src-tauri/src/windows/firewall.ps1');
  assert.match(main,/session\.configure_transfer_socket\(socket\)\?;[\s\S]*firewall::Permit::open\(&request,socket\)/);
- assert.match(main,/drop\(setup\);[\s\S]*permit\.finish\(\)/);
+ assert.match(main,/let transfer_result=\{\s*let mut setup=[\s\S]*match \(&image,&stock\) \{[^]*?\n\s*\}\n\s*\};\s*#\[cfg\(windows\)\]\s*if let Some\(permit\)=permit \{\s*let code=if permit\.finish\(\)/);
+ assert.doesNotMatch(main,/\bdrop\(setup\)/);
  assert.doesNotMatch(main.match(/generate_handler!\[[^\]]*\]/)[0],/firewall/);
  assert.match(native,/socket\.local_addr\(\)/);assert.match(native,/std::env::current_exe\(\)/);
  assert.match(ps,/-Protocol UDP -LocalPort \$port -LocalAddress '192\.168\.0\.100' -RemoteAddress '192\.168\.0\.1'/);

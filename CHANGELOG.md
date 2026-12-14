@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.26
+
+### Changed
+- Remove the redundant divider below the branding header while keeping the step navigation divider and progress indicators.
+- Hide the direct test firmware installation button by default; retain the developer workflow behind a source-level switch.
+
+### Tests
+- Check header divider styling, default developer entry visibility and preservation of the local Factory entry handler.
+
 ## 1.0.25
 
 ### Changed

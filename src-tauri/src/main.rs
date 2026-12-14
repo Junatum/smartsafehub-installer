@@ -227,30 +227,32 @@ async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, exp
         let mut firewall_failed=false;
         #[cfg(windows)]
         let mut post_rule_check_failed=false;
-        let mut setup=|socket:&std::net::UdpSocket|{
-            session.configure_transfer_socket(socket)?;
-            #[cfg(windows)]
-            {
-                match firewall::Permit::open(&request,socket) {
-                    Ok(p)=>{permit=Some(p);let _=app.emit("firewall-status","win_firewall_ready");},
-                    Err(e)=>{firewall_failed=true;let _=app.emit("firewall-status","win_firewall_prepare_failed");return Err(e);}
+        // End the socket setup closure's borrows before Windows permit cleanup.
+        let transfer_result={
+            let mut setup=|socket:&std::net::UdpSocket|{
+                session.configure_transfer_socket(socket)?;
+                #[cfg(windows)]
+                {
+                    match firewall::Permit::open(&request,socket) {
+                        Ok(p)=>{permit=Some(p);let _=app.emit("firewall-status","win_firewall_ready");},
+                        Err(e)=>{firewall_failed=true;let _=app.emit("firewall-status","win_firewall_prepare_failed");return Err(e);}
+                    }
+                    // Rule creation can take seconds. Recheck the journal, route and
+                    // peer before permitting the first WRQ on this same socket.
+                    if let Err(e)=session.revalidate_transfer_peer(&expected_mac) {
+                        post_rule_check_failed=true;return Err(e);
+                    }
                 }
-                // Rule creation can take seconds. Recheck the journal, route and
-                // peer before permitting the first WRQ on this same socket.
-                if let Err(e)=session.revalidate_transfer_peer(&expected_mac) {
-                    post_rule_check_failed=true;return Err(e);
-                }
+                let _=app.emit("transfer-socket-ready",());
+                Ok(())
+            };
+            match (&image,&stock) {
+                (Some(firmware::InstallImage::Hub(image)),None)=>installer_engine::recovery::transfer(&request.model,image,progress,&mut stats,&mut setup),
+                (Some(firmware::InstallImage::Local(image)),None)=>installer_engine::recovery::transfer_local_factory(&request.model,image,progress,&mut stats,&mut setup),
+                (None,Some(stock))=>installer_engine::recovery::transfer_stock(&request.model,stock,progress,&mut stats,&mut setup),
+                _=>unreachable!(),
             }
-            let _=app.emit("transfer-socket-ready",());
-            Ok(())
         };
-        let transfer_result=match (&image,&stock) {
-            (Some(firmware::InstallImage::Hub(image)),None)=>installer_engine::recovery::transfer(&request.model,image,progress,&mut stats,&mut setup),
-            (Some(firmware::InstallImage::Local(image)),None)=>installer_engine::recovery::transfer_local_factory(&request.model,image,progress,&mut stats,&mut setup),
-            (None,Some(stock))=>installer_engine::recovery::transfer_stock(&request.model,stock,progress,&mut stats,&mut setup),
-            _=>unreachable!(),
-        };
-        drop(setup);
         #[cfg(windows)]
         if let Some(permit)=permit {
             let code=if permit.finish().is_ok(){"win_firewall_clean"}else{"win_firewall_cleanup_failed"};

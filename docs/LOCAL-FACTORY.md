@@ -2,6 +2,8 @@
 
 This is an explicit AX3000SM-only test path for locally built SmartSafeHub Factory images. It does not enable automatic OpenWrt Failsafe restoration or certify a recovery pilot. Use a spare, isolated router with UART and a known recovery method. Back up settings; a Factory installation may reset them or fail to boot. Do not use the local path as a substitute for the consumer Stable download or OEM restoration.
 
+The developer entry button is hidden by default. To enable it for a development build, set `SHOW_LOCAL_FACTORY_INSTALL` to `true` in `src/main.tsx` and rebuild. Keep it `false` for normal distribution. All existing local image verification and transfer safeguards remain required.
+
 1. Download the successful AX3000SM Beta build directory, including `firmware-manifest.json`, the original Factory image and the matching Sysupgrade image. Keep all three in the same folder.
 2. In **Install test firmware directly**, choose AX3000SM, acknowledge the risk and select `firmware-manifest.json`. The native picker checks the successful Beta/develop build, complete ROM build ID, device, both filenames, sizes and SHA-256 digests. It rejects ambiguous files or mismatches before transfer. The manifest is local developer-trusted metadata, not a signature or hardware certification.
 3. Review the extracted build ID and filenames before continuing. Advanced manual selection still requires the full `YYYYMMDDTHHMMSSZ-<git-short-sha>` build ID, both trusted SHA-256 values and both original images. Cancelled or invalid selection clears both images. No Hub request is made. Each image remains subject to the existing size and cache lifetime limits.

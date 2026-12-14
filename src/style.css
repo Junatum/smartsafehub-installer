@@ -42,7 +42,6 @@ progress { accent-color: var(--accent); max-width: 100%; }
 .shell > header, .shell > nav, .shell > footer, .shell > .notice { flex: none; min-width: 0; }
 header, .row, footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .shell > header, .shell > footer { padding: 14px var(--gutter); background: var(--surface); flex-wrap: wrap; }
-.shell > header { border-bottom: 1px solid var(--border); }
 .brand { display: flex; align-items: center; gap: 11px; min-width: 0; }
 .brand strong { font-size: 20px; letter-spacing: -.6px; }
 .brand small { display: block; font-size: 11px; letter-spacing: 1.1px; margin-top: 2px; }
