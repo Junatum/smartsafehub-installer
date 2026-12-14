@@ -26,3 +26,11 @@ test('model changes clear stale acknowledgements',()=>{
  const s={...initial(),device:'iptime-ax3000sm',consent:true,adapter:1,connected:true,recovery:true};
  assert.deepEqual(chooseDevice(s,'iptime-ax3000se'),{...initial(),device:'iptime-ax3000se'});
 });
+
+// Artwork alone must never expand the installation catalog.
+test('upcoming illustrated models cannot advance to firmware preparation',()=>{
+ for(const code of ['iptime-a3004t','xiaomi-ax3000t','gl-mt300n-v2']){
+  assert.equal(canNext(chooseDevice(initial(),code),demoDevices,demoAdapters,true),false);
+  assert.equal(canNext(chooseDevice(initial(),code),demoDevices,demoAdapters,false),false);
+ }
+});

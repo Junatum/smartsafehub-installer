@@ -30,7 +30,7 @@ test('developer preview documents distinguish licensing, official release and th
  assert.match(read('SECURITY.md'),/private vulnerability reporting/);
  assert.match(read('CONTRIBUTING.md'),/GPL-3\.0-or-later/);
  const notices=read('THIRD-PARTY-NOTICES.md');
- for(const path of ['src/assets/iptime-ax3000sm.webp','src/assets/iptime-ax3000se.webp'])assert.ok(notices.includes(path));
+ for(const path of ['src/assets/iptime-ax3000sm.webp','src/assets/iptime-ax3000se.webp','src/assets/iptime-a3004t.webp','src/assets/xiaomi-ax3000t.webp','src/assets/gl-mt300n-v2.webp'])assert.ok(notices.includes(path));
  assert.match(notices,/not a completed dependency or asset license audit/);
  assert.match(read('docs/PUBLIC-REPOSITORY.md'),/new public repository/);
 });
@@ -38,8 +38,8 @@ test('developer preview documents distinguish licensing, official release and th
 test('local router illustrations are distinct transparent WebPs with correct model mapping',()=>{
  const app=read('src/main.tsx');
  const assets=[];
- for(const [model,alias] of [['ax3000sm','sm'],['ax3000se','se']]){
-  const path=`src/assets/iptime-${model}.webp`;
+ for(const [model,alias] of [['iptime-ax3000sm','sm'],['iptime-ax3000se','se'],['iptime-a3004t','a3004t'],['xiaomi-ax3000t','ax3000t'],['gl-mt300n-v2','mt300nv2']]){
+  const path=`src/assets/${model}.webp`;
   const asset=new URL('../'+path,import.meta.url);
   assert.ok(existsSync(asset),path);
   const webp=readFileSync(asset);
@@ -52,14 +52,14 @@ test('local router illustrations are distinct transparent WebPs with correct mod
   assert.equal(webp.readUIntLE(24,3)+1,1254);
   assert.equal(webp.readUIntLE(27,3)+1,1254);
   assets.push(webp);
-  for(const old of [`iptime-${model}.png`,`iptime-${model}-illustration.png`]){
+  for(const old of [`${model}.png`,`${model}-illustration.png`]){
    assert.ok(!existsSync(new URL('../src/assets/'+old,import.meta.url)),old);
    assert.ok(!app.includes(old),old);
   }
-  assert.ok(app.includes(`import ${alias} from './assets/iptime-${model}.webp'`));
-  assert.ok(app.includes(`'iptime-${model}':${alias}`));
+  assert.ok(app.includes(`import ${alias} from './assets/${model}.webp'`));
+  assert.ok(app.includes(`'${model}':${alias}`));
  }
- assert.notDeepEqual(assets[0],assets[1]);
+ for(let i=0;i<assets.length;i++)for(let j=i+1;j<assets.length;j++)assert.notDeepEqual(assets[i],assets[j]);
  assert.match(app,/<img src=\{images\[d\.code\]\} alt=\{d\.model\}\/>/);
  assert.match(app,/그림은 참고용이며 모델명을 확인해주세요/);
  assert.match(app,/<strong>\{d\.model\}<\/strong>/);
@@ -83,4 +83,15 @@ test('public publication uses a clean initial snapshot rather than private repos
  assert.match(checklist,/Keep the original repository private/);
  assert.match(checklist,/gitleaks dir --redact=100/);
  assert.ok(!existsSync(new URL('../docs/HISTORY-AUDIT.md',import.meta.url)));
+});
+
+test('upcoming artwork cards are disabled and never expand native support',()=>{
+ const app=read('src/main.tsx');
+ assert.ok(app.includes('futureDevices.filter(candidate=>!devices.some(existing=>existing.code===candidate.code))'));
+ assert.ok(app.includes('const deviceAvailable=(code:string)=>devices.some(d=>d.code===code)'));
+ assert.ok(app.includes('const disabled=networkBlocked||busy||!available||'));
+ assert.ok(app.includes('onClick={()=>available&&void selectDevice(d.code)}'));
+ assert.ok(app.includes('!devices.some(d=>d.code===code)||code===state.device'));
+ const catalog=read('engine/src/devices.rs').split('pub fn find')[0];
+ for(const code of ['iptime-a3004t','xiaomi-ax3000t','gl-mt300n-v2'])assert.ok(!catalog.includes(code),code);
 });

@@ -10,7 +10,7 @@ This is a preliminary, reproducible metadata audit, not a legal clearance or a b
 | `caniuse-lite` 1.0.30001828 | CC-BY-4.0, development dependency; check attribution and whether its data is redistributed |
 | Cargo lock | 472 entries: 2 workspace packages and 470 registry entries; no external Git/path entries |
 | Cargo license metadata | Missing from lockfile; all 470 external entries remain unverified |
-| Router illustrations | WebP artwork based on self-taken photographs, confirmed by the maintainer on 2026-12-12; retain originals and document redistribution terms before release. |
+| Router illustrations | WebP artwork based on self-taken photographs, confirmed by the maintainer on 2026-12-12 and 2026-12-14 (all five model assets); retain originals and document redistribution terms before release. |
 | Application icons | `src-tauri/icons/icon.png`, `src-tauri/icons/icon.ico`: verify author/redistribution rights; no new GPL grant inferred |
 
 ## Repeat locally (Python 3.11+)

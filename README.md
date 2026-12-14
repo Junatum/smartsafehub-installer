@@ -2,7 +2,7 @@
 
 SmartSafeHub Installer is a desktop utility for installing SmartSafeHub firmware on supported routers. It uses Tauri 2, Rust, Preact, TypeScript and Vite, with a Korean-language installation wizard.
 
-**Version 1.0.23 — Developer Preview.** The version number identifies the software, not completion of hardware validation or an official end-user binary release. Both recovery profiles remain unverified. The installer can change host networking and flash real router firmware. Test only with spare, isolated equipment and an available OEM recovery method.
+**Version 1.0.24 — Developer Preview.** The version number identifies the software, not completion of hardware validation or an official end-user binary release. Both recovery profiles remain unverified. The installer can change host networking and flash real router firmware. Test only with spare, isolated equipment and an available OEM recovery method.
 
 A successful AX3000SM installation and RESET timer operation on macOS were reported during pre-public development on November 29, 2026. Repeated installation, failure recovery and other platform combinations still require validation.
 
@@ -14,7 +14,7 @@ A successful AX3000SM installation and RESET timer operation on macOS were repor
 | macOS | Apple Silicon and Intel, native executable |
 | Linux | Ubuntu 24.04 x64 first, native executable |
 
-- ipTIME AX3000SM and AX3000SE selection with local router illustrations for reference. Confirm the model printed on the router's underside.
+- ipTIME AX3000SM and AX3000SE installation selection, plus locally illustrated reference cards for upcoming A3004T, Xiaomi AX3000T and GL-MT300N-V2. Confirm the model printed on the router's underside.
 - Six-step installation wizard and explicit simulation mode.
 - Physical wired adapter discovery; temporary IPv4 configuration and restoration for ordinary DHCP and static IPv4 on Windows, and secondary IPv4 aliases on macOS/Linux.
 - Automatic recovery discovery (ARP) after CPU LED confirmation, model-specific transfer policy, TFTP WRQ and progress reporting.
@@ -23,7 +23,7 @@ A successful AX3000SM installation and RESET timer operation on macOS were repor
 - Workflow progress for transfer, settling, network restoration and web checks, with automatic restoration attempts after failure and model/release confirmation.
 - Native builds and CI for all four platform/architecture targets.
 
-A3004T, Xiaomi AX3000T and GL-MT300N-V2 are not supported by this installer yet.
+A3004T, Xiaomi AX3000T and GL-MT300N-V2 are displayed as upcoming models, but installation and recovery remain unsupported in this installer.
 
 ## Development
 

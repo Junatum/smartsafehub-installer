@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.24
+
+### Added
+- Include the supplied photo-based WebP illustrations for all five router models. Show future models as disabled reference cards until the native installation catalog supports them.
+
+### Changed
+- Extend artwork provenance documentation and keep all existing installation and restoration safety gates unchanged.
+
+### Tests
+- Validate every illustration and reject navigation to firmware preparation for unsupported models.
+
 ## 1.0.23
 
 ### Added

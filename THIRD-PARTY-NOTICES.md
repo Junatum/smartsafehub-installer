@@ -4,17 +4,17 @@ The GPL-3.0-or-later declaration applies to first-party Installer source and doc
 
 - JavaScript dependencies: see `package.json`, `package-lock.json`, and the license notices shipped with each package.
 - Rust dependencies: see the workspace Cargo manifests and `Cargo.lock`; check the license and notices of each resolved crate, including transitive and platform-specific dependencies.
-- Router illustrations: `src/assets/iptime-ax3000sm.webp` and `src/assets/iptime-ax3000se.webp` are local, unbranded, photo-based WebP illustrations for model identification. See the provenance and review notes below.
+- Router illustrations: `src/assets/iptime-ax3000sm.webp`, `src/assets/iptime-ax3000se.webp`, `src/assets/iptime-a3004t.webp`, `src/assets/xiaomi-ax3000t.webp` and `src/assets/gl-mt300n-v2.webp` are local, unbranded, photo-based WebP illustrations for model identification. See the provenance and review notes below.
 - Project logos/icons and other artwork: verify ownership and any third-party notices before publication. Trademark use is separate from copyright; see [TRADEMARKS.md](TRADEMARKS.md).
 - Hub API responses, downloaded firmware, and upstream firmware packages are not relicensed by this repository. Their own terms apply.
 
 ## Router illustrations
 
-- The current illustrations were supplied by the maintainer on 2026-12-12 and confirmed by the maintainer to be illustrations based on self-taken photographs of the actual hardware. Both files are transparent WebP images (1254 x 1254 pixels). The previous PNG illustrations are no longer used or included in the current source tree.
+- The current illustrations were supplied by the maintainer on 2026-12-12 and confirmed by the maintainer to be illustrations based on self-taken photographs of the actual hardware. On 2026-12-14 the maintainer supplied all five model illustrations and confirmed that they were created from personally taken photographs. All five files are transparent WebP images (1254 x 1254 pixels). The previous PNG illustrations are no longer used or included in the current source tree.
 - The maintainer confirmed on 2026-12-12 that they personally photographed the hardware and used those photographs to create the illustrations, rather than using manufacturer-supplied photographs. Retain the original photographs and creation records outside the distributable tree. Record the applicable artwork redistribution terms and any later transfer of rights before public distribution. This provenance is based on the maintainer’s statement; it is not an independent legal clearance.
 - Manufacturer attribution: ipTIME / EFM Networks Co., Ltd.; https://www.iptime.co.kr/. The [ipTIME seller-material copyright and usage policy](https://www.iptime.co.kr/seller/16090) is not assumed to cover these assets.
 - AI generation and restyling do not establish independent copyright clearance. No third-party rights are granted or relicensed by this notice.
-- SmartSafeHub Installer is independent and is not presented as affiliated with or endorsed by EFM Networks.
+- SmartSafeHub Installer is independent and is not presented as affiliated with or endorsed by any router manufacturer, including EFM Networks, Xiaomi and GL.iNet.
 
 Before public launch and binary distribution, complete the license compatibility audit, preserve required copyright/NOTICE files and provide the required corresponding source and other notices. Do not infer license compatibility merely from a dependency name or a lockfile.
 
