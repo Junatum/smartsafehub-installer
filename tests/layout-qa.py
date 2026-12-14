@@ -9,7 +9,7 @@ window=next(w for w in json.loads((root/'src-tauri/tauri.conf.json').read_text()
 default_width,default_height=window['width'],window['height']
 assert (default_width,default_height)==(1280,800)
 assert (window['minWidth'],window['minHeight'])==(650,600)
-header='<header><div class="brand"><div class="logo"></div><div><strong>SmartSafeHub</strong><small>INSTALLER · 1.0.24</small></div></div><div class="mode-controls"><div class="mode-indicator"><span><small>현재 모드</small><strong>실제 설치</strong></span></div><button class="subtle mode-switch">시뮬레이션으로 전환</button></div></header>'
+header='<header><div class="brand"><div class="logo"></div><div><strong>SmartSafeHub</strong><small>INSTALLER · 1.0.25</small></div></div><div class="mode-controls"><div class="mode-indicator"><span><small>현재 모드</small><strong>실제 설치</strong></span></div><button class="subtle mode-switch">시뮬레이션으로 전환</button></div></header>'
 notice='<div class="notice"><strong>실제 설치</strong><span>설치 중 공유기 설정이 초기화되거나 인터넷 연결이 일시적으로 끊길 수 있습니다.</span></div>'
 nav='<nav>'+''.join(f'<div class="step"><span>{i+1}</span><small>{label}</small></div>' for i,label in enumerate(['공유기 선택','설치 준비','연결 확인','복구 모드','펌웨어 전송','마침']))+'</nav>'
 footer='<footer><button class="subtle">이전</button><div class="footer-tools"><small>macOS</small><button class="diagnostic-button">진단 정보 다운로드</button></div><button class="primary">네트워크 테스트</button></footer>'
@@ -48,7 +48,8 @@ with sync_playwright() as p:
   page=b.new_page(viewport={'width':default_width,'height':default_height},color_scheme=theme)
   for name,content,network in cases:
    step=0 if name=='select' else 1 if name in {'local-factory','stock-picker','sim-prep','prep-ready'} else 2 if name in {'adapters-8','connection'} else 4 if name in {'transfer','result','auto-identity'} else 5 if name in {'finish','stock-finish'} else 3
-   page.set_content(f'<html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>{css}</style></head><body><div class="shell" data-step="{step}" data-mode="install">{header}{nav}<div class="wizard-content" tabindex="0">{network}<main><div class="step-kicker">{step+1} / 6 · 단계 안내</div>{content}</main></div>{notice}{footer}</div></body></html>')
+   case_footer=footer.replace('class="subtle">이전','class="subtle" disabled>이전').replace('네트워크 테스트','종료') if step==5 else footer
+   page.set_content(f'<html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>{css}</style></head><body><div class="shell" data-step="{step}" data-mode="install">{header}{nav}<div class="wizard-content" tabindex="0">{network}<main><div class="step-kicker">{step+1} / 6 · 단계 안내</div>{content}</main></div>{notice}{case_footer}</div></body></html>')
    data=page.evaluate('''()=>{const s=document.querySelector('.wizard-content');return [s.scrollHeight,s.clientHeight,document.querySelector('footer').getBoundingClientRect().bottom]}''')
    print(theme,name,data,flush=True)
    spacing=page.evaluate("""()=>{const balanced=e=>{const c=getComputedStyle(e);return c.paddingTop===c.paddingRight&&c.paddingTop===c.paddingBottom&&c.paddingTop===c.paddingLeft};return [balanced(document.querySelector('.shell')),balanced(document.querySelector('main'))]}""")

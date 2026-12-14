@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.25
+
+### Changed
+- Show a Quit button after verified installation or manufacturer firmware restoration, using the existing guarded window-close path. Keep Restart available in simulation.
+- Disable Back on the completed real workflow while keeping diagnostic export and initial setup guidance available.
+
+### Tests
+- Cover completion-only quit eligibility, simulation separation, and preservation of native cleanup guards.
+
 ## 1.0.24
 
 ### Added

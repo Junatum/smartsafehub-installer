@@ -105,6 +105,10 @@ export type ActionState = {native:boolean; demo:boolean; busy:boolean; firmwareB
 export function canSwitchMode(a:ActionState):boolean {
   return a.native && !a.busy && !a.firmwareBusy && !a.networkBlocked;
 }
+// Completion is terminal for real installation/restoration, not for simulation.
+export function canCloseCompleted(s:Wizard,a:ActionState):boolean {
+  return s.step===5 && !a.demo && canSwitchMode(a);
+}
 export function canOpenRouterWebsite(s:Wizard, report:BootReport|null, net:NetworkStatus|null, a:ActionState, transferState:string):boolean {
   return canSwitchMode(a) && !a.demo && (s.step===4 || s.step===5) && transferState==='acked' && !!report && report.expectedModel===s.device && net?.pending===false;
 }

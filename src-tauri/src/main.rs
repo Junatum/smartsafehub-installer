@@ -336,6 +336,13 @@ async fn stock_boot_open()->Result<(),String>{
 }
 #[tauri::command]
 fn diagnostics_save(app: tauri::AppHandle, report: diagnostics::Report)->Result<String,String>{diagnostics::save(app,report)}
+// Use the normal CloseRequested path, which checks the operation lock and
+// restores networking/cleans the firewall. Never force-destroy or exit here.
+#[tauri::command]
+async fn close_installer(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" { return Err("지원하지 않는 창입니다.".into()); }
+    window.close().map_err(|_| "설치 프로그램을 종료하지 못했습니다.".to_string())
+}
 fn main() {
     if let Some(code)=recovery_pilot::askpass_entry() {std::process::exit(code);}
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -344,7 +351,7 @@ fn main() {
     let _instance = network::instance_lock().expect("Another installer is running or the recovery directory is inaccessible");
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, stock_boot_open, boot_recheck, sysupgrade_export, diagnostics_save, local_factory_prepare, local_manifest_prepare, recovery_pilot_test, stock_prepare_auto, openssh_notices, recovery_link])
+        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, stock_boot_open, boot_recheck, sysupgrade_export, diagnostics_save, local_factory_prepare, local_manifest_prepare, recovery_pilot_test, stock_prepare_auto, openssh_notices, recovery_link, close_installer])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
