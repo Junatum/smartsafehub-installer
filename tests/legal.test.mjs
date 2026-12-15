@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {initial,chooseDevice,canPrepareFirmware,autoPrepareFirmware,canSelectStock,canSelectLocalManifest,canSelectLocalFactory,canNext,demoDevices} from '../src/model.ts';
-import {INDEPENDENCE_NOTICE,RISK_COMMON,INSTALL_RISKS,RESTORE_RISKS,LIABILITY_NOTICE,DOWNLOAD_NOTICE,PRIVACY_SECTIONS} from '../src/legal.ts';
+import {INDEPENDENCE_NOTICE,RISK_COMMON,INSTALL_RISKS,RESTORE_RISKS,LIABILITY_NOTICE,DOWNLOAD_NOTICE,PRIVACY_SECTIONS,INSTALL_PRIVACY_NOTICE,INSTALLER_LOCAL_NOTICE} from '../src/legal.ts';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 const a={native:true,demo:false,busy:false,firmwareBusy:false,networkBlocked:false};
 const code='iptime-ax3000sm';
@@ -62,4 +62,16 @@ test('local information dialog contains actual GPL text import and existing noti
  assert.deepEqual(JSON.parse(read('src-tauri/capabilities/main.json')).permissions,['core:default']);
  assert.match(read('docs/LEGAL-RELEASE.md'),/Release blockers \(not satisfied by this change\)/);
  assert.doesNotMatch(read('src/main.tsx')+read('src/model.ts'),/공식 펌웨어/);
+});
+
+test('privacy disclosures are visible before preparation and do not grant statistics consent',()=>{
+ const ui=read('src/main.tsx');
+ for(const [start,notice] of [['{state.step===1&&stock&&','INSTALLER_LOCAL_NOTICE'],['{state.step===1&&!stock&&','INSTALL_PRIVACY_NOTICE']]){
+  const section=ui.slice(ui.indexOf(start),ui.indexOf('</label>',ui.indexOf(start)));
+  assert.ok(section.indexOf(notice)>=0 && section.indexOf(notice)<section.indexOf('checked={state.consent}'));
+ }
+ assert.match(INSTALL_PRIVACY_NOTICE,/설치 확인은 보호 통계 수집·전송 동의가 아닙니다/);
+ assert.match(INSTALL_PRIVACY_NOTICE,/기본 DNS 보호/);
+ assert.match(INSTALLER_LOCAL_NOTICE,/https:\/\/www\.smartsafehub\.com\/privacy/);
+ assert.match(DOWNLOAD_NOTICE,/지역/);
 });

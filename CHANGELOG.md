@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.27
+
+### Added
+- Present local data handling and optional router statistics disclosures before installation acknowledgement; distinguish installation acknowledgement from statistics consent.
+- Clarify the regional download request metadata and provide the privacy policy address.
+
+### Tests
+- Verify disclosures precede the existing preparation gate in installation and restoration paths.
+
 ## 1.0.26
 
 ### Changed

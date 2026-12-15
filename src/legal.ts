@@ -1,5 +1,5 @@
 // Local, versioned disclosure text. This is not a waiver or consent to router telemetry.
-export const LEGAL_NOTICE_VERSION = '2026-12-12';
+export const LEGAL_NOTICE_VERSION = '2026-12-15';
 export const INDEPENDENCE_NOTICE = 'SmartSafeHub는 공유기 제조사와 제휴하거나 인증받은 제품이 아닙니다. 제조사명과 모델명은 호환 기기 안내에만 사용합니다.';
 export const RISK_COMMON = [
   '본체 라벨의 모델명·하드웨어 버전을 확인하세요. 호환성이 확인되지 않으면 진행하지 마세요.',
@@ -17,8 +17,11 @@ export const RESTORE_RISKS = [
   '복원이 제조사 보증이나 공식 지원의 회복을 보장하지 않습니다. 국내 전파 관련 규정을 준수하세요.',
 ];
 export const LIABILITY_NOTICE = '위험 확인은 이용자 권리나 사업자의 고의·중과실 등 법률상 책임을 배제하지 않습니다.';
-export const DOWNLOAD_NOTICE = '정식 펌웨어 준비 시 서버에 모델 코드·채널·설치 목적·프로그램 버전이 전달되며 접속 IP가 처리될 수 있습니다. 진단 파일은 자동 전송하지 않습니다.';
+export const DOWNLOAD_NOTICE = '정식 펌웨어 준비 시 서버에 모델 코드·지역·채널·설치 목적·프로그램 버전이 전달되며 접속 IP가 처리될 수 있습니다. 진단 파일은 자동 전송하지 않습니다.';
+export const INSTALL_PRIVACY_NOTICE = '설치 후 SafeShield의 네트워크 보호 통계 기능을 사용할 수 있습니다. 공유기 내부 통계, 클라우드 보호 통계 및 기기 이름 전송은 공유기 관리 화면에서 별도로 선택합니다. 통계를 사용하지 않아도 기본 DNS 보호 기능을 사용할 수 있으며, 언제든지 설정을 변경하거나 철회할 수 있습니다. 설치 확인은 보호 통계 수집·전송 동의가 아닙니다.';
+export const INSTALLER_LOCAL_NOTICE = '설치·복원에 필요한 PC 네트워크 설정과 공유기 연결 정보는 로컬에서 처리합니다. 진단 자료는 자동 제출하지 않습니다. 개인정보 처리 안내: https://www.smartsafehub.com/privacy · 문의: support@smartsafehub.com';
 export const PRIVACY_SECTIONS = [
+  {title:'설치되는 네트워크 보호 기능',text: INSTALL_PRIVACY_NOTICE},
   {title:'펌웨어 준비 및 서버 통신',text: DOWNLOAD_NOTICE+' 펌웨어는 메모리에서 검증하며, 추가 설치 파일은 사용자가 선택한 경우에만 저장합니다. 시험용 및 제조사 펌웨어는 직접 준비한 로컬 파일을 사용합니다.'},
   {title:'PC 네트워크와 공유기 연결',text:'선택한 유선 장치의 이름·식별자(MAC, GUID 등), IP, DNS, 경로 및 공유기 응답 정보를 설치·복원에 필요한 범위에서 로컬로 처리합니다. 임시 IP 설정과 Windows 임시 방화벽 규칙을 사용하며, 복원에 필요한 기존 설정은 PC에 복구 기록으로 보관합니다. 정상 복원이 확인되면 기록을 제거합니다. 실패하거나 강제 종료되면 기록이나 규칙이 남을 수 있으므로 같은 계정에서 Installer를 다시 실행하고 기존 설정을 복원하세요.'},
   {title:'관리자 인증 및 임시 키',text:'자동 복원에서 입력한 공유기 관리자 비밀번호는 인증에 사용하며 저장하거나 진단에 기록하지 않습니다. 임시 SSH 인증키와 작업 파일은 로컬에 생성하고 정상 종료 시 제거를 시도합니다. 비정상 종료 후 남은 파일이나 복구 기록은 지원 안내에 따라 정리하세요. 관리자 비밀번호를 진단 파일이나 문의에 포함하지 마세요.'},
