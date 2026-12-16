@@ -4,6 +4,12 @@ export const demoDevices: Device[] = [
   {code:'iptime-ax3000sm',model:'ipTIME AX3000SM',profile:'iptime_ax3000sm',recoveryVerified:false},
   {code:'iptime-ax3000se',model:'ipTIME AX3000SE',profile:'iptime_ax3000se',recoveryVerified:false}
 ];
+// Public selection is intentionally narrower than the native development catalog.
+// Add a model only after its installation workflow has been validated for release.
+const PUBLIC_DEVICE_CODES: ReadonlySet<string> = new Set(['iptime-ax3000sm']);
+export function publicDevices(devices: readonly Device[]): Device[] {
+  return devices.filter(d=>PUBLIC_DEVICE_CODES.has(d.code));
+}
 export const demoAdapters: Adapter[] = [{index:1,name:'이더넷 (예시)',description:'USB Gigabit Ethernet · 가상 데이터',status:'Up',mac:'00-00-00-00-00-00',guid:'00000000-0000-0000-0000-000000000000'}];
 export const steps = ['공유기 선택','설치 준비','연결 확인','복구 모드','펌웨어 전송','마침'] as const;
 export type Wizard = {step:number; device:string; consent:boolean; adapter:number|null; connected:boolean; recovery:boolean};

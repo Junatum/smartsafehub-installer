@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.28
+
+### Added
+- Prepare Windows EXE and macOS DMG distribution, verified-platform release manifests, and Hub publication instructions.
+
+### Changed
+- Limit public device selection to AX3000SM; show AX3000SE as support pending in both real installation and simulation. Preserve the native installation and manufacturer restoration implementations and the existing privacy disclosures.
+- Synchronize release version metadata and corresponding-source information.
+
+### Tests
+- Cover public device selection, release metadata, packaging configuration and manifest generation.
+
 ## 1.0.27
 
 ### Added

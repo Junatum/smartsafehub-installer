@@ -1,6 +1,6 @@
 {
   "name": "smartsafehub-installer",
-  "version": "1.0.27",
+  "version": "1.0.28",
   "private": true,
   "license": "GPL-3.0-or-later",
   "type": "module",
@@ -16,7 +16,10 @@
     "build:windows": "tauri build --no-bundle --target x86_64-pc-windows-msvc",
     "build:windows:cross": "tauri build --no-bundle --runner cargo-xwin --target x86_64-pc-windows-msvc",
     "build:macos": "tauri build --no-bundle",
-    "build:linux": "tauri build --no-bundle"
+    "build:linux": "tauri build --no-bundle",
+    "release:macos:arm64": "tauri build --target aarch64-apple-darwin --config src-tauri/tauri.release-macos.conf.json --bundles dmg",
+    "release:macos:x64": "tauri build --target x86_64-apple-darwin --config src-tauri/tauri.release-macos.conf.json --bundles dmg",
+    "release:manifest": "node scripts/create-release-manifest.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "2.12.5",

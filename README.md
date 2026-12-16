@@ -2,9 +2,9 @@
 
 SmartSafeHub Installer is a desktop utility for installing SmartSafeHub firmware on supported routers. It uses Tauri 2, Rust, Preact, TypeScript and Vite, with a Korean-language installation wizard.
 
-**Version 1.0.27 — Developer Preview.** The version number identifies the software, not completion of hardware validation or an official end-user binary release. Both recovery profiles remain unverified. The installer can change host networking and flash real router firmware. Test only with spare, isolated equipment and an available OEM recovery method.
+**Version 1.0.28 — first public release candidate.** The initial public compatibility scope is ipTIME AX3000SM, including SmartSafeHub installation and manufacturer firmware restoration. The maintainer reports completed AX3000SM installation and restoration tests; only individually approved OS/architecture builds may be published. Treat unpublished builds as Developer Preview builds until the distribution prerequisites in [release instructions](docs/RELEASE.md) are satisfied. The installer changes host networking and flashes real firmware; check the exact model and hardware revision and read the safety notices before proceeding.
 
-A successful AX3000SM installation and RESET timer operation on macOS were reported during pre-public development on November 29, 2026. Repeated installation, failure recovery and other platform combinations still require validation.
+The existing native catalog, installation and restoration engines, and recovery checks are unchanged. AX3000SE remains in the implementation but is displayed as a disabled, preparation-in-progress card in both real installation and simulation. It is not part of the initial public support scope.
 
 ## Supported scope
 
@@ -14,7 +14,7 @@ A successful AX3000SM installation and RESET timer operation on macOS were repor
 | macOS | Apple Silicon and Intel, native executable |
 | Linux | Ubuntu 24.04 x64 first, native executable |
 
-- ipTIME AX3000SM and AX3000SE installation selection, plus locally illustrated reference cards for upcoming A3004T, Xiaomi AX3000T and GL-MT300N-V2. Confirm the model printed on the router's underside.
+- ipTIME AX3000SM installation selection, plus locally illustrated reference cards for AX3000SE (validation pending), A3004T, Xiaomi AX3000T and GL-MT300N-V2. Confirm the model printed on the router's underside.
 - Six-step installation wizard and explicit simulation mode.
 - Physical wired adapter discovery; temporary IPv4 configuration and restoration for ordinary DHCP and static IPv4 on Windows, and secondary IPv4 aliases on macOS/Linux.
 - Automatic recovery discovery (ARP) after CPU LED confirmation, model-specific transfer policy, TFTP WRQ and progress reporting.
@@ -51,7 +51,11 @@ Open http://127.0.0.1:1420 for browser simulation. Use `npm run tauri dev` for n
 | macOS | `npm run build:macos` | `target/release/smartsafehub-installer` |
 | Linux | `npm run build:linux` | `target/release/smartsafehub-installer` |
 
-These are unsigned development binaries, not MSI, DMG or distribution packages. Windows PCs without WebView2 Runtime may need a separate runtime installation. Windows Release builds request UAC at startup; debug builds do not automatically elevate. On macOS/Linux, administrator authentication is requested only for privileged network operations. All default builds support actual transfer for the two models. Network-only testing can be performed without confirming firmware transfer.
+These are unsigned development binaries, not MSI, DMG or distribution packages. Windows PCs without WebView2 Runtime may need a separate runtime installation. Windows Release builds request UAC at startup; debug builds do not automatically elevate. On macOS/Linux, administrator authentication is requested only for privileged network operations. The native engine retains transfer implementations for AX3000SM and AX3000SE, but public selection is limited to AX3000SM. Network-only testing can be performed without confirming firmware transfer.
+
+### Public distribution builds
+
+See [release instructions](docs/RELEASE.md) for signed Windows EXE, macOS DMG packaging, verified platform selection and Hub publication. Development commands above remain unchanged.
 
 ### CI
 
@@ -73,7 +77,7 @@ Installer CI runs frontend checks, shared Rust engine tests and Windows network 
 
 Select **Restore official firmware** on the device selection screen (native mode only). Download the original recovery-compatible firmware for the exact hardware model/revision yourself from the manufacturer, then select the local file after acknowledging the brick and data-loss warning. The installer does not fetch OEM firmware, verify its origin, infer its model/version, inspect its format, or certify compatibility. A SHA-256 digest identifies the selected bytes only; it is not an authenticity check. The native desktop file picker filters for `.bin`, `.img`, `.trx`, `.chk`, `.fw`, `.ubi` and `.itb` (case-insensitive); the native command independently checks the actual selected basename and size before reading, even if an OS picker allows overriding the filter. The renderer receives basename metadata only. Cancelling selection clears the previously prepared image. Extract archives first. Suffix checking is not content validation. Nonempty-file and TFTP size limits (32 MiB minus 1024 bytes) still apply. The file is held in memory for up to 15 minutes before transfer; no OEM image is bundled or uploaded.
 
-OEM restore is currently an AX3000SM-only engineering preview. First enter OpenWrt Failsafe without mounting the overlay; the installer uses OpenSSH (embedded on Windows, system client on macOS/Linux) over the selected isolated LAN to inspect UBI and remove `rootfs_data`, verifies available space, and restores the PC network. Then go directly to U-Boot recovery without normal OpenWrt boot. A native one-use preparation receipt and the bootloader MAC must match before the existing TFTP path is allowed. Explicitly confirm the LED and final transfer warning. The installer waits after the final ACK and restores PC networking, but does not run SmartSafeHub's web/identity probe for OEM images. Confirm normal boot, model and version in the manufacturer's management interface before completing the wizard. The default manufacturer management address may differ from SmartSafeHub. The AX3000SM recovery profile is not certified for OEM restoration; validate on spare hardware first. AX3000SE and other models are blocked for OEM restore until validated. SmartSafeHub installation support is unchanged. See [OEM recovery pilot](docs/OEM-RESTORE.md).
+OEM restore is limited to AX3000SM for the initial public release. First enter OpenWrt Failsafe without mounting the overlay; the installer uses OpenSSH (embedded on Windows, system client on macOS/Linux) over the selected isolated LAN to inspect UBI and remove `rootfs_data`, verifies available space, and restores the PC network. Then go directly to U-Boot recovery without normal OpenWrt boot. A native one-use preparation receipt and the bootloader MAC must match before the existing TFTP path is allowed. Explicitly confirm the LED and final transfer warning. The installer waits after the final ACK and restores PC networking, but does not run SmartSafeHub's web/identity probe for OEM images. Confirm normal boot, model and version in the manufacturer's management interface before completing the wizard. The default manufacturer management address may differ from SmartSafeHub. The AX3000SM recovery profile is not certified for OEM restoration; validate on spare hardware first. AX3000SE and other models are blocked for OEM restore until validated. The public installation scope is likewise AX3000SM only. See [OEM recovery pilot](docs/OEM-RESTORE.md).
 
 ## Documentation
 
