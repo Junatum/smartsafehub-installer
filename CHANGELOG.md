@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.29
+
+### Changed
+- Present AX3000SM manufacturer firmware restoration as a supported feature throughout the wizard and installation notices. Keep compatibility, data loss and firmware risk warnings and the existing restoration logic unchanged.
+
+### Tests
+- Cover public restoration wording and preservation of the existing risk notices and developer-only test firmware wording.
+
 ## 1.0.28
 
 ### Added

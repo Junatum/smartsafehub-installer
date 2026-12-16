@@ -2,7 +2,7 @@
 
 SmartSafeHub Installer is a desktop utility for installing SmartSafeHub firmware on supported routers. It uses Tauri 2, Rust, Preact, TypeScript and Vite, with a Korean-language installation wizard.
 
-**Version 1.0.28 — first public release candidate.** The initial public compatibility scope is ipTIME AX3000SM, including SmartSafeHub installation and manufacturer firmware restoration. The maintainer reports completed AX3000SM installation and restoration tests; only individually approved OS/architecture builds may be published. Treat unpublished builds as Developer Preview builds until the distribution prerequisites in [release instructions](docs/RELEASE.md) are satisfied. The installer changes host networking and flashes real firmware; check the exact model and hardware revision and read the safety notices before proceeding.
+**Version 1.0.29 — first public release candidate.** The initial public compatibility scope is ipTIME AX3000SM, including SmartSafeHub installation and manufacturer firmware restoration. The maintainer reports completed AX3000SM installation and restoration tests; only individually approved OS/architecture builds may be published. Treat unpublished builds as Developer Preview builds until the distribution prerequisites in [release instructions](docs/RELEASE.md) are satisfied. The installer changes host networking and flashes real firmware; check the exact model and hardware revision and read the safety notices before proceeding.
 
 The existing native catalog, installation and restoration engines, and recovery checks are unchanged. AX3000SE remains in the implementation but is displayed as a disabled, preparation-in-progress card in both real installation and simulation. It is not part of the initial public support scope.
 

@@ -8,7 +8,7 @@ export const RISK_COMMON = [
 ];
 export const INSTALL_RISKS = [
   '제조사 보증 및 공식 지원이 제한되고 전용 앱·원격 관리 등 일부 기능을 잃을 수 있습니다.',
-  '복원 안내를 확인하세요. Installer의 복원 시험 기능은 AX3000SM만 지원하며 성공을 보장하지 않습니다.',
+  '복원 안내를 확인하세요. Installer의 제조사 펌웨어 복원은 현재 AX3000SM만 지원하며 성공을 보장하지 않습니다.',
   '국내 전파 관련 규정을 준수하고 국가·채널·출력을 허용 범위에서 사용하세요.',
 ];
 export const RESTORE_RISKS = [
