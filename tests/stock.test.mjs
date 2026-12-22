@@ -69,7 +69,7 @@ test('OEM picker uses one native filter from the engine allowlist with no render
  assert.match(selection,/if\(info===null\)return;/);
  assert.match(selection,/finally\{preparing.current=false;setFirmwareBusy\(false\);\}/);
  const command=main.slice(main.indexOf('async fn stock_prepare('),main.indexOf('async fn stock_prepare_recovery('));
- assert.match(command,/if !confirmed \|\| code!=oem_recovery::MODEL \|\| !transfer_enabled/);
+ assert.match(command,/if !confirmed \|\| !stock_model\(&code\) \|\| !transfer_enabled/);
  assert.match(command,/spawn_blocking/);
  assert.match(command,/STOCK_EXTENSIONS.iter\(\).map\(\|ext\|ext.trim_start_matches\('\.'\)\)/);
  assert.equal((command.match(/\.add_filter\(/g)||[]).length,1);

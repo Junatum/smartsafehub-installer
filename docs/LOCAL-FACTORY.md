@@ -9,7 +9,13 @@ Use `npm run tauri -- dev` in the repository. The developer button is hidden in 
 1. Before repeating the manual installation, confirm that the running test router exposes the installation identity CGI with schema 6 or 5. Check its device code, build ID and persistent storage. If absent or incorrect, investigate the running firmware before flashing again.
 2. Keep the original trusted local Beta folder with both images and `firmware-manifest.json`. Use the USB Ethernet adapter with plain DHCP and disconnect Wi-Fi, VPN, WAN and other LAN devices. Keep the router powered up for the initial link check.
 3. Select the local test task and AX3000Q. Choose the manifest marked `local_test_only`. The installer verifies the pair and sends only Factory. Confirm LAN1, follow the recovery prompts, and authorize transfer once.
-4. Require a restored network, matching bootloader and LAN MACs, model, build ID and persistent storage. Do not retransmit after an ambiguous outcome. No manual override, OEM restore or storage optimization is available for Q.
+4. Require a restored network, matching bootloader and LAN MACs, model, build ID and persistent storage. Do not retransmit after an ambiguous outcome. No manual override or storage optimization is available for Q.
+
+### Separate AX3000Q OEM trial
+
+On a spare macOS debug setup select manufacturer restore and AX3000Q. The native picker accepts only the two reference .bin files (16.01.8 and 15.36.6). Matching bytes do not prove authenticity or recovery compatibility.
+Start with SmartSafeHub running on LAN1, WAN unplugged, Wi-Fi and VPN off, and DHCP on the Mac. The read-only check requires build `20261222T084748Z-252b729f6060`, schema 6, persistent matching metadata, a matching LAN peer and 265 overlay LEBs with 28440 KiB total and 502 free LEBs. No Failsafe or volume changes occur during preparation.
+Stop after the check without independent recovery equipment. With a recovery plan, consent to temporary addressing, follow the RESET and LED prompts, and confirm transfer separately. Switching adapter or bootloader MAC invalidates the attempt. Do not retry an ambiguous write. Verify the OEM model and version, factory reset, save a test SSID and verify it survives reboot before marking completion. Restore the Mac network.
 
 ## AX3000SM
 

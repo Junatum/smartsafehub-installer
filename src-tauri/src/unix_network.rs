@@ -260,7 +260,7 @@ fn journal()->Result<Option<Journal>,String>{
     match fs::symlink_metadata(&p) {Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(None),Ok(m) if m.is_file()&&m.len()<65536=>{},_=>return Err(err("복구 기록 형식 오류"))}
     let j:Journal=serde_json::from_slice(&fs::read(p).map_err(|_|err("복구 기록 읽기 오류"))?).map_err(|_|err("복구 기록 형식 오류"))?;
     if !matches!(j.schema,1|2)||!j.request.valid()||!safe_name(&j.name)||(j.failsafe&&j.request.model!=crate::oem_recovery::MODEL)||j.original.iter().any(|a|!original_safe_for(a,cfg!(target_os="macos"),j.local())){return Err(err("복구 기록 검증 실패"));}
-    if (j.dhcp.is_some()||j.boot_alias||j.stock_access) && (j.schema!=2||!cfg!(target_os="macos")||!installer_engine::devices::local_model(&j.request.model)||j.stock_access&&(j.failsafe||j.request.model!=crate::oem_recovery::MODEL)||j.boot_alias&&(j.failsafe||j.original.iter().any(|a|a.ip==FAILSAFE_LOCAL))){return Err(err("확장 복구 기록 검증 실패"));} Ok(Some(j))
+    if (j.dhcp.is_some()||j.boot_alias||j.stock_access) && (j.schema!=2||!cfg!(target_os="macos")||!installer_engine::devices::local_model(&j.request.model)||j.stock_access&&(j.failsafe||!crate::stock_model(&j.request.model))||j.boot_alias&&(j.failsafe||j.original.iter().any(|a|a.ip==FAILSAFE_LOCAL))){return Err(err("확장 복구 기록 검증 실패"));} Ok(Some(j))
 }
 fn save(j:&Journal)->Result<(),String>{
     let path=journal_path()?;
@@ -723,7 +723,7 @@ pub fn backend(op:&str,req:Option<&Request>)->Result<Status,String>{
         #[cfg(target_os="macos")]
         "stock_handoff"=>{
             let mut j=journal()?.ok_or("복원 확인 기록 없음")?;
-            if j.failsafe||j.request!=*r||j.name!=n.name||r.model!=crate::oem_recovery::MODEL{return Err(err("복원 확인 세션 불일치"));}
+            if j.failsafe||j.request!=*r||j.name!=n.name||!crate::stock_model(&r.model){return Err(err("복원 확인 세션 불일치"));}
             j.stock_access=true;update_journal(&j)?;
         },
         "boot"|"stock_boot"|"boot_pending"|"stock_pending"=>{
@@ -733,7 +733,7 @@ pub fn backend(op:&str,req:Option<&Request>)->Result<Status,String>{
                 let j=journal()?.ok_or("부팅 확인 세션 없음")?;
                 if j.failsafe||j.request!=*r||j.name!=n.name||j.stock_access!=(op=="stock_pending"){return Err(err("부팅 확인 세션 불일치"));}
             }else if s.pending{return Ok(s);}
-            let target=if matches!(op,"stock_boot"|"stock_pending") {if r.model!=crate::oem_recovery::MODEL{return Err(err("지원하지 않는 복원 모델"));} REMOTE} else {BOOT};
+            let target=if matches!(op,"stock_boot"|"stock_pending") {if !crate::stock_model(&r.model){return Err(err("지원하지 않는 복원 모델"));} REMOTE} else {BOOT};
             let sources:Vec<_>=n.addresses.iter().filter(|a|a.ip!=target&&contains(a,target)&&a.ip.octets()[..3]==target.octets()[..3]&&(!matches!(op,"stock_boot"|"stock_pending")||a.prefix==24)).collect();
             // The manual DHCP replacement has an additional .100 alias. Prefer the
             // fixed journaled source for stock while holding the original transaction.

@@ -136,6 +136,40 @@ fn peer_identity(body:&[u8], model:&str, build_id:&str, expected:Mac, peer:Mac)-
     let identity=if info.device_code==model && info.build_id==build_id {"match"}else{"mismatch"};
     IdentityProbe{allocation:if info.schema==6 && identity=="match" && matches!(&info.storage,Storage::Persistent) && overlay_metadata=="matches" {info.allocation}else{None},observation:IdentityObservation{identity,storage:if identity=="match"{info.storage.code()}else{"unknown"}},overlay_metadata:if identity=="match"{overlay_metadata}else{"unknown"},diagnostic:if info.schema==6{"boot_http_schema6"}else{"boot_http_schema5"},actual_build_id:Some(info.build_id)}
 }
+fn q_restore_identity(body:&[u8],peer:Mac)->Option<Mac>{
+    if body.len()>MAX_IDENTITY {return None;}
+    let info:PeerIdentity=serde_json::from_slice(body).ok()?;
+    let boot=parse_mac(&info.bootloader_mac)?;
+    let a=peer_identity(body,crate::devices::Q,"20261222T084748Z-252b729f6060",boot,peer).allocation?;
+    (a.overlay_lebs==265 && a.available_lebs==502 && a.overlay_total_kib==28440).then_some(boot)
+}
+
+pub fn probe_q_restore(source:Ipv4Addr,peer:Mac)->Result<Mac,String>{
+    if source.octets()[..3]!=[192,168,1] || matches!(source.octets()[3],0|1|255){return Err("LAN1 주소를 확인하세요.".into());}
+    let response=Client::builder().no_proxy().redirect(Policy::none()).local_address(std::net::IpAddr::V4(source))
+        .connect_timeout(Duration::from_secs(2)).timeout(Duration::from_secs(5)).build()
+        .and_then(|c|c.get(format!("{PEER_IDENTITY_URL}?schema=6")).header("Accept-Encoding","identity").send())
+        .map_err(|_|"공유기 정보를 읽지 못했습니다. 정상 부팅과 LAN1 직결을 확인하세요.")?;
+    if response.status().as_u16()!=200 || !response.headers().get("content-type").and_then(|v|v.to_str().ok()).is_some_and(|v|v.split(';').next().is_some_and(|s|s.trim().eq_ignore_ascii_case("application/json")))
+        || response.headers().get("content-encoding").is_some_and(|v|v.as_bytes()!=b"identity") || response.content_length().is_some_and(|n|n>MAX_IDENTITY as u64){
+        return Err("공유기 응답 형식을 확인할 수 없습니다.".into());
+    }
+    let mut body=Vec::new();
+    response.take(MAX_IDENTITY as u64+1).read_to_end(&mut body).map_err(|_|"공유기 응답 읽기 실패")?;
+    q_restore_identity(&body,peer).ok_or_else(||"AX3000Q 시험 빌드, LAN 주소 또는 저장공간(265/502 LEB)이 일치하지 않습니다. 전송을 중단합니다.".into())
+}
+
+#[test]
+fn q_restore_requires_trial_layout_and_peer(){
+    let data=r#"{"schema":6,"device_code":"iptime-ax3000q","build_id":"20261222T084748Z-252b729f6060","storage":"persistent","bootloader_mac":"b0:38:6c:02:35:48","lan_mac":"b0:38:6c:02:35:4b","overlay_metadata":"matches","allocation":{"overlay_lebs":265,"available_lebs":502,"overlay_total_kib":28440}}"#;
+    let lan=parse_mac("b0:38:6c:02:35:4b").unwrap();
+    let boot=parse_mac("b0:38:6c:02:35:48").unwrap();
+    assert_eq!(q_restore_identity(data.as_bytes(),lan),Some(boot));
+    assert_eq!(q_restore_identity(data.as_bytes(),boot),None);
+    for (a,b) in [("502","501"),("265","266"),("28440","28441"),("084748","064558"),("matches","stale"),("persistent","volatile"),("3000q","3000sm"),("schema\":6","schema\":5")] {
+        assert_eq!(q_restore_identity(data.replace(a,b).as_bytes(),lan),None);
+    }
+}
 pub fn probe_peer_identity(source:Ipv4Addr,model:&str,build_id:&str,expected:Mac,peer:Mac)->IdentityProbe{
     if source==TARGET || source.octets()[..3]!=TARGET.octets()[..3] || matches!(source.octets()[3],0|255){return IdentityProbe::failed("boot_http_source");}
     let Ok(client)=Client::builder().no_proxy().redirect(Policy::none()).local_address(std::net::IpAddr::V4(source)).connect_timeout(Duration::from_secs(2)).timeout(Duration::from_secs(5)).build() else{return IdentityProbe::failed("boot_http_client");};

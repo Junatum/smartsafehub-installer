@@ -177,5 +177,5 @@ export function stockFileAllowed(size:number):boolean {
   return Number.isSafeInteger(size)&&size>0&&size<=STOCK_MAX_BYTES;
 }
 export function canConfirmStock(report:BootReport|null,net:NetworkStatus|null,code:string,confirmed:boolean,reset=false,persisted=false,oemReservedPebs=0):boolean {
-  return !!report && report.observation==='stock_manual' && report.expectedModel===code && net?.pending===false && confirmed && (reset || oemReservedPebs===265) && persisted;
+  return !!report && report.observation==='stock_manual' && report.expectedModel===code && net?.pending===false && confirmed && (reset || (code==='iptime-ax3000sm' && oemReservedPebs===265)) && persisted;
 }

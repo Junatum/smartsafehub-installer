@@ -23,3 +23,25 @@ test('Q cannot complete via manual confirmation or a volatile overlay',()=>{
  assert.equal(ready({}),true);
  for(const patch of [{identity:'unavailable'},{identity:'mismatch'},{storage:'volatile'},{storage:'factory_pending'},{networkRestored:false}])assert.equal(ready(patch),false);
 });
+
+import {canConfirmStock} from '../src/model.ts';
+import {readFileSync} from 'node:fs';
+test('Q stock completion always needs reset and persistence even with an SM reserve',()=>{
+ const report={observation:'stock_manual',expectedModel:Q_MODEL};
+ const ready=(reset,saved,pending=false)=>canConfirmStock(report,{pending},Q_MODEL,true,reset,saved,265);
+ assert.equal(ready(true,true),true);
+ assert.equal(ready(false,true),false);
+ assert.equal(ready(true,false),false);
+ assert.equal(ready(true,true,true),false);
+});
+test('Q preflight is native, bound to the checked route and isolated from SM erase',()=>{
+ const read=name=>readFileSync(new URL('../src-tauri/src/'+name+'.rs',import.meta.url),'utf8');
+ const main=read('main'), fw=read('firmware');
+ const command=main.slice(main.indexOf('async fn stock_prepare_q'),main.indexOf('fn q_lab'));
+ assert.match(command,/!confirmed.*!q_lab.*!request.valid/);
+ assert.match(command,/with_boot_route/);
+ const check=fw.slice(fw.indexOf('pub fn prepare_q'),fw.indexOf('fn receipt_matches'));
+ assert.match(check,/probe_q_restore[\s\S]*route\(\)!=Ok\(first\)[\s\S]*entry.receipt=Some/);
+ assert.doesNotMatch(check+command,/with_failsafe|oem_recovery::prepare|prepare_stock_auto|transfer_stock/);
+ assert.match(main,/cfg!\(all\(target_os="macos", debug_assertions\)\) && code == installer_engine::devices::Q/);
+});

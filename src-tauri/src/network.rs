@@ -325,7 +325,7 @@ impl RecoverySession<'_> {
     }
     pub fn handoff_stock(&self)->Result<bool,String>{
         #[cfg(any(target_os="macos",target_os="windows"))]
-        if self.request.model==crate::oem_recovery::MODEL {
+        if crate::stock_model(&self.request.model) {
             #[cfg(windows)]
             crate::firewall::ensure_clean()?;
             backend("stock_handoff",Some(self.request))?;
@@ -418,7 +418,7 @@ fn stock_page(req:&Request)->Result<bool,String>{
 }
 pub fn check_stock_browser_target(req:&Request)->Result<bool,String>{
     let _guard=OPERATION.try_lock().map_err(|_|"다른 네트워크 작업이 진행 중입니다.")?;
-    if CLOSING.load(Ordering::SeqCst)||req.model!=crate::oem_recovery::MODEL{return Ok(false);}
+    if CLOSING.load(Ordering::SeqCst)||!crate::stock_model(&req.model){return Ok(false);}
     stock_page(req)
 }
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]

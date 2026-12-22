@@ -89,7 +89,7 @@ async fn local_manifest_prepare(window:tauri::WebviewWindow,code:String,confirme
 #[tauri::command]
 async fn stock_prepare(window: tauri::WebviewWindow, code: String, confirmed: bool) -> Result<Option<installer_engine::firmware::FirmwareInfo>,String> {
     use tauri_plugin_dialog::DialogExt;
-    if !confirmed || code!=oem_recovery::MODEL || !transfer_enabled(&code) {
+    if !confirmed || !stock_model(&code) || !transfer_enabled(&code) {
         return Err("지원 모델과 제조사 펌웨어 복원 위험을 확인하세요.".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
@@ -150,6 +150,14 @@ async fn stock_prepare_recovery(request: network::Request, confirmed: bool) -> R
 }
 #[tauri::command]
 fn firmware_clear() -> Result<(), String> { boot::clear()?; firmware::clear() }
+fn stock_model(code:&str)->bool { code==oem_recovery::MODEL || q_lab(code) }
+
+#[tauri::command]
+async fn stock_prepare_q(request:network::Request,confirmed:bool)->Result<oem_recovery::Prepared,String>{
+    if !confirmed || !q_lab(&request.model) || !request.valid(){return Err("AX3000Q 시험 환경과 동의를 확인하세요.".into());}
+    tauri::async_runtime::spawn_blocking(move || network::with_boot_route(&request,|route|firmware::prepare_q(&request,route)))
+        .await.map_err(|_|"읽기 전용 점검 중단".to_string())??
+}
 fn q_lab(code: &str) -> bool {
     cfg!(all(target_os="macos", debug_assertions)) && code == installer_engine::devices::Q
 }
@@ -197,7 +205,7 @@ impl TransferFailure {
 }
 #[tauri::command]
 async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, expected_mac: String, confirmed: bool, restore_stock: Option<bool>, stock_direct_boot: Option<bool>, local_factory: Option<bool>) -> Result<boot::Report,TransferFailure> {
-    if q_lab(&request.model) && local_factory!=Some(true) {return Err(TransferFailure::new("지원되지 않는 기기 또는 환경이거나 설치 확인이 필요합니다.".into(),TransferPhase::Preparing)); }
+    if q_lab(&request.model) && local_factory!=Some(true) && restore_stock!=Some(true) {return Err(TransferFailure::new("지원되지 않는 기기 또는 환경이거나 설치 확인이 필요합니다.".into(),TransferPhase::Preparing)); }
     if !confirmed || !transfer_enabled(&request.model) || (restore_stock==Some(true) && local_factory==Some(true)) { return Err(TransferFailure::new("지원되지 않는 기기 또는 환경이거나 설치 확인이 필요합니다.".into(),TransferPhase::Preparing)); }
     tauri::async_runtime::spawn_blocking(move || {
         let mut phase=TransferPhase::Revalidating;
@@ -358,7 +366,7 @@ fn main() {
     let _instance = network::instance_lock().expect("Another installer is running or the recovery directory is inaccessible");
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, stock_boot_open, boot_recheck, sysupgrade_export, diagnostics_save, local_factory_prepare, local_manifest_prepare, recovery_pilot_test, stock_prepare_auto, openssh_notices, recovery_link, close_installer])
+        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, stock_boot_open, boot_recheck, sysupgrade_export, diagnostics_save, local_factory_prepare, local_manifest_prepare, recovery_pilot_test, stock_prepare_auto, openssh_notices, recovery_link, stock_prepare_q, close_installer])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]

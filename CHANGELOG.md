@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.31
+
+### 추가
+- Add a macOS development trial for two pinned AX3000Q manufacturer images.
+
+### 개선
+- Check the current Factory build, LAN peer and storage without erasing data. Require the same recovery MAC and adapter before a single transfer.
+
+### 테스트
+- Reject other images, stale metadata, unexpected layouts, peer changes and incomplete manual verification.
+
 ## 1.0.30
 
 ### 추가

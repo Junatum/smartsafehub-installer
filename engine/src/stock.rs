@@ -15,10 +15,19 @@ impl LocalStock {
 }
 pub const STOCK_EXTENSIONS: [&str;7] = [".bin",".img",".trx",".chk",".fw",".ubi",".itb"];
 pub fn prepare(code:&str,bytes:&[u8],confirmed:bool,extension:&str)->Result<LocalStock,String> {
-    if code==crate::devices::Q || !confirmed || !crate::recovery::transfer_allowed(code) {return Err("지원 모델과 제조사 펌웨어 복원 위험을 확인하세요.".into());}
+    if !confirmed || !crate::recovery::transfer_allowed(code) {return Err("지원 모델과 제조사 펌웨어 복원 위험을 확인하세요.".into());}
     let extension=STOCK_EXTENSIONS.iter().copied().find(|ext|ext.eq_ignore_ascii_case(extension)).ok_or("지원하지 않는 펌웨어 파일 확장자입니다.")?;
     if bytes.is_empty() || bytes.len()>MAX_IMAGE { return Err("파일이 비어 있거나 TFTP 전송 용량 한도를 초과합니다.".into()); }
-    let info=FirmwareInfo{device_code:code.into(),version:String::new(),build_id:String::new(),filename:format!("local-firmware{extension}"),size_bytes:bytes.len(),expires_at:now()?.saturating_add(TTL),sha256:format!("{:x}",Sha256::digest(bytes))};
+    let sha256=format!("{:x}",Sha256::digest(bytes));
+    // Trial references only. An exact match does not establish vendor authenticity.
+    let version=if code==crate::devices::Q {
+        match (extension,bytes.len(),sha256.as_str()) {
+            (".bin",21954616,"515c23602c0938402622bdeda9d0e7fd0e168f2794d0cdb8a182870e38974ed2")=>"15.36.6",
+            (".bin",22128696,"4f93537805317f68b13c738f9816a5039a564fa7c33009c1a2de11a0752ac374")=>"16.01.8",
+            _=>return Err("AX3000Q 시험용 16.01.8 또는 15.36.6 원본 .bin과 일치하지 않습니다.".into()),
+        }
+    } else {""};
+    let info=FirmwareInfo{device_code:code.into(),version:version.into(),build_id:String::new(),filename:format!("local-firmware{extension}"),size_bytes:bytes.len(),expires_at:now()?.saturating_add(TTL),sha256};
     Ok(LocalStock{info,bytes:bytes.to_vec()})
 }
 #[cfg(test)]
