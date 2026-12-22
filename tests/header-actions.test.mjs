@@ -16,7 +16,7 @@ test('header and step navigation share a single bottom divider', () => {
 });
 
 test('local Factory entry is hidden by default but remains explicitly re-enableable', () => {
-  assert.match(ui, /const SHOW_LOCAL_FACTORY_INSTALL = false;/);
+  assert.match(ui, /const SHOW_LOCAL_FACTORY_INSTALL = import\.meta\.env\.DEV;/);
   assert.match(ui, /\{SHOW_LOCAL_FACTORY_INSTALL&&<button[^>]*aria-pressed=\{localFactory\}[^\n]*?onClick=\{\(\)=>void selectTask\(false,true\)\}>시험 펌웨어 직접 설치<\/button>\}/);
   assert.match(ui, /async function selectTask\(restore:boolean,local=false\)\{\s*if\(\(local&&!SHOW_LOCAL_FACTORY_INSTALL\)\|\|/);
   assert.match(ui, /setLocalFactory\(local\)/);

@@ -24,7 +24,8 @@ test('only validated AX3000SM is selectable from either native or simulation cat
 test('both UI catalog entry points apply the public filter and the pending card remains disabled',()=>{
  const app=readFileSync(new URL('../src/main.tsx',import.meta.url),'utf8');
  assert.ok(app.includes('native?[]:publicDevices(demoDevices)'));
- assert.ok(app.includes("invoke<Device[]>('list_devices').then(catalog=>setDevices(publicDevices(catalog)))"));
+ assert.ok(app.includes("invoke<Device[]>('list_devices').then(catalog=>setCatalog(catalog))"));
+ assert.ok(app.includes('localFactory&&!demo?localDevices(catalog):publicDevices(catalog)'));
  assert.match(app,/const futureDevices=\[\s*\{code:'iptime-ax3000se',model:'ipTIME AX3000SE'\}/);
  assert.ok(app.includes("d.code==='iptime-ax3000se'?'지원 준비 중':'추후 지원 예정'"));
  assert.ok(app.includes('const disabled=networkBlocked||busy||!available||'));

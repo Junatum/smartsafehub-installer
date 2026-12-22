@@ -21,7 +21,7 @@ use serde::Serialize;
 struct DeviceDto { transfer_supported: bool, code: &'static str, model: &'static str, profile: &'static str, recovery_verified: bool }
 #[tauri::command]
 fn list_devices() -> Vec<DeviceDto> {
-    installer_engine::devices::DEVICES.iter().map(|d| DeviceDto { transfer_supported: transfer_enabled(d.code), code:d.code, model:d.model, profile:d.profile, recovery_verified:d.recovery_verified }).collect()
+    installer_engine::devices::DEVICES.iter().chain(std::iter::once(&installer_engine::devices::Q_DEVICE).filter(|d| q_lab(d.code))).map(|d| DeviceDto { transfer_supported: transfer_enabled(d.code), code:d.code, model:d.model, profile:d.profile, recovery_verified:d.recovery_verified }).collect()
 }
 #[tauri::command]
 async fn list_adapters() -> Result<Vec<platform::Adapter>, String> {
@@ -150,7 +150,11 @@ async fn stock_prepare_recovery(request: network::Request, confirmed: bool) -> R
 }
 #[tauri::command]
 fn firmware_clear() -> Result<(), String> { boot::clear()?; firmware::clear() }
+fn q_lab(code: &str) -> bool {
+    cfg!(all(target_os="macos", debug_assertions)) && code == installer_engine::devices::Q
+}
 fn transfer_enabled(code: &str) -> bool {
+    if code == installer_engine::devices::Q { return q_lab(code); }
     cfg!(any(target_os = "windows", target_os = "macos", target_os = "linux")) && installer_engine::recovery::transfer_allowed(code)
 }
 #[derive(Debug, Serialize)]
@@ -193,6 +197,7 @@ impl TransferFailure {
 }
 #[tauri::command]
 async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, expected_mac: String, confirmed: bool, restore_stock: Option<bool>, stock_direct_boot: Option<bool>, local_factory: Option<bool>) -> Result<boot::Report,TransferFailure> {
+    if q_lab(&request.model) && local_factory!=Some(true) {return Err(TransferFailure::new("지원되지 않는 기기 또는 환경이거나 설치 확인이 필요합니다.".into(),TransferPhase::Preparing)); }
     if !confirmed || !transfer_enabled(&request.model) || (restore_stock==Some(true) && local_factory==Some(true)) { return Err(TransferFailure::new("지원되지 않는 기기 또는 환경이거나 설치 확인이 필요합니다.".into(),TransferPhase::Preparing)); }
     tauri::async_runtime::spawn_blocking(move || {
         let mut phase=TransferPhase::Revalidating;

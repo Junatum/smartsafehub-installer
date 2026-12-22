@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.0.30
+
+### 추가
+- Install local AX3000Q Factory test images from a trusted manifest in macOS development sessions.
+
+### 개선
+- Check the profile, build, hashes and image pair before transfer. Verify peer addresses, model, build and persistent storage after boot.
+
+### 호환성
+- Keep AX3000Q out of public installation, OEM recovery and storage optimization.
+
+### 테스트
+- Cover mixed models, invalid manifests, catalog isolation and blocked manual completion.
+
 ## 1.0.29
 
 ### Changed

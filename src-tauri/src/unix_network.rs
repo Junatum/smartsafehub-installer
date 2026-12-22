@@ -260,7 +260,7 @@ fn journal()->Result<Option<Journal>,String>{
     match fs::symlink_metadata(&p) {Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(None),Ok(m) if m.is_file()&&m.len()<65536=>{},_=>return Err(err("복구 기록 형식 오류"))}
     let j:Journal=serde_json::from_slice(&fs::read(p).map_err(|_|err("복구 기록 읽기 오류"))?).map_err(|_|err("복구 기록 형식 오류"))?;
     if !matches!(j.schema,1|2)||!j.request.valid()||!safe_name(&j.name)||(j.failsafe&&j.request.model!=crate::oem_recovery::MODEL)||j.original.iter().any(|a|!original_safe_for(a,cfg!(target_os="macos"),j.local())){return Err(err("복구 기록 검증 실패"));}
-    if (j.dhcp.is_some()||j.boot_alias||j.stock_access) && (j.schema!=2||!cfg!(target_os="macos")||j.request.model!=crate::oem_recovery::MODEL||j.stock_access&&j.failsafe||j.boot_alias&&(j.failsafe||j.original.iter().any(|a|a.ip==FAILSAFE_LOCAL))){return Err(err("확장 복구 기록 검증 실패"));} Ok(Some(j))
+    if (j.dhcp.is_some()||j.boot_alias||j.stock_access) && (j.schema!=2||!cfg!(target_os="macos")||!installer_engine::devices::local_model(&j.request.model)||j.stock_access&&(j.failsafe||j.request.model!=crate::oem_recovery::MODEL)||j.boot_alias&&(j.failsafe||j.original.iter().any(|a|a.ip==FAILSAFE_LOCAL))){return Err(err("확장 복구 기록 검증 실패"));} Ok(Some(j))
 }
 fn save(j:&Journal)->Result<(),String>{
     let path=journal_path()?;
@@ -675,7 +675,7 @@ pub fn backend(op:&str,req:Option<&Request>)->Result<Status,String>{
             #[cfg(target_os="macos")]
             check_alias_not_dhcp(n,local)?;
             #[cfg(target_os="macos")]
-            let dhcp=if r.model==crate::oem_recovery::MODEL {
+            let dhcp=if installer_engine::devices::local_model(&r.model) {
                 let (service,info)=mac_service_info(&n.name)?;
                 match mac_config_mode(&info){
                     "manual"=>None,
@@ -710,7 +710,7 @@ pub fn backend(op:&str,req:Option<&Request>)->Result<Status,String>{
         #[cfg(target_os="macos")]
         "boot_prepare"=>{
             let mut j=journal()?.ok_or("부팅 확인용 복구 기록 없음")?;
-            if j.failsafe||j.request!=*r||j.name!=n.name||r.model!=crate::oem_recovery::MODEL{return Err(err("부팅 확인 세션 불일치"));}
+            if j.failsafe||j.request!=*r||j.name!=n.name||!installer_engine::devices::local_model(&r.model){return Err(err("부팅 확인 세션 불일치"));}
             let sources:Vec<_>=n.addresses.iter().filter(|a|a.ip!=BOOT&&a.ip.octets()[..3]==BOOT.octets()[..3]&&contains(a,BOOT)).collect();
             if sources.len()>1{return Err(err("부팅 확인용 주소 충돌"));}
             if sources.is_empty(){
@@ -729,7 +729,7 @@ pub fn backend(op:&str,req:Option<&Request>)->Result<Status,String>{
         "boot"|"stock_boot"|"boot_pending"|"stock_pending"=>{
             let pending=matches!(op,"boot_pending"|"stock_pending");
             if pending {
-                if !cfg!(target_os="macos")||r.model!=crate::oem_recovery::MODEL{return Ok(s);}
+                if !cfg!(target_os="macos")||!installer_engine::devices::local_model(&r.model){return Ok(s);}
                 let j=journal()?.ok_or("부팅 확인 세션 없음")?;
                 if j.failsafe||j.request!=*r||j.name!=n.name||j.stock_access!=(op=="stock_pending"){return Err(err("부팅 확인 세션 불일치"));}
             }else if s.pending{return Ok(s);}

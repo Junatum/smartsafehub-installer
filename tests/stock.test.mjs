@@ -102,6 +102,6 @@ test('public AX3000SM restoration uses supported feature wording while preservin
  assert.match(ui,/설정 유지 확인은 필수입니다\./);
  assert.match(legal,/제조사 펌웨어 복원은 현재 AX3000SM만 지원하며 성공을 보장하지 않습니다/);
  assert.doesNotMatch(ui+legal,/복원 시험 기능|복원 시험용|여분의 AX3000SM으로 시험|제조사 펌웨어 저장공간 준비 완료 \(시험 기능\)/);
- assert.match(ui,/AX3000SM 시험용 설치입니다\. 여분의 공유기에서만 사용하세요\./);
+ assert.match(ui,/시험용 Factory 설치입니다\. 여분의 공유기에서만 사용하세요\./);
  assert.match(ui,/파일 형식만으로 호환성을 판단할 수 없습니다/);
 });

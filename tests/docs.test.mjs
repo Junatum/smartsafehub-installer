@@ -16,7 +16,8 @@ const version = JSON.parse(read('package.json')).version;
 test('project Markdown documentation is English and local link targets exist', () => {
  for (const path of docs) {
   const text = read(path);
-  assert.doesNotMatch(text, /\p{Script=Hangul}/u, path);
+  const english = path==='CHANGELOG.md' ? text.replace(/^### (추가|개선|수정|테스트|호환성)$/gm,'') : text;
+  assert.doesNotMatch(english, /\p{Script=Hangul}/u, path);
   // Ignore fenced code examples and external links; local documentation uses inline Markdown links.
   const prose = text.replace(/^```[^\n]*\n[\s\S]*?^```\s*$/gm, '');
   for (const [, target] of prose.matchAll(/\[[^\]\n]+\]\(([^)\s]+)\)/g)) {

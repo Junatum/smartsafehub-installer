@@ -71,12 +71,12 @@ impl LocalFactory {
     }
 }
 pub fn local_factory_filename(code: &str, filename: &str) -> bool {
-    code == LOCAL_FACTORY_MODEL && safe_segment(filename, 200) &&
-        crate::devices::find(code).is_some_and(|d| d.accepts_filename(filename)) &&
+    crate::devices::local_model(code) && safe_segment(filename, 200) &&
+        (if code == crate::devices::Q { crate::devices::Q_DEVICE.accepts_filename(filename) } else { crate::devices::find(code).is_some_and(|d| d.accepts_filename(filename)) }) &&
         !filename.contains("sysupgrade") && !filename.contains("initramfs")
 }
 pub fn local_factory_metadata(code: &str, build_id: &str, sha256: &str, confirmed: bool) -> bool {
-    code == LOCAL_FACTORY_MODEL && confirmed && safe_segment(build_id, 128) &&
+    crate::devices::local_model(code) && confirmed && safe_segment(build_id, 128) &&
         sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit())
 }
 pub fn prepare_local_factory(code: &str, filename: &str, bytes: Vec<u8>, build_id: &str, sha256: &str, confirmed: bool) -> Result<LocalFactory, Error> {
@@ -113,8 +113,8 @@ fn verify_manifest(raw: &[u8], code: &str, timestamp: u64) -> Result<Manifest, E
     verify_kind(raw, code, timestamp, "factory")
 }
 fn sysupgrade_filename(code: &str, filename: &str) -> bool {
-    let suffix = "iptime_ax3000sm-squashfs-sysupgrade.bin";
-    code == LOCAL_FACTORY_MODEL && safe_segment(filename, 200) && !filename.contains("initramfs") &&
+    let suffix = if code == crate::devices::Q { "iptime_ax3000q-squashfs-sysupgrade.bin" } else { "iptime_ax3000sm-squashfs-sysupgrade.bin" };
+    crate::devices::local_model(code) && safe_segment(filename, 200) && !filename.contains("initramfs") &&
         (filename == suffix || filename.strip_suffix(suffix).is_some_and(|p| p.ends_with('-')))
 }
 fn verify_kind(raw: &[u8], code: &str, timestamp: u64, kind: &str) -> Result<Manifest, Error> {

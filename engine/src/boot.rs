@@ -127,7 +127,7 @@ pub fn format_mac(mac:Mac)->String{mac.iter().map(|b|format!("{b:02X}")).collect
 struct PeerIdentity {schema:u8, device_code:String, build_id:String, storage:Storage, bootloader_mac:String, lan_mac:String, overlay_metadata:String, #[serde(default)] allocation:Option<Allocation>}
 fn peer_identity(body:&[u8], model:&str, build_id:&str, expected:Mac, peer:Mac)->IdentityProbe{
     let Ok(info)=serde_json::from_slice::<PeerIdentity>(body) else{return IdentityProbe::failed("boot_http_json");};
-    if body.len()>MAX_IDENTITY || !matches!(info.schema,5|6) || model!="iptime-ax3000sm" || info.build_id.is_empty() || info.build_id.len()>128 || matches!(info.build_id.as_str(),"."|"..") || !info.build_id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b)) {return IdentityProbe::failed("boot_http_json");}
+    if body.len()>MAX_IDENTITY || !matches!(info.schema,5|6) || !crate::devices::local_model(model) || info.build_id.is_empty() || info.build_id.len()>128 || matches!(info.build_id.as_str(),"."|"..") || !info.build_id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b)) {return IdentityProbe::failed("boot_http_json");}
     let has_allocation=serde_json::from_slice::<serde_json::Value>(body).ok().is_some_and(|v|v.get("allocation").is_some());
     if has_allocation!=(info.schema==6) || info.allocation.is_some_and(|a|!a.valid()) {return IdentityProbe::failed("boot_http_json");}
     let overlay_metadata=match info.overlay_metadata.as_str(){"matches"=>"matches","stale"=>"stale","unknown"=>"unknown",_=>return IdentityProbe::failed("boot_http_json")};
@@ -252,6 +252,11 @@ mod tests {
     #[test] fn schema_five_requires_both_observed_macs_and_exact_identity(){
         let boot=parse_mac("b0:38:6c:02:35:48").unwrap();let lan=parse_mac("B0-38-6C-02-35-4B").unwrap();
         let data=r#"{"schema":5,"device_code":"iptime-ax3000sm","build_id":"build-1","storage":"persistent","bootloader_mac":"b0:38:6c:02:35:48","lan_mac":"b0:38:6c:02:35:4b","overlay_metadata":"stale"}"#;
+        let q=data.replace("ax3000sm","ax3000q");
+        let check_q=|body:&str,peer|peer_identity(body.as_bytes(),crate::devices::Q,"build-1",boot,peer);
+        assert_eq!(check_q(&q,lan).observation.identity,"match");
+        assert_eq!(check_q(data,lan).observation.identity,"mismatch");
+        assert_eq!(check_q(&q,boot).diagnostic,"boot_http_peer_mismatch");
         let probe=peer_identity(data.as_bytes(),"iptime-ax3000sm","build-1",boot,lan);
         assert_eq!(probe.observation.storage,"persistent");assert_eq!(probe.overlay_metadata,"stale");
         assert_eq!(probe.actual_build_id.as_deref(),Some("build-1"));

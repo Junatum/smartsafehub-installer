@@ -10,6 +10,14 @@ const PUBLIC_DEVICE_CODES: ReadonlySet<string> = new Set(['iptime-ax3000sm']);
 export function publicDevices(devices: readonly Device[]): Device[] {
   return devices.filter(d=>PUBLIC_DEVICE_CODES.has(d.code));
 }
+export const Q_MODEL = 'iptime-ax3000q';
+export function requiresIdentity(code:string):boolean {
+  return code==='iptime-ax3000sm' || code===Q_MODEL;
+}
+export function localDevices(catalog:readonly Device[]):Device[] {
+  return catalog.filter(d=>d.code==='iptime-ax3000sm' ||
+    (d.code===Q_MODEL && d.profile==='iptime_ax3000q' && d.transferSupported===true));
+}
 export const demoAdapters: Adapter[] = [{index:1,name:'이더넷 (예시)',description:'USB Gigabit Ethernet · 가상 데이터',status:'Up',mac:'00-00-00-00-00-00',guid:'00000000-0000-0000-0000-000000000000'}];
 export const steps = ['공유기 선택','설치 준비','연결 확인','복구 모드','펌웨어 전송','마침'] as const;
 export type Wizard = {step:number; device:string; consent:boolean; adapter:number|null; connected:boolean; recovery:boolean};
@@ -51,7 +59,7 @@ export function bootVerified(report:BootReport):boolean {
   return report.observation==='shell_ready' || (report.observation==='identity_ready' && report.identity==='match');
 }
 export function storageReady(report:BootReport):boolean {
-  return report.expectedModel!=='iptime-ax3000sm' || (report.storage==='persistent' && report.identity==='match' && report.networkRestored && bootVerified(report));
+  return !requiresIdentity(report.expectedModel) || (report.storage==='persistent' && report.identity==='match' && report.networkRestored && bootVerified(report));
 }
 export function canConfirmInstallation(report:BootReport|null, net:NetworkStatus|null, model:string, version:string, confirmed:boolean):boolean {
   return !!report && net?.pending===false && report.observation!=='stock_manual' && storageReady(report) && report.identity!=='mismatch' && ((report.identity==='match' && report.networkRestored && bootVerified(report)) || (model===report.expectedModel && version.trim()===report.expectedVersion && confirmed));
@@ -79,7 +87,7 @@ export function installationProgress(bytes:{acknowledged:number;total:number},bo
     if(report?.observation==='stock_manual')return {percent:99,completed:2,current:2,label:'제조사 펌웨어 초기화 및 설정 유지 확인 필요'};
     if(net?.pending!==false)return {percent:80,completed:2,current:2,label:'네트워크 복원 확인 필요'};
     if(report?.identity==='mismatch')return {percent:99,completed:3,current:3,label:'모델 또는 펌웨어 불일치'};
-    if(report?.expectedModel==='iptime-ax3000sm'&&report.identity!=='match')return {percent:99,completed:3,current:3,label:'공유기 모델 및 펌웨어 확인 필요'};
+    if(report&&requiresIdentity(report.expectedModel)&&report.identity!=='match')return {percent:99,completed:3,current:3,label:'공유기 모델 및 펌웨어 확인 필요'};
     if(report && !storageReady(report))return {percent:99,completed:3,current:3,label:report.storage==='factory_pending'?'2단계 추가 설치 필요':'설정 저장공간 확인 필요'};
     if(report && bootVerified(report))return {percent:100,completed:4,current:-1,label:report.identity==='match'?(storageOptimizationAvailable(report)?'설치 확인 완료 · 저장공간 최적화 선택':'자동 설치 확인 완료'):'자동 처리 완료 · 직접 확인 필요'};
     return {percent:report?.observation==='restore_failed'?90:99,completed:3,current:3,label:'웹사이트 직접 확인 필요'};
@@ -156,10 +164,10 @@ export function canPrepareSysupgrade(report:BootReport|null, net:NetworkStatus|n
 }
 export type LocalFactoryMetadata = {buildId:string; sha256:string; sysupgradeSha256:string};
 export function canSelectLocalManifest(s:Wizard,a:ActionState,preparing:boolean):boolean {
-  return s.device==='iptime-ax3000sm' && canSelectStock(s,a,preparing);
+  return requiresIdentity(s.device) && canSelectStock(s,a,preparing);
 }
 export function canSelectLocalFactory(s:Wizard,a:ActionState,preparing:boolean,m:LocalFactoryMetadata):boolean {
-  return canSelectLocalManifest(s,a,preparing) &&
+  return s.device!==Q_MODEL && canSelectLocalManifest(s,a,preparing) &&
     /^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{7,40}$/.test(m.buildId) && /^[a-fA-F0-9]{64}$/.test(m.sha256) && /^[a-fA-F0-9]{64}$/.test(m.sysupgradeSha256) && m.sha256.toLowerCase()!==m.sysupgradeSha256.toLowerCase();
 }
 export function canSelectStock(s:Wizard,a:ActionState,preparing:boolean):boolean {

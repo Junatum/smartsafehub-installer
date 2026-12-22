@@ -195,6 +195,35 @@ mod tests {
         upload_with_socket_setup("127.0.0.1:0".parse().unwrap(),target,"test.bin",&[42;512],opts(),|n| progress.push(n), &mut TransferStats::default(), |socket| {assert!(socket.local_addr()?.ip().is_loopback());Ok(())}).unwrap();
         worker.join().unwrap(); assert_eq!(progress,vec![512,512]);
     }
+    #[test] fn ax3000q_retries_ack22_without_restarting_the_image() {
+        let size = 11_059_564;
+        let server = bind();
+        let target = server.local_addr().unwrap();
+        let name = crate::recovery::profile(crate::devices::Q).unwrap().filename;
+        let worker = thread::spawn(move || {
+            let mut buf = [0; 516];
+            let (n, client) = server.recv_from(&mut buf).unwrap();
+            assert_eq!(&buf[..n], b"\0\x02ipTIME_FIRM_WARE\0octet\0");
+            server.send_to(&[0,4,0,0], client).unwrap();
+            let mut dropped=false;
+            for block in (1u16..=22).chain(22..=21601) {
+                let (n, source) = server.recv_from(&mut buf).unwrap();
+                assert_eq!(source, client);
+                let [hi,lo] = block.to_be_bytes();
+                assert_eq!(&buf[..4], &[0,3,hi,lo]);
+                assert_eq!(n, if block==21601 {4+size%BLOCK} else {516});
+                if block==22 && !dropped { dropped=true; continue; }
+                server.send_to(&[0,4,hi,lo],client).unwrap();
+            }
+        });
+        let mut progress=Vec::new();
+        upload_with_socket_setup("127.0.0.1:0".parse().unwrap(),target,name,&vec![42;size],
+            Options {timeout:Duration::from_millis(500), attempts:4},|n|progress.push(n),
+            &mut TransferStats::default(),|_|Ok(())).unwrap();
+        worker.join().unwrap();
+        assert_eq!(progress.len(),21601);
+        assert_eq!(progress.last(),Some(&size));
+    }
     #[test] fn reused_data_buffer_sends_only_current_payload() {
         let server=bind();let target=server.local_addr().unwrap();
         let worker=thread::spawn(move||{

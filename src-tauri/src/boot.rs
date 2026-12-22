@@ -70,8 +70,8 @@ pub fn complete(session: &RecoverySession<'_>, request: &Request, mac: &str,
     let mut previous = None;
     while start.elapsed() < boot::POLL {
         progress(if temporary{"checking_temporary"}else{"checking"},boot::POLL.saturating_sub(start.elapsed()).as_secs());
-        let sample=if request.model=="iptime-ax3000sm"{
-            observe_ax(&info.build_id,mac,&mut ||session.boot_route(),boot::probe_peer_identity,boot::probe)
+        let sample=if installer_engine::devices::local_model(&request.model){
+            observe_ax(&request.model,&info.build_id,mac,&mut ||session.boot_route(),boot::probe_peer_identity,boot::probe)
         }else{observe(&request.model,&info.build_id,&mut ||session.boot_source(mac),boot::probe_identity,boot::probe)};
         if apply_sample(&mut report,sample,&mut previous) {break;}
         std::thread::sleep(Duration::from_secs(3));
@@ -133,12 +133,12 @@ fn observe(model:&str,build:&str,source:&mut dyn FnMut()->Result<Ipv4Addr,&'stat
 // On AX3000SM, query only a guarded direct route. A different neighbor is
 // not trusted until its reported boot MAC matches the original TFTP peer and
 // its LAN MAC matches the observed neighbor, before and after the HTTP probe.
-fn observe_ax(build:&str,original:&str,route:&mut dyn FnMut()->Result<network::BootRoute,&'static str>,
+fn observe_ax(model:&str,build:&str,original:&str,route:&mut dyn FnMut()->Result<network::BootRoute,&'static str>,
     identity:impl FnOnce(Ipv4Addr,&str,&str,boot::Mac,boot::Mac)->boot::IdentityProbe,
     shell:impl FnOnce(Ipv4Addr)->Evidence)->Result<Sample,&'static str>{
     let expected=boot::parse_mac(original).ok_or("boot_route_peer_mismatch")?;
     let first=route()?;
-    let identity=identity(first.source,"iptime-ax3000sm",build,expected,first.peer);
+    let identity=identity(first.source,model,build,expected,first.peer);
     // No HTML probe of an unverified different peer; no credentials or writes.
     let shell=if identity.observation.identity=="match"{shell(first.source)}else{Evidence::NoResponse};
     if route()?!=first{return Err("boot_route_changed");}
@@ -186,7 +186,7 @@ fn apply_sample(report:&mut Report,sample:Result<Sample,&'static str>,previous:&
     if current.shell==Evidence::SmartSafeHubShell {report.observation="shell_ready";}
     else if observed.identity=="match" {report.observation="identity_ready";}
     if report.identity=="mismatch" {return true;}
-    if report.expected_model=="iptime-ax3000sm" {
+    if installer_engine::devices::local_model(&report.expected_model) {
         return report.identity=="match" && matches!(report.storage,"persistent"|"volatile"|"invalid"|"factory_pending");
     }
     matches!(report.observation,"identity_ready"|"shell_ready")
@@ -195,11 +195,11 @@ fn apply_sample(report:&mut Report,sample:Result<Sample,&'static str>,previous:&
 /// Retry only read-only verification; no network configuration or firmware write.
 fn recheck_context(context:&Context, mac:&str)->Result<Report,String>{
     let mut report=context.report.clone();
-    if context.request.model=="iptime-ax3000sm" {
+    if installer_engine::devices::local_model(&context.request.model) {
         network::with_boot_route(&context.request,|route|{
             let mut previous=None;
             for attempt in 0..2 {
-                let sample=observe_ax(&report.expected_build_id,mac,route,boot::probe_peer_identity,boot::probe);
+                let sample=observe_ax(&context.request.model,&report.expected_build_id,mac,route,boot::probe_peer_identity,boot::probe);
                 if apply_sample(&mut report,sample,&mut previous){break;}
                 if attempt==0{std::thread::sleep(Duration::from_secs(1));}
             }
@@ -328,7 +328,7 @@ mod tests {
         let first=network::BootRoute{source:Ipv4Addr::new(192,168,1,100),peer:boot::parse_mac("B0-38-6C-02-35-4B").unwrap()};
         let second=network::BootRoute{peer:boot::parse_mac("B0-38-6C-02-35-4C").unwrap(),..first};
         let mut routes=[Ok(first),Ok(second)].into_iter();
-        let result=observe_ax("build-1",original,&mut||routes.next().unwrap(),|_,_,_,boot_mac,lan_mac|{
+        let result=observe_ax("iptime-ax3000sm","build-1",original,&mut||routes.next().unwrap(),|_,_,_,boot_mac,lan_mac|{
             assert_eq!(boot_mac,boot::parse_mac(original).unwrap());assert_eq!(lan_mac,first.peer);
             sample("match","persistent",Evidence::OtherPage).identity
         },|_|Evidence::OtherPage);

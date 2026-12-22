@@ -11,7 +11,7 @@ pub struct Profile {
 }
 pub fn profile(code: &str) -> Option<Profile> {
     let documented_wrq = match code {
-        "iptime-ax3000se" => true,
+        "iptime-ax3000se" | crate::devices::Q => true,
         "iptime-ax3000sm" => false, // OEM wizard documented, raw WRQ still needs capture.
         _ => return None,
     };
@@ -50,6 +50,9 @@ mod tests {
         assert_eq!(p.remote, Ipv4Addr::new(192,168,0,1));
         assert_eq!(p.filename,"ipTIME_FIRM_WARE");
         assert!(transfer_allowed("iptime-ax3000se"));
+        assert_eq!(profile(crate::devices::Q), Some(p));
+        assert!(crate::devices::find(crate::devices::Q).is_none());
+        assert!(crate::stock::prepare(crate::devices::Q,b"abc",true,".bin").is_err());
         let sm=profile("iptime-ax3000sm").unwrap();
         assert!(!sm.documented_wrq);
         assert!(p.documented_wrq);

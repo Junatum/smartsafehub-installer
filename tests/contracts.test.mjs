@@ -10,10 +10,11 @@ test('native app exposes bounded network commands and local assets',()=>{
  assert.equal(config.bundle.active,false);assert.equal(config.build.frontendDist,'../dist');assert.ok(config.app.security.csp.includes("script-src 'self'"));
  assert.deepEqual(JSON.parse(read('src-tauri/capabilities/main.json')).permissions,['core:default']);
 });
-test('UI catalog matches Rust and neither recovery profile is physically verified',()=>{
+test('UI catalog matches Rust and no recovery profile is physically verified',()=>{
  const rust=read('engine/src/devices.rs');
  for(const d of demoDevices){assert.ok(rust.includes(`code: "${d.code}"`));assert.ok(rust.includes(`profile: "${d.profile}"`));assert.equal(d.recoveryVerified,false);}
- assert.equal((rust.match(/recovery_verified: false/g)||[]).length,2);
+ assert.equal((rust.match(/recovery_verified: false/g)||[]).length,3);
+ assert.match(rust,/Q_DEVICE: Device = Device .*profile: "iptime_ax3000q"/);
 });
 test('Windows discovery is read-only',()=>{
  const p=read('src-tauri/src/platform.rs');const a=read('src-tauri/src/windows/adapters.ps1');assert.match(p,/include_str!\("windows\/adapters.ps1"\)/);assert.match(a,/Get-NetAdapter -ErrorAction Stop/);assert.doesNotMatch(p+a,/New-NetIPAddress|Remove-NetIPAddress|Set-NetIPInterface|Set-DnsClientServerAddress/);

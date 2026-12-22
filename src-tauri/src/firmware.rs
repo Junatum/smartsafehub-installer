@@ -124,7 +124,7 @@ pub fn pick_local_pair(code:&str,build:&str,factory_sha:&str,sys_sha:&str,confir
     let mut cache=CACHE.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
     let mut stock=STOCK.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
     *cache=None;*stock=None;clear_companion()?;
-    if !firmware::local_factory_metadata(code,build,factory_sha,confirmed) || !full_build_id(build) || sys_sha.len()!=64 || !sys_sha.bytes().all(|b|b.is_ascii_hexdigit()){return Err("동일 빌드의 Factory 및 Sysupgrade SHA-256을 입력하세요.".into());}
+    if !firmware::local_factory_metadata(code,build,factory_sha,confirmed) || code!=firmware::LOCAL_FACTORY_MODEL || !full_build_id(build) || sys_sha.len()!=64 || !sys_sha.bytes().all(|b|b.is_ascii_hexdigit()){return Err("동일 빌드의 Factory 및 Sysupgrade SHA-256을 입력하세요.".into());}
     let Some(path)=pick()? else{return Ok(None);};
     let name=path.file_name().and_then(|v|v.to_str()).ok_or("Factory 파일 이름 오류")?;
     let factory=firmware::prepare_local_factory(code,name,read_stock_file(&path)?,build,factory_sha,confirmed).map_err(|e|e.message().to_string())?;
@@ -142,6 +142,10 @@ const LOCAL_MANIFEST_MAX:u64=1024*1024;
 #[derive(serde::Deserialize)]
 struct LocalBuildManifest {
     artifact_type:String, build_status:String, channel:String, branch:String,
+    #[serde(default)] profile:String,
+    #[serde(default)] release_status:String,
+    #[serde(default)] target:String,
+    #[serde(default)] package_arch:String,
     region:String, regulatory:serde_json::Value,
     device_code:String, build_id:String, openwrt_git_sha:String, openwrt_git_short_sha:String,
     files:Vec<LocalBuildFile>,
@@ -157,15 +161,20 @@ fn full_build_id(id:&str)->bool {
 fn parse_local_manifest(raw:&[u8],code:&str)->Result<(LocalBuildManifest,usize,usize),String>{
     if raw.len() as u64>LOCAL_MANIFEST_MAX {return Err("펌웨어 manifest 크기 한도 초과".into());}
     let m:LocalBuildManifest=serde_json::from_slice(raw).map_err(|_|"펌웨어 manifest JSON 형식 오류")?;
-    if m.region!=firmware::INSTALL_REGION || m.regulatory!=serde_json::json!({"schema":1,"region":firmware::INSTALL_REGION,"country":firmware::INSTALL_REGION}) || code!=firmware::LOCAL_FACTORY_MODEL || m.device_code!=code || m.artifact_type!="firmware" || m.build_status!="success" || m.channel!="beta" || m.branch!="develop" || !full_build_id(&m.build_id) ||
+    let q = code == installer_engine::devices::Q;
+    if q && (m.profile!="iptime_ax3000q" || m.release_status!="local_test_only" ||
+        m.target!="mediatek/filogic" || m.package_arch!="aarch64_cortex-a53") {
+        return Err("AX3000Q 전용 로컬 시험 빌드를 선택하세요.".into());
+    }
+    if m.region!=firmware::INSTALL_REGION || m.regulatory!=serde_json::json!({"schema":1,"region":firmware::INSTALL_REGION,"country":firmware::INSTALL_REGION}) || !installer_engine::devices::local_model(code) || m.device_code!=code || m.artifact_type!="firmware" || m.build_status!="success" || m.channel!="beta" || m.branch!="develop" || !full_build_id(&m.build_id) ||
         m.openwrt_git_sha.len()!=40 || !m.openwrt_git_sha.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')) ||
         !m.openwrt_git_sha.starts_with(m.openwrt_git_short_sha.as_str()) || m.build_id.split_once('-').map(|(_,s)|s)!=Some(m.openwrt_git_short_sha.as_str()) {
-        return Err("성공한 동일 AX3000SM Beta 빌드의 전체 ROM build_id 및 manifest를 확인하세요.".into());
+        return Err("선택한 모델의 성공한 Beta 빌드의 전체 ROM build_id 및 manifest를 확인하세요.".into());
     }
     let find=|kind:&str|->Result<usize,String>{
         let mut matches=m.files.iter().enumerate().filter(|(_,f)|f.file_type==kind);
         let (i,f)=matches.next().ok_or("manifest에 Factory 또는 Sysupgrade가 없습니다.")?;
-        if matches.next().is_some() || f.filename.len()>200 || !f.filename.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b)) || !f.filename.ends_with(format!("iptime_ax3000sm-squashfs-{kind}.bin").as_str()) || f.filename.contains("initramfs") || f.size_bytes==0 || f.size_bytes>installer_engine::tftp::MAX_IMAGE as u64 || f.sha256.len()!=64 || !f.sha256.bytes().all(|b|b.is_ascii_hexdigit()) || m.files.iter().filter(|other|other.filename.eq_ignore_ascii_case(&f.filename)).count()!=1 {
+        if matches.next().is_some() || f.filename.len()>200 || !f.filename.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b)) || !(if q { f.filename==format!("openwrt-mediatek-filogic-iptime_ax3000q-squashfs-{kind}.bin") } else { f.filename.ends_with(format!("iptime_ax3000sm-squashfs-{kind}.bin").as_str()) }) || f.filename.contains("initramfs") || f.size_bytes==0 || f.size_bytes>installer_engine::tftp::MAX_IMAGE as u64 || f.sha256.len()!=64 || !f.sha256.bytes().all(|b|b.is_ascii_hexdigit()) || m.files.iter().filter(|other|other.filename.eq_ignore_ascii_case(&f.filename)).count()!=1 {
             return Err("manifest 펌웨어 종류·파일명·크기 또는 SHA-256 오류".into());
         }
         Ok(i)
@@ -196,7 +205,7 @@ pub fn pick_local_manifest(code:&str,confirmed:bool,pick:impl FnOnce()->Result<O
     let mut cache=CACHE.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
     let mut stock=STOCK.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
     *cache=None;*stock=None;clear_companion()?;
-    if !confirmed || code!=firmware::LOCAL_FACTORY_MODEL{return Err("시험 기기와 로컬 빌드 사용 동의를 확인하세요.".into());}
+    if !confirmed || !installer_engine::devices::local_model(code){return Err("시험 기기와 로컬 빌드 사용 동의를 확인하세요.".into());}
     let Some(path)=pick()? else{return Ok(None);};
     let raw=read_local_manifest(&path)?;
     let (m,f,u)=parse_local_manifest(&raw,code)?;
@@ -282,6 +291,34 @@ pub fn take_stock(req:&crate::network::Request, peer:&str, direct_boot:bool)->Re
     static PICKER_TEST: Mutex<()> = Mutex::new(());
     fn manifest_fixture()->serde_json::Value {
         serde_json::json!({"region":"KR","regulatory":{"schema":1,"region":"KR","country":"KR"},"artifact_type":"firmware","build_status":"success","channel":"beta","branch":"develop","device_code":"iptime-ax3000sm","build_id":"20261205T010914Z-252b729f6060","openwrt_git_sha":format!("252b729f6060{}","a".repeat(28)),"openwrt_git_short_sha":"252b729f6060","files":[{"file_type":"factory","filename":"iptime_ax3000sm-squashfs-factory.bin","size_bytes":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},{"file_type":"sysupgrade","filename":"iptime_ax3000sm-squashfs-sysupgrade.bin","size_bytes":3,"sha256":"cb8379ac2098aa165029e3938a51da0bcecfc008fd6795f401178647f96c5b34"}]})
+    }
+    #[test] fn q_manifest_requires_a_trusted_local_pair() {
+        let mut m=manifest_fixture();
+        m["device_code"]=serde_json::json!("iptime-ax3000q");
+        m["profile"]=serde_json::json!("iptime_ax3000q");
+        m["release_status"]=serde_json::json!("local_test_only");
+        m["target"]=serde_json::json!("mediatek/filogic");
+        m["package_arch"]=serde_json::json!("aarch64_cortex-a53");
+        let parse=|v:&serde_json::Value|parse_local_manifest(&serde_json::to_vec(v).unwrap(),installer_engine::devices::Q);
+        assert!(parse(&m).is_err());
+        for (i,kind) in ["factory","sysupgrade"].iter().enumerate(){
+            m["files"][i]["filename"]=serde_json::json!(format!("openwrt-mediatek-filogic-iptime_ax3000q-squashfs-{kind}.bin"));
+        }
+        let (parsed,f,u)=parse(&m).unwrap();
+        let q=installer_engine::devices::Q;
+        let factory=&parsed.files[f];
+        let sys=&parsed.files[u];
+        let image=firmware::prepare_local_factory(q,&factory.filename,b"abc".to_vec(),
+            &parsed.build_id,&factory.sha256,true).unwrap();
+        assert!(image.bytes_for(firmware::LOCAL_FACTORY_MODEL).is_err());
+        assert!(image.bytes_for(q).is_ok());
+        assert!(firmware::local_companion(&image.info(),&sys.filename,b"def".to_vec(),&sys.sha256).is_ok());
+        assert!(firmware::local_companion(&image.info(),&sys.filename,b"bad".to_vec(),&sys.sha256).is_err());
+        for key in ["profile","release_status","target","package_arch","device_code"] {
+            let mut bad=m.clone();
+            bad[key]=serde_json::json!("wrong");
+            assert!(parse(&bad).is_err());
+        }
     }
     #[test] fn manifest_rejects_malformed_identity_and_unsafe_files(){
         let valid=manifest_fixture();

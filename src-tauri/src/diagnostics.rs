@@ -26,7 +26,7 @@ enum Mode { Install, Restore, Simulation }
 pub struct Report { mode:Mode, model:Option<String>, events:Vec<Event>, #[serde(default,skip_serializing_if="Option::is_none")] tftp:Option<installer_engine::tftp::TransferStats> }
 impl Report {
     fn valid(&self)->bool {
-        self.model.as_deref().map_or(true,|m|installer_engine::devices::find(m).is_some()) && self.events.len()<=256 && self.events.iter().all(|e|e.elapsed_ms<=86_400_000) && self.tftp.as_ref().map_or(true,|t|!matches!(self.mode,Mode::Simulation) && t.valid())
+        self.model.as_deref().map_or(true,|m|installer_engine::devices::find(m).is_some() || crate::q_lab(m)) && self.events.len()<=256 && self.events.iter().all(|e|e.elapsed_ms<=86_400_000) && self.tftp.as_ref().map_or(true,|t|!matches!(self.mode,Mode::Simulation) && t.valid())
     }
 }
 pub fn save(app:tauri::AppHandle, report:Report)->Result<String,String>{

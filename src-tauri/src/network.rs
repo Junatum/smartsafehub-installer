@@ -24,7 +24,7 @@ impl Request {
     pub(crate) fn valid(&self) -> bool {
         let guid = self.guid.as_bytes();
         let mac = self.mac.as_bytes();
-        self.index > 0 && installer_engine::devices::find(&self.model).is_some() &&
+        self.index > 0 && (installer_engine::devices::find(&self.model).is_some() || crate::q_lab(&self.model)) &&
             guid.len() == 36 && guid.iter().enumerate().all(|(i,b)| if [8,13,18,23].contains(&i) { *b == b'-' } else { b.is_ascii_hexdigit() }) &&
             mac.len() == 17 && mac.iter().enumerate().all(|(i,b)| if i % 3 == 2 { *b == b'-' } else { b.is_ascii_hexdigit() })
     }
@@ -295,7 +295,7 @@ impl RecoverySession<'_> {
     }
     pub fn prepare_boot_access(&self)->Result<bool,String>{
         #[cfg(target_os="macos")]
-        if self.request.model==crate::oem_recovery::MODEL {backend("boot_prepare",Some(self.request))?;return Ok(true);}
+        if installer_engine::devices::local_model(&self.request.model) {backend("boot_prepare",Some(self.request))?;return Ok(true);}
         #[cfg(target_os="windows")]
         if self.request.model==crate::oem_recovery::MODEL {
             // Finish the .0 transaction before opening a separate, journaled .1
@@ -309,7 +309,7 @@ impl RecoverySession<'_> {
     }
     pub fn boot_route(&self)->Result<BootRoute,&'static str>{
         #[cfg(target_os="macos")]
-        if self.request.model==crate::oem_recovery::MODEL && backend("status",None).map_err(|_|"boot_route_error")?.pending {
+        if installer_engine::devices::local_model(&self.request.model) && backend("status",None).map_err(|_|"boot_route_error")?.pending {
             let mut s=backend("boot_pending",Some(self.request)).map_err(|_|"boot_route_error")?;
             // Only this lock-held, journal-bound read-only observation can use an active transaction.
             s.pending=false;return checked_boot_route(&s);

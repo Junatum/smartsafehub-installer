@@ -11,6 +11,12 @@ pub const DEVICES: [Device; 2] = [
     Device { code: "iptime-ax3000sm", model: "ipTIME AX3000SM", profile: "iptime_ax3000sm", image_suffix: "iptime_ax3000sm-squashfs-factory.bin", recovery_verified: false },
     Device { code: "iptime-ax3000se", model: "ipTIME AX3000SE", profile: "iptime_ax3000se", image_suffix: "iptime_ax3000se-squashfs-factory.bin", recovery_verified: false },
 ];
+pub const Q: &str = "iptime-ax3000q";
+pub const Q_DEVICE: Device = Device { code: Q, model: "ipTIME AX3000Q", profile: "iptime_ax3000q",
+    image_suffix: "iptime_ax3000q-squashfs-factory.bin", recovery_verified: false };
+pub fn local_model(code: &str) -> bool {
+    code == "iptime-ax3000sm" || code == Q
+}
 pub fn find(code: &str) -> Option<&'static Device> { DEVICES.iter().find(|d| d.code == code) }
 impl Device {
     pub fn accepts_filename(&self, name: &str) -> bool {

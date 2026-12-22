@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {canConfirmStock,installationProgress} from '../src/model.ts';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
-test('AX3000SM DHCP setup is journaled before any mutation and original mode is checked before journal removal',()=>{
+test('Local Factory DHCP setup is journaled before any mutation and original mode is checked before journal removal',()=>{
  const u=read('src-tauri/src/unix_network.rs');
  const apply=u.slice(u.indexOf('"apply"|"failsafe_apply"=>'),u.indexOf('"probe"|"probe_wait"|"failsafe_probe"'));
  assert.ok(apply.indexOf('save(&j)?')>=0 && apply.indexOf('save(&j)?')<apply.indexOf('switch_dhcp(&j,false)?'));
- assert.match(apply,/r.model==crate::oem_recovery::MODEL/);assert.match(apply,/"dhcp" if plain_dhcp/);assert.match(apply,/n.addresses.len\(\)>1/);
+ assert.match(apply,/installer_engine::devices::local_model\(&r.model\)/);assert.match(apply,/"dhcp" if plain_dhcp/);assert.match(apply,/n.addresses.len\(\)>1/);
  const restore=u.slice(u.indexOf('fn restore_inner'),u.indexOf('fn mac_failsafe_route_result'));
  assert.ok(restore.indexOf('switch_dhcp(&j,true)?')<restore.indexOf('fs::remove_file(journal_path()?'));
  const setup=u.slice(u.indexOf('fn switch_dhcp'),u.indexOf('pub(crate) fn address_mode'));

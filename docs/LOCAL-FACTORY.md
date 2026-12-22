@@ -1,8 +1,19 @@
 # Local Factory installation (developer preview)
 
-This is an explicit AX3000SM-only test path for locally built SmartSafeHub Factory images. It does not enable automatic OpenWrt Failsafe restoration or certify a recovery pilot. Use a spare, isolated router with UART and a known recovery method. Back up settings; a Factory installation may reset them or fail to boot. Do not use the local path as a substitute for the consumer Stable download or OEM restoration.
+This is an explicit AX3000SM and macOS AX3000Q test path for locally built SmartSafeHub Factory images. It does not enable automatic OpenWrt Failsafe restoration or certify a recovery pilot. Use a spare, isolated router with UART and a known recovery method. Back up settings; a Factory installation may reset them or fail to boot. Do not use the local path as a substitute for the consumer Stable download or OEM restoration.
 
-The developer entry button is hidden by default. To enable it for a development build, set `SHOW_LOCAL_FACTORY_INSTALL` to `true` in `src/main.tsx` and rebuild. Keep it `false` for normal distribution. All existing local image verification and transfer safeguards remain required.
+Use `npm run tauri -- dev` in the repository. The developer button is hidden in production builds.
+
+## AX3000Q on macOS
+
+1. Before repeating the manual installation, confirm that the running test router exposes the installation identity CGI with schema 6 or 5. Check its device code, build ID and persistent storage. If absent or incorrect, investigate the running firmware before flashing again.
+2. Keep the original trusted local Beta folder with both images and `firmware-manifest.json`. Use the USB Ethernet adapter with plain DHCP and disconnect Wi-Fi, VPN, WAN and other LAN devices. Keep the router powered up for the initial link check.
+3. Select the local test task and AX3000Q. Choose the manifest marked `local_test_only`. The installer verifies the pair and sends only Factory. Confirm LAN1, follow the recovery prompts, and authorize transfer once.
+4. Require a restored network, matching bootloader and LAN MACs, model, build ID and persistent storage. Do not retransmit after an ambiguous outcome. No manual override, OEM restore or storage optimization is available for Q.
+
+## AX3000SM
+
+All existing local image verification and transfer safeguards remain required.
 
 1. Download the successful AX3000SM Beta build directory, including `firmware-manifest.json`, the original Factory image and the matching Sysupgrade image. Keep all three in the same folder.
 2. In **Install test firmware directly**, choose AX3000SM, acknowledge the risk and select `firmware-manifest.json`. The native picker checks the successful Beta/develop build, complete ROM build ID, device, both filenames, sizes and SHA-256 digests. It rejects ambiguous files or mismatches before transfer. The manifest is local developer-trusted metadata, not a signature or hardware certification.
