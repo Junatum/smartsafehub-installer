@@ -35,11 +35,11 @@ function fixture(t,compact=false){
  const mock=`
  id(){ echo 0; }
  jsonfilter(){ case "$4" in
-  @.device_code) echo iptime-ax3000q;; @.channel) echo beta;; @.region) echo KR;;
+  @.device_code) echo iptime-ax3000q;; @.channel) echo "$TEST_CHANNEL";; @.region) echo KR;;
   @.build_id) echo "$BUILD_ID";; *) return 1;; esac; }
  sha256sum(){ echo a24581ef3f1371682dc4a5001f0be308642067f30271ded69d8181efefd9c934; }
  `;
- const run=(cmd,build='20261222T135926Z-252b729f6060')=>spawnSync('sh',['-c',script+'\n'+mock+'\n'+cmd],{cwd:root,encoding:'utf8',env:{...process.env,BUILD_ID:build}});
+ const run=(cmd,build='20261222T135926Z-252b729f6060',channel='beta')=>spawnSync('sh',['-c',script+'\n'+mock+'\n'+cmd],{cwd:root,encoding:'utf8',env:{...process.env,BUILD_ID:build,TEST_CHANNEL:channel}});
  return {run,put,base,mounts,writes:()=>existsSync(join(root,'writes'))?readFileSync(join(root,'writes'),'utf8'):''};
 }
 test('Q photo uses the supplied WebP on the device card',()=>{
@@ -91,5 +91,13 @@ test('Q6 storage checks reject an unpaired build and accept the exact paired ROM
  const q6='20261223T000000Z-252b729f6060',f=fixture(t);
  assert.notEqual(f.run('q_check expanded',q6).status,0);
  assert.equal(f.run('q6_id='+q6+'; q_check expanded',q6).status,0);
+ assert.equal(f.writes(),'');
+});
+test('Q stable failsafe binds channel and registered ROM before writing',unix,t=>{
+ const f=fixture(t,false), id='20261224T010203Z-abcdef123456';
+ const cmd='q6_id='+id+'; q_channel=stable; q_check expanded';
+ assert.equal(f.run(cmd,id,'stable').status,0);
+ assert.notEqual(f.run(cmd,id,'beta').status,0);
+ assert.notEqual(f.run(cmd,id.replace('24T','25T'),'stable').status,0);
  assert.equal(f.writes(),'');
 });

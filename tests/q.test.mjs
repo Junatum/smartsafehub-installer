@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Q_MODEL, localDevices, publicDevices, demoDevices, canSelectLocalManifest,
  canSelectLocalFactory, canConfirmLocalFactory} from '../src/model.ts';
-const q={code:Q_MODEL,profile:'iptime_ax3000q',transferSupported:true};
+const q={qStable:true,code:Q_MODEL,profile:'iptime_ax3000q',transferSupported:true};
 test('Q is selectable on supported platforms with exact profile',()=>{
  const all=[...demoDevices,q];
+ assert.deepEqual(publicDevices([{...q,qStable:false}]),[]);
  assert.deepEqual(publicDevices(all),[demoDevices[0],q]);
  assert.deepEqual(localDevices(all),[demoDevices[0],q]);
  assert.deepEqual(localDevices([{...q,transferSupported:false},{...q,profile:'iptime_ax3000sm'}]),[]);

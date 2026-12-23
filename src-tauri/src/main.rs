@@ -18,10 +18,10 @@ use tauri::Emitter;
 use serde::Serialize;
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct DeviceDto { q_build:Option<&'static str>, transfer_supported: bool, code: &'static str, model: &'static str, profile: &'static str, recovery_verified: bool }
+struct DeviceDto { q_stable:bool, q_builds:Vec<&'static str>, q_build:Option<&'static str>, transfer_supported: bool, code: &'static str, model: &'static str, profile: &'static str, recovery_verified: bool }
 #[tauri::command]
 fn list_devices() -> Vec<DeviceDto> {
-    installer_engine::devices::DEVICES.iter().chain(std::iter::once(&installer_engine::devices::Q_DEVICE).filter(|d| q_lab(d.code))).map(|d| DeviceDto { q_build:installer_engine::boot::q_pin().map(|p|p.0), transfer_supported: transfer_enabled(d.code), code:d.code, model:d.model, profile:d.profile, recovery_verified:d.recovery_verified }).collect()
+    installer_engine::devices::DEVICES.iter().chain(std::iter::once(&installer_engine::devices::Q_DEVICE).filter(|d| q_lab(d.code))).map(|d| DeviceDto { q_stable:d.code==installer_engine::devices::Q && installer_engine::boot::q_catalog().iter().any(|(ch,_)|*ch=="stable"), q_builds:installer_engine::boot::q_catalog().into_iter().map(|(_,p)|p.0).collect(), q_build:installer_engine::boot::q_pin().map(|p|p.0), transfer_supported: transfer_enabled(d.code), code:d.code, model:d.model, profile:d.profile, recovery_verified:d.recovery_verified }).collect()
 }
 #[tauri::command]
 async fn list_adapters() -> Result<Vec<platform::Adapter>, String> {

@@ -52,7 +52,7 @@ fn initial_report(request:&Request,mac:&str,info:&installer_engine::firmware::Fi
 }
 
 // Read-only reacquisition on an isolated LAN. Never create an OEM receipt.
-pub fn resume_q(request:&Request,info:&installer_engine::firmware::FirmwareInfo,
+pub fn resume_q(request:&Request,local:bool,info:&installer_engine::firmware::FirmwareInfo,
     route:&mut dyn FnMut()->Result<network::BootRoute,&'static str>)->Result<Report,String>{
     let first=route().map_err(|_|"DHCP와 LAN1 직결 상태를 확인하세요.")?;
     let boot::QRestore::Compact(addr)=boot::probe_q_restore(first.source,first.peer)? else{
@@ -71,7 +71,7 @@ pub fn resume_q(request:&Request,info:&installer_engine::firmware::FirmwareInfo,
     if !compact_q(&report) || report.actual_build_id.as_deref()!=Some(info.build_id.as_str()) || pinned_route()!=Ok(first){
         return Err("선택한 빌드와 공유기 정보, LAN1 연결 또는 저장공간이 일치하지 않습니다.".into());
     }
-    remember(request,&mac,&report,true);
+    remember(request,&mac,&report,local);
     Ok(report)
 }
 
@@ -271,7 +271,7 @@ fn compact_q(report:&Report)->bool {
 pub fn stage_two_report(optimization_approved:bool)->Result<Report,String>{
     let report=recheck()?;
     if optimization_approved && compact_q(&report) &&
-        (report.expected_build_id=="20261222T135926Z-252b729f6060" || boot::q_pin().is_some_and(|p|p.0==report.expected_build_id)) {
+        (report.expected_build_id=="20261222T135926Z-252b729f6060" || boot::q_pin_for(&report.expected_build_id).is_some()) {
         return Ok(report);
     }
     if report.expected_model!="iptime-ax3000sm" || !report.network_restored || !matches!(report.observation,"shell_ready"|"identity_ready") || report.identity!="match" || (report.storage!="factory_pending" && !(optimization_approved && report.storage=="persistent" && report.overlay_metadata=="matches" && report.allocation.is_some_and(|a|a.optimization_available()))) {

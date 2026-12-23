@@ -1,4 +1,4 @@
-export type Device = {qBuild?:string|null;code:string; model:string; profile:string; recoveryVerified:boolean; transferSupported?:boolean};
+export type Device = {qStable?:boolean;qBuilds?:string[];qBuild?:string|null;code:string; model:string; profile:string; recoveryVerified:boolean; transferSupported?:boolean};
 export type Adapter = {index:number; name:string; description:string; status:string; mac:string; guid:string};
 export const demoDevices: Device[] = [
   {code:'iptime-ax3000sm',model:'ipTIME AX3000SM',profile:'iptime_ax3000sm',recoveryVerified:false},
@@ -9,7 +9,7 @@ export const demoDevices: Device[] = [
 const PUBLIC_DEVICE_CODES: ReadonlySet<string> = new Set(['iptime-ax3000sm']);
 export function publicDevices(devices: readonly Device[]): Device[] {
   return devices.filter(d=>PUBLIC_DEVICE_CODES.has(d.code)||
-    (d.code===Q_MODEL&&d.profile==='iptime_ax3000q'&&d.transferSupported===true));
+    (d.code===Q_MODEL&&d.qStable===true&&d.profile==='iptime_ax3000q'&&d.transferSupported===true));
 }
 export const Q_MODEL = 'iptime-ax3000q';
 export function requiresIdentity(code:string):boolean {

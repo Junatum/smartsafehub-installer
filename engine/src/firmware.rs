@@ -305,6 +305,11 @@ mod tests {
         let info=factory.info();assert_eq!(companion.bytes_for(&info.sha256,&info.build_id).unwrap(),bytes);
         assert!(companion.bytes_for("wrong",&info.build_id).is_err());
         assert!(companion.bytes_for(&info.sha256,"wrong").is_err());
+        let q = String::from_utf8(raw.clone()).unwrap().replace("ax3000sm", "ax3000q").into_bytes();
+        let mut responses = [q, IMAGE.to_vec(), bytes.to_vec()].into_iter();
+        let (qf, qs) = pair_for(crate::devices::Q, |_,_| Ok(responses.next().unwrap()), || Ok(NOW)).unwrap();
+        assert_eq!(qf.info().device_code, crate::devices::Q);
+        assert_eq!(qs.bytes_for(&qf.info().sha256, &qf.info().build_id).unwrap(), bytes);
         let mut invalid:serde_json::Value=serde_json::from_slice(&raw).unwrap();
         invalid["sysupgrade"]["build_id"]="wrong".into();
         let bad=serde_json::to_vec(&invalid).unwrap();let mut n=0;

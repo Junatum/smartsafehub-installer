@@ -137,15 +137,32 @@ fn peer_identity(body:&[u8], model:&str, build_id:&str, expected:Mac, peer:Mac)-
     IdentityProbe{allocation:if info.schema==6 && identity=="match" && matches!(&info.storage,Storage::Persistent) && overlay_metadata=="matches" {info.allocation}else{None},observation:IdentityObservation{identity,storage:if identity=="match"{info.storage.code()}else{"unknown"}},overlay_metadata:if identity=="match"{overlay_metadata}else{"unknown"},diagnostic:if info.schema==6{"boot_http_schema6"}else{"boot_http_schema5"},actual_build_id:Some(info.build_id)}
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum QRestore { Compact(Mac), Expanded(Mac), Automatic(Mac) }
+pub enum QRestore { Compact(Mac), Expanded(Mac), Automatic(Mac,&'static str) }
 // Compiled from the trusted offline build output. Never populated by IPC.
 pub fn q_pin()->Option<(&'static str,&'static str,&'static str)> {
     parse_q_pin(include_str!("q6.pin"))
 }
+pub type QPin = (&'static str,&'static str,&'static str);
+pub fn q_catalog()->Vec<(&'static str,QPin)> {
+    let mut entries=Vec::new();
+    if let Some(p)=q_pin(){entries.push(("beta",p));}
+    for row in include_str!("q-releases.txt").lines().filter(|l|!l.trim().is_empty()&&!l.starts_with('#')){
+        let Some((ch @ ("beta"|"stable"),data))=row.split_once(' ') else{return vec![]};
+        let Some(pin)=parse_q_pin(data) else{return vec![]};
+        if entries.iter().any(|(_,p)|p.0==pin.0){return vec![];}
+        entries.push((ch,pin));
+    }
+    entries
+}
+pub fn q_release(id:&str)->Option<(&'static str,QPin)> {
+    q_catalog().into_iter().find(|(_,p)|p.0==id)
+}
+pub fn q_pin_for(id:&str)->Option<QPin>{q_release(id).map(|(_,pin)|pin)}
+
 fn parse_q_pin(line:&str)->Option<(&str,&str,&str)>{
     let mut parts=line.split_whitespace();
     let (id,f,u)=(parts.next()?,parts.next()?,parts.next()?);
-    if matches!(id,"20261222T135926Z-252b729f6060"|"20261222T084748Z-252b729f6060") || parts.next().is_some() || id.len()!=29 || !id.ends_with("-252b729f6060") ||
+    if matches!(id,"20261222T135926Z-252b729f6060"|"20261222T084748Z-252b729f6060") || parts.next().is_some() || id.len()!=29 || id.as_bytes()[16]!=b'-' || !id.bytes().skip(17).all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase()) ||
         !id.bytes().enumerate().take(16).all(|(i,c)|match i {8=>c==b'T',15=>c==b'Z',_=>c.is_ascii_digit()}) ||
         f==u || ![f,u].iter().all(|s|s.len()==64 && s.bytes().all(|v|v.is_ascii_hexdigit())) {return None;}
     Some((id,f,u))
@@ -153,7 +170,7 @@ fn parse_q_pin(line:&str)->Option<(&str,&str,&str)>{
 pub fn q_pair(f:&crate::firmware::FirmwareInfo,u:&crate::firmware::FirmwareInfo)->bool{
     f.device_code==crate::devices::Q && u.device_code==f.device_code && u.build_id==f.build_id &&
     ((f.build_id=="20261222T135926Z-252b729f6060" && u.sha256=="463564362540d81276c8186ab6c956f4c4479bce5f83ac88deb1df8ff3f84e09") ||
-      q_pin()==Some((&f.build_id,&f.sha256,&u.sha256)))
+      q_pin_for(&f.build_id)==Some((&f.build_id,&f.sha256,&u.sha256)))
 }
 fn q_restore_identity(body:&[u8],peer:Mac)->Option<QRestore>{
     if body.len()>MAX_IDENTITY {return None;}
@@ -162,13 +179,13 @@ fn q_restore_identity(body:&[u8],peer:Mac)->Option<QRestore>{
     let r5=match info.build_id.as_str(){
         "20261222T084748Z-252b729f6060"=>false,
         "20261222T135926Z-252b729f6060"=>true,
-        id if q_pin().is_some_and(|p|p.0==id)=>true,
+        id if q_pin_for(id).is_some()=>true,
         _=>return None,
     };
     let a=peer_identity(body,crate::devices::Q,&info.build_id,boot,peer).allocation?;
     match (a.overlay_lebs,a.available_lebs,a.overlay_total_kib){
         (265,502,28440)=>Some(QRestore::Compact(boot)),
-        (767,0,65536..=95108) if q_pin().is_some_and(|p|p.0==info.build_id)=>Some(QRestore::Automatic(boot)),
+        (767,0,65536..=95108) if q_pin_for(&info.build_id).is_some()=>Some(QRestore::Automatic(boot,q_pin_for(&info.build_id)?.0)),
         (767,0,65536..=95108) if r5=>Some(QRestore::Expanded(boot)),
         _=>None,
     }
@@ -186,7 +203,7 @@ pub fn probe_q_restore(source:Ipv4Addr,peer:Mac)->Result<QRestore,String>{
     }
     let mut body=Vec::new();
     response.take(MAX_IDENTITY as u64+1).read_to_end(&mut body).map_err(|_|"공유기 응답 읽기 실패")?;
-    q_restore_identity(&body,peer).ok_or_else(||"AX3000Q 시험 빌드, LAN 주소 또는 저장공간(265/502 또는 r5 767/0 LEB)이 일치하지 않습니다. 전송을 중단합니다.".into())
+    q_restore_identity(&body,peer).ok_or_else(||"AX3000Q 등록 빌드, LAN 주소 또는 저장공간(265/502 또는 767/0 LEB)이 일치하지 않습니다. 전송을 중단합니다.".into())
 }
 
 #[test]
@@ -200,8 +217,8 @@ fn q_restore_requires_trial_layout_and_peer(){
     let check=|s:&str|q_restore_identity(s.as_bytes(),lan);
     assert_eq!(check(&r5),Some(QRestore::Compact(boot)));
     assert_eq!(check(&expanded),Some(QRestore::Expanded(boot)));
-    if let Some((build,_,_))=q_pin(){
-        assert_eq!(check(&expanded.replace("20261222T135926Z-252b729f6060",build)),Some(QRestore::Automatic(boot)));
+    for (_,(build,_,_)) in q_catalog(){
+        assert_eq!(check(&expanded.replace("20261222T135926Z-252b729f6060",build)),Some(QRestore::Automatic(boot,build)));
     }
     for (a,b) in [("135926","084748"),("135926","135927"),("767","766"),("87000","28440"),("matches","stale"),("lebs\":0","lebs\":1")] {
         assert_eq!(check(&expanded.replace(a,b)),None);
@@ -548,4 +565,13 @@ fn q6_pin_and_key_are_model_bound(){
     let payload=serde_json::json!({"schema":1,"model":"iptime-ax3000q","publicKey":format!("{:A<68}","AAAAC3NzaC1lZDI1NTE5AAAAI")}).to_string();
     assert!(key_response(payload.as_bytes(),crate::devices::Q).is_some());
     assert!(recovery_key_response(payload.as_bytes()).is_none());
+}
+
+#[test]
+fn release_id_and_distinct_hashes_are_required() {
+    let id = "20261224T010203Z-abcdef123456";
+    let line = format!("{id} {} {}", "a".repeat(64), "b".repeat(64));
+    assert_eq!(parse_q_pin(&line).unwrap().0, id);
+    assert!(parse_q_pin(&line.replace("123456", "12345;")).is_none());
+    assert!(parse_q_pin(&line.replace(&"a".repeat(64), &"b".repeat(64))).is_none());
 }

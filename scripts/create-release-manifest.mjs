@@ -4,6 +4,7 @@ import {createReadStream} from 'node:fs';
 import {lstat, readFile, writeFile} from 'node:fs/promises';
 import {basename, join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {hasStable} from './ax3000q/register.mjs';
 import {parseArgs} from 'node:util';
 
 const version=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8')).version;
@@ -13,13 +14,16 @@ const platforms=Object.freeze({
   'macos-x64': {os:'macos',arch:'x86_64',filename:'smartsafehub-installer-macos-x64.dmg',requirements:'macOS (Intel)'},
 });
 
-export async function createManifest({directory,sourceCommit,sourceRepository='Junatum/smartsafehub-installer',approved,confirm,releaseNotes=''}) {
+export async function createManifest({directory,sourceCommit,sourceRepository='Junatum/smartsafehub-installer',approved,approvedQ=[],confirm,releaseNotes=''}) {
   if (confirm!==true) throw new Error('Explicit release gate confirmation required');
   if (!/^[0-9a-f]{40}$/.test(sourceCommit??'') || /^0+$/.test(sourceCommit)) throw new Error('Exact public source commit required');
   if (typeof sourceRepository!=='string'||!/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/.test(sourceRepository)) throw new Error('Invalid public GitHub repository');
   if (!Array.isArray(approved) || !approved.length || new Set(approved).size!==approved.length || approved.some(p=>!Object.hasOwn(platforms,p))) throw new Error('Select unique, physically approved platforms');
   if (typeof releaseNotes!=='string'||releaseNotes.length>16000) throw new Error('Invalid release notes');
   if (typeof directory!=='string'||!directory) throw new Error('Release directory required');
+  if(!Array.isArray(approvedQ)||new Set(approvedQ).size!==approvedQ.length||
+    approvedQ.some(p=>!approved.includes(p))||(approvedQ.length&&!hasStable()))
+    throw new Error('AX3000Q requires a registered stable pair and matching platform approval');
   const root=resolve(directory);
   if (basename(root)!==version || !(await lstat(root)).isDirectory()) throw new Error(`Use a real release directory named ${version}`);
   const artifacts=[];
@@ -31,7 +35,7 @@ export async function createManifest({directory,sourceCommit,sourceRepository='J
     for await (const chunk of createReadStream(file)) { hash.update(chunk);size+=chunk.length; }
     const after=await lstat(file);
     if (!after.isFile() || size!==before.size || before.size!==after.size || before.mtimeMs!==after.mtimeMs || before.ino!==after.ino || before.dev!==after.dev) throw new Error(`File changed during hashing: ${spec.filename}`);
-    artifacts.push({...spec,size,sha256:hash.digest('hex'),supported_devices:['iptime-ax3000sm']});
+    artifacts.push({...spec,size,sha256:hash.digest('hex'),supported_devices:approvedQ.includes(platform)?['iptime-ax3000sm','iptime-ax3000q']:['iptime-ax3000sm']});
   }
   const manifest={schema:1,version,published_at:new Date().toISOString(),enabled:true,
     source_url:`https://github.com/${sourceRepository}/tree/${sourceCommit}`,release_notes:releaseNotes,artifacts};
@@ -41,6 +45,6 @@ export async function createManifest({directory,sourceCommit,sourceRepository='J
 }
 if (process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href) {
   if (process.versions.node.split('.')[0]!=='24') throw new Error('Node.js 24 is required');
-  const {values}=parseArgs({options:{'release-dir':{type:'string'},'source-commit':{type:'string'},'source-repository':{type:'string'},approve:{type:'string',multiple:true},'confirm-release-gates':{type:'boolean'},'release-notes':{type:'string'}}});
-  console.log(await createManifest({directory:values['release-dir'],sourceCommit:values['source-commit'],sourceRepository:values['source-repository'],approved:values.approve,confirm:values['confirm-release-gates'],releaseNotes:values['release-notes']}));
+  const {values}=parseArgs({options:{'release-dir':{type:'string'},'source-commit':{type:'string'},'source-repository':{type:'string'},approve:{type:'string',multiple:true},'approve-q':{type:'string',multiple:true},'confirm-release-gates':{type:'boolean'},'release-notes':{type:'string'}}});
+  console.log(await createManifest({directory:values['release-dir'],sourceCommit:values['source-commit'],sourceRepository:values['source-repository'],approved:values.approve,approvedQ:values['approve-q'],confirm:values['confirm-release-gates'],releaseNotes:values['release-notes']}));
 }

@@ -38,9 +38,10 @@ q_identity() {
     tr '\000' '\n' </proc/device-tree/compatible | grep -Fxq iptime,ax3000q || return 1
     meta=/usr/share/smartsafehub/firmware.json
     [ "$(jsonfilter -i "$meta" -e '@.device_code')" = iptime-ax3000q ] &&
-    [ "$(jsonfilter -i "$meta" -e '@.channel')" = beta ] &&
+    [ "$(jsonfilter -i "$meta" -e '@.channel')" = "${q_channel:-beta}" ] &&
     [ "$(jsonfilter -i "$meta" -e '@.region')" = KR ] || return 1
     build="$(jsonfilter -i "$meta" -e '@.build_id')" || return 1
+    [ -z "${q6_id:-}" ] || [ "$build" = "$q6_id" ] || return 1
     case "$build" in
         20261222T084748Z-252b729f6060) ;;
         20261222T135926Z-252b729f6060|"${q6_id:-disabled}")
@@ -75,6 +76,8 @@ q_check() {
         case "$1" in compact) ;; *) return 1 ;; esac
         if q_layout ' 0:rootfs_data:265 1:kernel:36 2:rootfs:52' 502; then
             q_mounts 0 || return 1
+        elif q_layout ' 0:kernel:36 1:rootfs:52 2:rootfs_data:265' 502; then
+            q_mounts 2 || return 1
         else
             q_layout ' 1:kernel:36 2:rootfs:52 3:rootfs_data:265' 502 && q_mounts 3 || return 1
         fi

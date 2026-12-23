@@ -112,7 +112,7 @@ test('Q6 stage two survives Factory consumption but requires a valid pair and co
   assert.ok(!qUpgradeReady({...r,...change},net,build,1150,1000));
  assert.ok(!qUpgradeReady(r,{pending:true},build,1150,1000));
  const ui=read('src/main.tsx');
- assert.match(ui,/setQExpires\(localFactory&&r.model===Q_MODEL/);
+ assert.match(ui,/setQExpires\(!stock&&r.model===Q_MODEL/);
  assert.doesNotMatch(ui,/QAction upgrade disabled=\{[^}]*firmwareReady/);
  assert.doesNotMatch(ui.split('async function runQ(')[1].split('if(upgrade?')[0],/firmwareReady/);
 });
@@ -122,7 +122,7 @@ test('Q6 resume checks the pinned local image pair and never transfers firmware'
  assert.doesNotMatch(ui,/recovery_transfer|network_apply|q_action/);
  const native=read('src-tauri/src/firmware.rs').split('pub fn resume_q(')[1].split('pub fn q_upgrade')[0];
  assert.match(native,/InstallImage::Local/);
- assert.match(native,/q_pin\(\)/);
+ assert.match(native,/q_pin_for\(&info.build_id\)/);
  assert.match(native,/companion.bytes_for/);
  const check=read('src-tauri/src/boot.rs').split('pub fn resume_q(')[1].split('pub fn complete')[0];
  assert.match(check,/QRestore::Compact/);

@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.0.34
+
+### 추가
+
+- Verify registered AX3000Q Factory and Sysupgrade pairs and resume the second stage after restarting the Installer.
+
+### 개선
+
+- Bind offline recovery to the selected build and channel. Require separate AX3000Q platform approval for release metadata.
+
+### 테스트
+
+- Cover artifact mismatches, channel isolation and recovery identity checks.
+
 ## 1.0.33
 
 ### 추가

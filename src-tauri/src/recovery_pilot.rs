@@ -516,10 +516,10 @@ rom_hash="$(sha256sum /rom/usr/libexec/q-control)"
 
 // Only the authenticated Q ROM controller can request a one-shot reboot.
 // No arbitrary command, filename or payload can originate in the renderer.
-pub fn q_request(s:&FailsafeSession,password:&Password,boot:&str,lan:&str,
+pub fn q_request(s:&FailsafeSession,password:&Password,approved_build:&str,boot:&str,lan:&str,
     image:Option<Vec<u8>>,before_send:impl FnOnce()->Result<(),String>)->Result<String,String>{
-    use installer_engine::boot::{parse_mac,probe_peer_identity,q_key,q_pin};
-    let pin=q_pin().ok_or("자동 전환을 지원하는 Q6 빌드가 필요합니다.")?;
+    use installer_engine::boot::{parse_mac,probe_peer_identity,q_key,q_pin_for};
+    let pin=q_pin_for(approved_build).ok_or("자동 전환을 지원하는 Q6 빌드가 필요합니다.")?;
     let (build,_,digest)=pin;
     let expected=parse_mac(boot).ok_or("부트 주소 오류")?;
     let peer=parse_mac(lan).ok_or("LAN 주소 오류")?;
