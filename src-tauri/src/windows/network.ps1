@@ -194,8 +194,8 @@ function Read-Journal {
     $j = Get-Content -LiteralPath $journal -Raw -Encoding UTF8 | ConvertFrom-Json
     # Legacy 0.1.1–0.1.4 journals used 192.168.1.2. Never accept an arbitrary address.
     if ($j.prefix -ne $prefix -or $j.ip -notin @('192.168.1.2','192.168.0.100','192.168.1.100')) { throw 'BAD_JOURNAL' }
-    if ($j.ip -eq '192.168.0.100' -and $j.model -notin @('iptime-ax3000sm','iptime-ax3000se')) { throw 'BAD_JOURNAL' }
-    if ($j.ip -eq '192.168.1.100' -and $j.model -ne 'iptime-ax3000sm') { throw 'BAD_JOURNAL' }
+    if ($j.ip -eq '192.168.0.100' -and $j.model -notin @('iptime-ax3000sm','iptime-ax3000se','iptime-ax3000q')) { throw 'BAD_JOURNAL' }
+    if ($j.ip -eq '192.168.1.100' -and $j.model -notin @('iptime-ax3000sm','iptime-ax3000q')) { throw 'BAD_JOURNAL' }
     $script:ip = [string]$j.ip
     if ($j.schema -eq 1) { Check-Baseline $j.original }
     elseif ($j.schema -eq 2 -and $j.mode -eq 'static-alias') { Check-StaticBaseline $j.original }
@@ -254,7 +254,7 @@ function Check-Overlap($i) {
 function Apply {
     Require-Admin
     if (Test-Path -LiteralPath $journal) { throw 'PENDING_RESTORE' }
-    if ($env:SSHUB_MODEL -notin @('iptime-ax3000sm','iptime-ax3000se')) { throw 'BAD_MODEL' }
+    if ($env:SSHUB_MODEL -notin @('iptime-ax3000sm','iptime-ax3000se','iptime-ax3000q')) { throw 'BAD_MODEL' }
     $a = Resolve-Adapter $env:SSHUB_GUID $env:SSHUB_MAC
     $i = [uint32]$a.ifIndex
     if ($i -ne [uint32]$env:SSHUB_INDEX -or [string]$a.Status -ne 'Up') { throw 'ADAPTER_CHANGED' }
@@ -387,24 +387,24 @@ try {
         'restore' { Restore }
         'probe' { $peerMac = Probe }
         'boot' { $peerMac = Boot-Candidate }
-        'stock_boot' { if ($env:SSHUB_MODEL -ne 'iptime-ax3000sm') { throw 'BAD_MODEL' }; $peerMac = Boot-Candidate $true }
+        'stock_boot' { if ($env:SSHUB_MODEL -notin @('iptime-ax3000sm','iptime-ax3000q')) { throw 'BAD_MODEL' }; $peerMac = Boot-Candidate $true }
         'stock_handoff' {
-            if ($env:SSHUB_MODEL -ne 'iptime-ax3000sm') { throw 'BAD_MODEL' }
+            if ($env:SSHUB_MODEL -notin @('iptime-ax3000sm','iptime-ax3000q')) { throw 'BAD_MODEL' }
             # Keep only the exact existing recovery transaction. No network write,
             # no peer requirement while the new firmware is starting.
             Pending-Adapter | Out-Null
         }
         'stock_pending' {
-            if ($env:SSHUB_MODEL -ne 'iptime-ax3000sm') { throw 'BAD_MODEL' }
+            if ($env:SSHUB_MODEL -notin @('iptime-ax3000sm','iptime-ax3000q')) { throw 'BAD_MODEL' }
             $peerMac = Probe
             if ($peerMac) { $bootSource = $ip }
         }
         'failsafe_apply' {
-            if ($env:SSHUB_MODEL -ne 'iptime-ax3000sm') { throw 'BAD_MODEL' }
+            if ($env:SSHUB_MODEL -notin @('iptime-ax3000sm','iptime-ax3000q')) { throw 'BAD_MODEL' }
             $ip = '192.168.1.100'; $peerIp = '192.168.1.1'; Apply
         }
         { $_ -in @('failsafe_probe','failsafe_verify') } {
-            if ($env:SSHUB_MODEL -ne 'iptime-ax3000sm') { throw 'BAD_MODEL' }
+            if ($env:SSHUB_MODEL -notin @('iptime-ax3000sm','iptime-ax3000q')) { throw 'BAD_MODEL' }
             $ip = '192.168.1.100'; $peerIp = '192.168.1.1'; $peerMac = Probe
             if ($peerMac) { $bootSource = $ip }
         }

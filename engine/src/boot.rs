@@ -137,7 +137,24 @@ fn peer_identity(body:&[u8], model:&str, build_id:&str, expected:Mac, peer:Mac)-
     IdentityProbe{allocation:if info.schema==6 && identity=="match" && matches!(&info.storage,Storage::Persistent) && overlay_metadata=="matches" {info.allocation}else{None},observation:IdentityObservation{identity,storage:if identity=="match"{info.storage.code()}else{"unknown"}},overlay_metadata:if identity=="match"{overlay_metadata}else{"unknown"},diagnostic:if info.schema==6{"boot_http_schema6"}else{"boot_http_schema5"},actual_build_id:Some(info.build_id)}
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum QRestore { Compact(Mac), Expanded(Mac) }
+pub enum QRestore { Compact(Mac), Expanded(Mac), Automatic(Mac) }
+// Compiled from the trusted offline build output. Never populated by IPC.
+pub fn q_pin()->Option<(&'static str,&'static str,&'static str)> {
+    parse_q_pin(include_str!("q6.pin"))
+}
+fn parse_q_pin(line:&str)->Option<(&str,&str,&str)>{
+    let mut parts=line.split_whitespace();
+    let (id,f,u)=(parts.next()?,parts.next()?,parts.next()?);
+    if matches!(id,"20261222T135926Z-252b729f6060"|"20261222T084748Z-252b729f6060") || parts.next().is_some() || id.len()!=29 || !id.ends_with("-252b729f6060") ||
+        !id.bytes().enumerate().take(16).all(|(i,c)|match i {8=>c==b'T',15=>c==b'Z',_=>c.is_ascii_digit()}) ||
+        f==u || ![f,u].iter().all(|s|s.len()==64 && s.bytes().all(|v|v.is_ascii_hexdigit())) {return None;}
+    Some((id,f,u))
+}
+pub fn q_pair(f:&crate::firmware::FirmwareInfo,u:&crate::firmware::FirmwareInfo)->bool{
+    f.device_code==crate::devices::Q && u.device_code==f.device_code && u.build_id==f.build_id &&
+    ((f.build_id=="20261222T135926Z-252b729f6060" && u.sha256=="463564362540d81276c8186ab6c956f4c4479bce5f83ac88deb1df8ff3f84e09") ||
+      q_pin()==Some((&f.build_id,&f.sha256,&u.sha256)))
+}
 fn q_restore_identity(body:&[u8],peer:Mac)->Option<QRestore>{
     if body.len()>MAX_IDENTITY {return None;}
     let info:PeerIdentity=serde_json::from_slice(body).ok()?;
@@ -145,11 +162,13 @@ fn q_restore_identity(body:&[u8],peer:Mac)->Option<QRestore>{
     let r5=match info.build_id.as_str(){
         "20261222T084748Z-252b729f6060"=>false,
         "20261222T135926Z-252b729f6060"=>true,
+        id if q_pin().is_some_and(|p|p.0==id)=>true,
         _=>return None,
     };
     let a=peer_identity(body,crate::devices::Q,&info.build_id,boot,peer).allocation?;
     match (a.overlay_lebs,a.available_lebs,a.overlay_total_kib){
         (265,502,28440)=>Some(QRestore::Compact(boot)),
+        (767,0,65536..=95108) if q_pin().is_some_and(|p|p.0==info.build_id)=>Some(QRestore::Automatic(boot)),
         (767,0,65536..=95108) if r5=>Some(QRestore::Expanded(boot)),
         _=>None,
     }
@@ -181,6 +200,9 @@ fn q_restore_requires_trial_layout_and_peer(){
     let check=|s:&str|q_restore_identity(s.as_bytes(),lan);
     assert_eq!(check(&r5),Some(QRestore::Compact(boot)));
     assert_eq!(check(&expanded),Some(QRestore::Expanded(boot)));
+    if let Some((build,_,_))=q_pin(){
+        assert_eq!(check(&expanded.replace("20261222T135926Z-252b729f6060",build)),Some(QRestore::Automatic(boot)));
+    }
     for (a,b) in [("135926","084748"),("135926","135927"),("767","766"),("87000","28440"),("matches","stale"),("lebs\":0","lebs\":1")] {
         assert_eq!(check(&expanded.replace(a,b)),None);
     }
@@ -250,11 +272,13 @@ const MAX_RECOVERY_KEY: u64 = 512;
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RecoveryKey { schema: u32, model: String, public_key: String }
-fn recovery_key_response(body: &[u8]) -> Option<String> {
+#[cfg(test)]
+fn recovery_key_response(body:&[u8])->Option<String>{key_response(body,"iptime-ax3000sm")}
+fn key_response(body: &[u8],model:&str) -> Option<String> {
     if body.len() as u64 > MAX_RECOVERY_KEY { return None; }
     let key: RecoveryKey = serde_json::from_slice(body).ok()?;
     let pin = &key.public_key;
-    if key.schema != 1 || key.model != "iptime-ax3000sm" || pin.len()!=68 ||
+    if key.schema != 1 || key.model != model || pin.len()!=68 ||
         !pin.starts_with("AAAAC3NzaC1lZDI1NTE5AAAAI") ||
         !pin.bytes().all(|b| b.is_ascii_alphanumeric() || b==b'+' || b==b'/') { return None; }
     Some(key.public_key)
@@ -287,6 +311,15 @@ pub fn recovery_key(source: Ipv4Addr) -> Result<String, RecoveryKeyError> {
     recovery_key_http(&client, RECOVERY_KEY_URL)
 }
 fn recovery_key_http(client: &Client, url: &str) -> Result<String, RecoveryKeyError> {
+    key_http(client,url,"iptime-ax3000sm")
+}
+pub fn q_key(source:Ipv4Addr)->Result<String,RecoveryKeyError>{
+    if source!=Ipv4Addr::new(192,168,1,100){return Err(RecoveryKeyError::Source);}
+    let client=Client::builder().no_proxy().redirect(Policy::none()).local_address(std::net::IpAddr::V4(source))
+        .timeout(Duration::from_secs(4)).build().map_err(|_|RecoveryKeyError::Transport)?;
+    key_http(&client,"http://192.168.1.1/cgi-bin/q-link",crate::devices::Q)
+}
+fn key_http(client:&Client,url:&str,model:&str)->Result<String,RecoveryKeyError>{
     let response = client.get(url).query(&[("schema", "1")])
         .header("Accept-Encoding", "identity").header("Cache-Control", "no-cache").send().map_err(|_| RecoveryKeyError::Transport)?;
     recovery_key_status(response.status())?;
@@ -296,7 +329,7 @@ fn recovery_key_http(client: &Client, url: &str) -> Result<String, RecoveryKeyEr
         response.content_length().is_some_and(|n|n>MAX_RECOVERY_KEY) { return Err(RecoveryKeyError::Invalid); }
     let mut body=Vec::new();
     response.take(MAX_RECOVERY_KEY+1).read_to_end(&mut body).map_err(|_| RecoveryKeyError::Transport)?;
-    recovery_key_response(&body).ok_or(RecoveryKeyError::Invalid)
+    key_response(&body,model).ok_or(RecoveryKeyError::Invalid)
 }
 
 #[cfg(test)]
@@ -502,4 +535,17 @@ mod tests {
         assert!(!shell(&vec![b'x'; MAX_HTML+1]));
         assert!(!shell(&[255]));
     }
+}
+
+#[test]
+fn q6_pin_and_key_are_model_bound(){
+    let pin=format!("20261223T010203Z-252b729f6060 {} {}", "1".repeat(64),"b".repeat(64));
+    assert!(parse_q_pin(&pin).is_some());
+    for bad in [pin.replace('b',"x"),pin.replace("010203Z","01020;Z"),format!("{pin} extra"),
+        pin.replace("20261223T010203Z","20261222T135926Z"),pin.replace(&"b".repeat(64),&"1".repeat(64))] {
+        assert!(parse_q_pin(&bad).is_none());
+    }
+    let payload=serde_json::json!({"schema":1,"model":"iptime-ax3000q","publicKey":format!("{:A<68}","AAAAC3NzaC1lZDI1NTE5AAAAI")}).to_string();
+    assert!(key_response(payload.as_bytes(),crate::devices::Q).is_some());
+    assert!(recovery_key_response(payload.as_bytes()).is_none());
 }

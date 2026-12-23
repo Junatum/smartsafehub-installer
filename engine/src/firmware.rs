@@ -118,7 +118,7 @@ fn sysupgrade_filename(code: &str, filename: &str) -> bool {
         (filename == suffix || filename.strip_suffix(suffix).is_some_and(|p| p.ends_with('-')))
 }
 fn verify_kind(raw: &[u8], code: &str, timestamp: u64, kind: &str) -> Result<Manifest, Error> {
-    let device = crate::devices::find(code).ok_or(Error::Unsupported)?;
+    let device = if code==crate::devices::Q { &crate::devices::Q_DEVICE } else {crate::devices::find(code).ok_or(Error::Unsupported)?};
     if raw.len() > MAX_MANIFEST { return Err(Error::TooLarge); }
     let m: Manifest = serde_json::from_slice(raw).map_err(|_| Error::Format)?;
     if m.schema != 1 || m.region != INSTALL_REGION || m.device_code != code || m.profile != device.profile || m.channel != "stable" || m.image_kind != kind || !safe_segment(&m.build_id, 128) || !valid_version(&m.version) || !safe_segment(&m.filename, 200) || !(if kind == "factory" { device.accepts_filename(&m.filename) && !m.filename.contains("sysupgrade") } else { sysupgrade_filename(code, &m.filename) }) || m.filename.contains("initramfs") || m.sha256.len() != 64 || !m.sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) { return Err(Error::Policy); }
@@ -193,14 +193,18 @@ pub fn local_companion(factory: &FirmwareInfo, filename: &str, bytes: Vec<u8>, s
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PairManifest { schema: u32, factory: Manifest, sysupgrade: Manifest }
-fn prepare_pair_with(mut fetch: impl FnMut(Fetch,usize)->Result<Vec<u8>,Error>, mut clock:impl FnMut()->Result<u64,Error>) -> Result<(VerifiedFirmware,Companion),Error> {
-    let raw=fetch(Fetch::ResolvePair(LOCAL_FACTORY_MODEL.into()),MAX_MANIFEST)?;
+#[cfg(test)]
+fn prepare_pair_with(fetch:impl FnMut(Fetch,usize)->Result<Vec<u8>,Error>, clock:impl FnMut()->Result<u64,Error>)->Result<(VerifiedFirmware,Companion),Error>{
+    pair_for(LOCAL_FACTORY_MODEL,fetch,clock)
+}
+fn pair_for(code:&str,mut fetch: impl FnMut(Fetch,usize)->Result<Vec<u8>,Error>, mut clock:impl FnMut()->Result<u64,Error>) -> Result<(VerifiedFirmware,Companion),Error> {
+    let raw=fetch(Fetch::ResolvePair(code.into()),MAX_MANIFEST)?;
     if raw.len()>MAX_MANIFEST {return Err(Error::TooLarge);}
     let pair:PairManifest=serde_json::from_slice(&raw).map_err(|_|Error::Format)?;
     if pair.schema!=1 {return Err(Error::Policy);}
     let t=clock()?;
-    let f=verify_kind(&serde_json::to_vec(&pair.factory).map_err(|_|Error::Format)?,LOCAL_FACTORY_MODEL,t,"factory")?;
-    let s=verify_kind(&serde_json::to_vec(&pair.sysupgrade).map_err(|_|Error::Format)?,LOCAL_FACTORY_MODEL,t,"sysupgrade")?;
+    let f=verify_kind(&serde_json::to_vec(&pair.factory).map_err(|_|Error::Format)?,code,t,"factory")?;
+    let s=verify_kind(&serde_json::to_vec(&pair.sysupgrade).map_err(|_|Error::Format)?,code,t,"sysupgrade")?;
     if f.build_id!=s.build_id || f.version!=s.version || f.sha256==s.sha256 {return Err(Error::Policy);}
     let fb=fetch(Fetch::Download(download_url(&f)?),f.size_bytes)?;
     let sb=fetch(Fetch::Download(download_url(&s)?),s.size_bytes)?;
@@ -211,11 +215,12 @@ fn prepare_pair_with(mut fetch: impl FnMut(Fetch,usize)->Result<Vec<u8>,Error>, 
     let companion=VerifiedFirmware{manifest:s,bytes:sb};
     Ok((factory,Companion{info:companion.info(),factory_sha256:pair.factory.sha256,bytes:companion.bytes}))
 }
-pub fn prepare_pair() -> Result<(VerifiedFirmware,Companion),Error> {
+pub fn prepare_pair(code:&str) -> Result<(VerifiedFirmware,Companion),Error> {
+    if !crate::devices::local_model(code){return Err(Error::Unsupported);}
     let client=Client::builder().https_only(true).redirect(Policy::none()).no_proxy()
         .connect_timeout(Duration::from_secs(10)).timeout(Duration::from_secs(180))
         .user_agent(concat!("SmartSafeHub-Installer/",env!("CARGO_PKG_VERSION"))).build().map_err(|_|Error::Transport)?;
-    prepare_pair_with(|request,limit|get(&client,request,limit),now)
+    pair_for(code,|request,limit|get(&client,request,limit),now)
 }
 
 #[cfg(test)]

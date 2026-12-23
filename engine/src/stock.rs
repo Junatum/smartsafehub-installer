@@ -24,7 +24,7 @@ pub fn prepare(code:&str,bytes:&[u8],confirmed:bool,extension:&str)->Result<Loca
         match (extension,bytes.len(),sha256.as_str()) {
             (".bin",21954616,"515c23602c0938402622bdeda9d0e7fd0e168f2794d0cdb8a182870e38974ed2")=>"15.36.6",
             (".bin",22128696,"4f93537805317f68b13c738f9816a5039a564fa7c33009c1a2de11a0752ac374")=>"16.01.8",
-            _=>return Err("AX3000Q 시험용 16.01.8 또는 15.36.6 원본 .bin과 일치하지 않습니다.".into()),
+            _=>return Err("AX3000Q 16.01.8 또는 15.36.6 원본 .bin과 일치하지 않습니다.".into()),
         }
     } else {""};
     let info=FirmwareInfo{device_code:code.into(),version:version.into(),build_id:String::new(),filename:format!("local-firmware{extension}"),size_bytes:bytes.len(),expires_at:now()?.saturating_add(TTL),sha256};

@@ -373,6 +373,8 @@ $Error.Clear()
     Assert ($script:writes -eq 1 -and (Test-Path $journal)) 'failed check preserves journal'
     Restore; Assert ($script:writes -eq 2 -and !(Test-Path $journal)) 'restore after OEM persistence check'
     # The .1 boot check is a distinct transaction after the .0 journal is closed.
+    foreach ($model in @("iptime-ax3000sm","iptime-ax3000q")) {
+    $env:SSHUB_MODEL=$model
     foreach ($initial in @('dhcp','fixed')) {
         Reset-Case; $script:mode=$initial; Apply; Restore
         $script:ip='192.168.1.100'; $script:peerIp='192.168.1.1'; Apply; $script:probeRoute=$true
@@ -382,6 +384,7 @@ $Error.Clear()
         $script:ip='192.168.0.100'; $script:peerIp='192.168.0.1'
         Assert-Throws {Pending-Adapter} 'CONFIG_CHANGED'
         Restore; Assert ($script:mode -eq $initial -and !$script:alias -and $script:writes -eq 4 -and !(Test-Path $journal)) 'restore original configuration after boot check'
+    }
     }
     Write-Output 'Windows network mocked transaction and discovery tests passed.'
 } catch {

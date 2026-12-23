@@ -113,6 +113,12 @@ fn transient_failsafe_route(e:&str)->bool {
 /// 192.168.0.100 bootloader transaction. Never mix their probes or journals.
 pub struct FailsafeSession<'a> { request: &'a Request, pub source: std::net::Ipv4Addr, pub peer_mac: String }
 impl FailsafeSession<'_> {
+    // A preinit interface can have a different MAC. Rebind only within the same
+    // network journal. The caller also verifies the ROM, boot MAC and one-shot token.
+    pub fn q_reconnect(&self)->Result<FailsafeSession<'_>,String>{
+        let (source,peer_mac)=failsafe_target(self.request,"failsafe_probe")?;
+        Ok(FailsafeSession{request:self.request,source,peer_mac})
+    }
     pub fn address_mode(&self)->&'static str{
         #[cfg(target_os="macos")]
         {crate::unix_network::address_mode(self.request)}
@@ -297,7 +303,7 @@ impl RecoverySession<'_> {
         #[cfg(target_os="macos")]
         if installer_engine::devices::local_model(&self.request.model) {backend("boot_prepare",Some(self.request))?;return Ok(true);}
         #[cfg(target_os="windows")]
-        if self.request.model==crate::oem_recovery::MODEL {
+        if crate::stock_model(&self.request.model) {
             // Finish the .0 transaction before opening a separate, journaled .1
             // transaction. Never stack two journals or assume DHCP has renewed.
             self.restore()?;
@@ -315,7 +321,7 @@ impl RecoverySession<'_> {
             s.pending=false;return checked_boot_route(&s);
         }
         #[cfg(target_os="windows")]
-        if self.request.model==crate::oem_recovery::MODEL && backend("status",None).map_err(|_|"boot_route_error")?.pending {
+        if crate::stock_model(&self.request.model) && backend("status",None).map_err(|_|"boot_route_error")?.pending {
             let mut s=backend("failsafe_verify",Some(self.request)).map_err(|_|"boot_route_error")?;
             // Exact .1 journal and physical adapter validated by the backend.
             if !s.pending {return Err("boot_route_pending");}

@@ -87,3 +87,9 @@ test('Q native consent, pinned recheck and one-shot guard precede apply',()=>{
  assert.match(fw,/verified\.recheck\(s\)\?;[\s\S]*if !consent\(\)[\s\S]*verified\.recheck\(s\)\?;[\s\S]*entry\.attempted=true;[\s\S]*verified\.apply\(s,size\)\?[\s\S]*s\.restore\(\)\?;[\s\S]*entry\.receipt=Some/);
  assert.match(read('src-tauri/src/oem_recovery.rs'),/QStep::Apply\(_\)\|QStep::Recheck.*StrictHostKeyChecking=yes/);
 });
+test('Q6 storage checks reject an unpaired build and accept the exact paired ROM',unix,t=>{
+ const q6='20261223T000000Z-252b729f6060',f=fixture(t);
+ assert.notEqual(f.run('q_check expanded',q6).status,0);
+ assert.equal(f.run('q6_id='+q6+'; q_check expanded',q6).status,0);
+ assert.equal(f.writes(),'');
+});

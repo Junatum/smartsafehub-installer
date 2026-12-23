@@ -185,10 +185,17 @@ fn observe_return(session:&FailsafeSession,pin:&str,armed_at:Instant,progress:&i
 fn execute(cmd: Command, password: Option<&Password>, timeout: Duration) -> Result<Reply,String> {
     execute_inner(cmd,password,timeout,false)
 }
-fn execute_inner(mut cmd: Command, password: Option<&Password>, timeout: Duration, inspect:bool) -> Result<Reply,String> {
+fn execute_inner(cmd: Command, password: Option<&Password>, timeout: Duration, inspect:bool) -> Result<Reply,String> {
+    execute_data(cmd,password,timeout,inspect,None)
+}
+fn execute_data(mut cmd:Command,password:Option<&Password>,timeout:Duration,inspect:bool,data:Option<Vec<u8>>)->Result<Reply,String>{
     let mut ask = password.map(|p|Askpass::new(p,&mut cmd)).transpose()?;
     #[cfg(target_os="windows")] { use std::os::windows::process::CommandExt; cmd.creation_flags(0x08000000); }
-    let mut child=cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|_| error("OpenSSH 실행 실패"))?;
+    let mut child=cmd.stdin(if data.is_some(){Stdio::piped()}else{Stdio::null()}).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|_| error("OpenSSH 실행 실패"))?;
+    let writer=if let Some(bytes)=data {
+        let mut stdin=child.stdin.take().ok_or("전송 채널 없음")?;
+        Some(std::thread::spawn(move||stdin.write_all(&bytes)))
+    }else{None};
     let out=child.stdout.take().ok_or("SSH 출력 채널 없음")?;
     let err=child.stderr.take().ok_or("SSH 오류 채널 없음")?;
     let reader=|mut pipe: Box<dyn Read+Send>| std::thread::spawn(move || { let mut bytes=Vec::new(); (&mut pipe).take(LIMIT+1).read_to_end(&mut bytes).map(|_|bytes) });
@@ -218,6 +225,7 @@ fn execute_inner(mut cmd: Command, password: Option<&Password>, timeout: Duratio
             Err(_)=>{let _=child.kill();let _=child.wait();return Err(error("SSH 작업 시간 초과 또는 종료 실패"));}
         }
     };
+    if let Some(task)=writer {task.join().map_err(|_|error("전송 중단"))?.map_err(|_|error("파일 전송 중단"))?;}
     let out=output.join().map_err(|_| error("SSH 출력 읽기 실패"))?.map_err(|_| error("SSH 출력 읽기 실패"))?;
     let err=errors.join().map_err(|_| error("SSH 오류 읽기 실패"))?.map_err(|_| error("SSH 오류 읽기 실패"))?;
     if out.len()>LIMIT as usize || err.len()>(if inspect {INSPECT_TRACE_LIMIT} else {LIMIT}) as usize { return Err(error("SSH 응답 크기 초과")); }
@@ -225,6 +233,9 @@ fn execute_inner(mut cmd: Command, password: Option<&Password>, timeout: Duratio
     Ok(Reply{status,out,err})
 }
 fn ssh(dir: &WorkDir, command: &str, password: Option<&Password>) -> Result<Reply,String> {
+    ssh_payload(dir,command,password,None)
+}
+fn ssh_payload(dir:&WorkDir,command:&str,password:Option<&Password>,data:Option<Vec<u8>>)->Result<Reply,String>{
     let mut cmd=dir.command("ssh")?;
     cmd.current_dir(dir.path()).env_remove(ASK_ADDR).env_remove(ASK_TOKEN).env_remove("SSH_ASKPASS").env_remove("SSH_ASKPASS_REQUIRE").env("LC_ALL","C")
         .args(["-F","none","-T","-b","192.168.1.100","-o","StrictHostKeyChecking=yes","-o","HostKeyAlgorithms=ssh-ed25519","-o","GlobalKnownHostsFile=none","-o","UserKnownHostsFile=./known_hosts","-o","CheckHostIP=no","-o","UpdateHostKeys=no","-o","IdentitiesOnly=yes","-o","IdentityAgent=none","-o","ClearAllForwardings=yes","-o","PermitLocalCommand=no","-o","ProxyCommand=none","-o","ControlMaster=no","-o","ConnectTimeout=5","-o","ConnectionAttempts=1","-o","NumberOfPasswordPrompts=1","-o","KbdInteractiveAuthentication=no"]);
@@ -234,6 +245,7 @@ fn ssh(dir: &WorkDir, command: &str, password: Option<&Password>) -> Result<Repl
     if inspect {cmd.arg("-v");}
     cmd.args([TARGET,command]);
     let timeout=if inspect {INSPECT_TIMEOUT} else if command.starts_with("prepare ") {Duration::from_secs(90)} else {COMMAND_TIMEOUT};
+    if data.is_some(){return execute_data(cmd,password,Duration::from_secs(120),false,data);}
     execute_inner(cmd,password,timeout,inspect)
 }
 fn wait_peer(session: &FailsafeSession, deadline: Instant) -> Result<(),String> {
@@ -482,4 +494,58 @@ fn run_mode(session: &FailsafeSession, password: &Password, progress: impl Fn(&'
         assert_eq!(random_hex().unwrap().len(),32);
         assert!(Password::new("bad\npassword".into()).is_err());
     }
+}
+
+// The original Q6 ROM rejected compact ubi0_2 before acquiring its lock.
+// For this exact offline pair only, run the fixed controller in the authenticated
+// SSH command. Stdin remains binary firmware. No script is installed on the router.
+fn q_upgrade_command(pin:(&str,&str,&str),length:usize)->String{
+    let (build,_,digest)=pin;
+    let args=format!("upgrade {build} {digest} {length}");
+    if pin!=("20261223T025138Z-252b729f6060",
+        "24ab76dc52f109163ed05c52a7194e9cea868c8a1d3101d574b97f10a5ff6180",
+        "c41be64603e64db345c7c83231f239f916124ef2c4a7ea144457ddcf618eb377"){
+        return format!("/rom/usr/libexec/q-control {args}");
+    }
+    const GUARD:&str=r#"set -eu
+rom_hash="$(sha256sum /rom/usr/libexec/q-control)"
+[ "${rom_hash%% *}" = 23ea8e7da362c33c872f7fbc46cd00348c9b5301dd8282513d7034b99bca604c ] || exit 1"#;
+    let controller=include_str!("../../scripts/ax3000q/q-control").replace("\r\n","\n");
+    format!("{GUARD}\nset -- {args}\n{controller}")
+}
+
+// Only the authenticated Q ROM controller can request a one-shot reboot.
+// No arbitrary command, filename or payload can originate in the renderer.
+pub fn q_request(s:&FailsafeSession,password:&Password,boot:&str,lan:&str,
+    image:Option<Vec<u8>>,before_send:impl FnOnce()->Result<(),String>)->Result<String,String>{
+    use installer_engine::boot::{parse_mac,probe_peer_identity,q_key,q_pin};
+    let pin=q_pin().ok_or("자동 전환을 지원하는 Q6 빌드가 필요합니다.")?;
+    let (build,_,digest)=pin;
+    let expected=parse_mac(boot).ok_or("부트 주소 오류")?;
+    let peer=parse_mac(lan).ok_or("LAN 주소 오류")?;
+    let verify=||->Result<(),String>{
+        s.verify()?;
+        if parse_mac(&s.peer_mac)!=Some(peer){return Err("LAN 대상 변경".into());}
+        let identity=probe_peer_identity(s.source,installer_engine::devices::Q,build,expected,peer);
+        let a=identity.allocation.ok_or("Q6 기기 정보 불일치")?;
+        if if image.is_some(){(a.overlay_lebs,a.available_lebs,a.overlay_total_kib)!=(265,502,28440)}
+            else{(a.overlay_lebs,a.available_lebs)!=(767,0)} {return Err("저장공간 변경".into());}
+        s.verify()
+    };
+    verify()?;
+    let key=q_key(s.source).map_err(|_|"Q6 보안 연결을 확인하지 못했습니다. LAN1과 관리자 비밀번호 설정을 확인하세요. 요청을 전송하지 않았습니다.")?;
+    if !valid_key(&key){return Err("호스트 키 오류".into());}
+    let dir=WorkDir::new()?;
+    fs::write(dir.path().join("known_hosts"),format!("192.168.1.1 ssh-ed25519 {key}\n")).map_err(|_|"호스트 확인 준비 실패")?;
+    let id=random_hex()?;
+    let (command,expected_reply)=match &image {
+        Some(bytes)=>(q_upgrade_command(pin,bytes.len()),format!("Q_SCHEDULED {digest}\n")),
+        None=>(format!("/rom/usr/libexec/q-control arm {build} {id}"),format!("Q_ARMED {id}\n")),
+    };
+    verify()?;
+    before_send()?;
+    let unknown="[Q_UNKNOWN] 요청 결과를 확인할 수 없습니다. 전원을 유지하고 재시도 없이 부팅 상태를 확인하세요.";
+    let reply=ssh_payload(&dir,&command,Some(password),image).map_err(|_|unknown)?;
+    if !reply.exact(&expected_reply){return Err(unknown.into());}
+    Ok(id)
 }

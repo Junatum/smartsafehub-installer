@@ -70,7 +70,7 @@ pub struct QSession {
 
 const Q_CHECK:&str=include_str!("recovery/q-check.sh");
 const Q_WRITE:&str=include_str!("recovery/q-prepare.sh");
-enum QStep<'a> { Compact, Expanded, Recheck, Apply(&'a str) }
+enum QStep<'a> { Compact, Expanded, Automatic(&'a str), Recheck, Apply(&'a str) }
 
 impl QSession {
     pub fn inspect(s:&crate::network::FailsafeSession,expected:Option<&str>)->Result<Self,String>{
@@ -82,6 +82,13 @@ impl QSession {
         if expected.is_some_and(|v|v!=boot){return Err("점검한 공유기와 다른 기기입니다.".into());}
         s.verify()?;
         Ok(Self{dir,peer:s.peer_mac.clone(),boot})
+    }
+    pub fn auto_check(s:&crate::network::FailsafeSession,expected:&str,id:&str)->Result<Self,String>{
+        let dir=crate::ssh_client::Workspace::new()?;
+        let out=run_fixed(&dir,s.source,None,Some(QStep::Automatic(id)))?;
+        if out!=format!("{expected}\n").as_bytes(){return Err(unknown());}
+        s.verify()?;
+        Ok(Self{dir,peer:s.peer_mac.clone(),boot:expected.into()})
     }
     pub fn recheck(&self,s:&crate::network::FailsafeSession)->Result<(),String>{
         if !self.peer.eq_ignore_ascii_case(&s.peer_mac){return Err("Failsafe 연결 대상 변경".into());}
@@ -103,6 +110,8 @@ fn run_fixed(dir:&crate::ssh_client::Workspace,source:Ipv4Addr,minimum:Option<u3
     if octets[..3] != [192,168,1] || !(2..=254).contains(&octets[3]) { return Err("Failsafe용 PC 주소를 확인하세요.".into()); }
     let strict=if matches!(&q,Some(QStep::Apply(_)|QStep::Recheck)){"StrictHostKeyChecking=yes"}else{"StrictHostKeyChecking=accept-new"};
     let argument=match &q {
+        Some(QStep::Automatic(id)) if id.len()==32 && id.bytes().all(|b|b.is_ascii_hexdigit())=>id.to_string(),
+        Some(QStep::Automatic(_))=>return Err(unknown()),
         Some(QStep::Apply(mac)) if valid_mac(mac)=>mac.to_string(),
         Some(QStep::Apply(_))=>return Err(unknown()),
         _=>minimum.map(|n|n.to_string()).unwrap_or_default(),
@@ -111,6 +120,7 @@ fn run_fixed(dir:&crate::ssh_client::Workspace,source:Ipv4Addr,minimum:Option<u3
     let write_q=matches!(&q,Some(QStep::Apply(_)));
     let (script,entry):(&'static str,&'static [u8])=match q {
         None=>(SCRIPT,entry),
+        Some(QStep::Automatic(_))=>(Q_CHECK,b"\nq_check expanded && [ \"$build\" = \"$q6_id\" ] && [ \"$(cat /tmp/q-session)\" = \"$1\" ] && echo \"$boot\"\n"),
         Some(QStep::Compact)=>(Q_CHECK,b"\nq_check compact && echo \"$boot\"\n"),
         Some(QStep::Expanded|QStep::Recheck)=>(Q_CHECK,b"\nq_check expanded && echo \"$boot\"\n"),
         Some(QStep::Apply(_))=>(Q_CHECK,b"\nq_prepare \"$1\"\n"),
@@ -137,6 +147,9 @@ fn run_fixed(dir:&crate::ssh_client::Workspace,source:Ipv4Addr,minimum:Option<u3
     let err=std::thread::spawn(move || {let mut bytes=Vec::new(); stderr.take(MAX_REPLY+1).read_to_end(&mut bytes).map(|_|bytes)});
     let mut input=child.stdin.take().ok_or_else(unknown)?;
     let writer=std::thread::spawn(move || {
+        if script==Q_CHECK {
+            if let Some((id,_,_))=installer_engine::boot::q_pin(){writeln!(input,"q6_id={id}")?;}
+        }
         input.write_all(script.as_bytes())?;
         if write_q { input.write_all(Q_WRITE.as_bytes())?; }
         input.write_all(entry)

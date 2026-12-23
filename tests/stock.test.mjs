@@ -95,12 +95,12 @@ test('native selection invalidates stale images on cancel and validates the actu
 
 test('public AX3000SM restoration uses supported feature wording while preserving safety notices',()=>{
  const ui=read('src/main.tsx'),legal=read('src/legal.ts');
- assert.match(ui,/AX3000SM의 제조사 펌웨어 복원을 지원합니다\. 제조사 펌웨어를 직접 준비해 주세요\. 잘못된 파일을 전송하면 공유기가 고장날 수 있습니다\./);
+ assert.match(ui,/AX3000SM과 AX3000Q.*?의 제조사 펌웨어 복원을 지원합니다\. 제조사 펌웨어를 직접 준비해 주세요\. 잘못된 파일을 전송하면 공유기가 고장날 수 있습니다\./);
  assert.match(ui,/stock\?\(d\.code==='iptime-ax3000sm'\?'제조사 펌웨어 복원 지원'/);
  assert.match(ui,/기존 설정·앱·사용자 데이터가 영구 삭제됩니다\. 진행 전에 반드시 백업하세요\./);
  assert.match(ui,/제조사 펌웨어 저장공간 준비 완료<\/strong>/);
  assert.match(ui,/설정 유지 확인은 필수입니다\./);
- assert.match(legal,/제조사 펌웨어 복원은 현재 AX3000SM만 지원하며 성공을 보장하지 않습니다/);
+ assert.match(legal,/제조사 펌웨어 복원은 AX3000SM과 지원 환경의 AX3000Q에서 제공하며 성공을 보장하지 않습니다/);
  assert.doesNotMatch(ui+legal,/복원 시험 기능|복원 시험용|여분의 AX3000SM으로 시험|제조사 펌웨어 저장공간 준비 완료 \(시험 기능\)/);
  assert.match(ui,/시험용 Factory 설치입니다\. 여분의 공유기에서만 사용하세요\./);
  assert.match(ui,/파일 형식만으로 호환성을 판단할 수 없습니다/);

@@ -45,7 +45,8 @@ async function prepare(out) {
     // Only the digest-pinned upstream archive reaches tar. No user-supplied paths or ZIPs.
     const tar=process.platform==='win32'?join(process.env.SystemRoot,'System32','tar.exe'):'/usr/bin/tar';
     const verified=join(scratch,'verified.zip');writeFileSync(verified,bytes,{flag:'wx'});
-    execFileSync(tar,['-xf',verified,'-C',scratch],{stdio:'inherit',timeout:30000});
+    if(process.platform==='linux') execFileSync('/usr/bin/unzip',['-q',verified,'-d',scratch],{stdio:'inherit',timeout:30000});
+    else execFileSync(tar,['-xf',verified,'-C',scratch],{stdio:'inherit',timeout:30000});
     const root=join(scratch,'OpenSSH-Win64');
     if (!lstatSync(root).isDirectory() || lstatSync(root).isSymbolicLink()) throw new Error('Invalid OpenSSH archive layout');
     const files=selectFiles(readdirSync(root));

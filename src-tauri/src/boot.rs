@@ -47,10 +47,38 @@ pub fn settle(stage: &'static str, progress: impl Fn(&'static str, u64)) {
 fn remember(request: &Request, mac: &str, report: &Report, local_factory: bool) {
     if let Ok(mut c)=CONTEXT.lock() { *c=Some(Context{request:request.clone(),mac:mac.into(),report:report.clone(),local_factory,generation:GENERATION.fetch_add(1,Ordering::Relaxed)}); }
 }
+fn initial_report(request:&Request,mac:&str,info:&installer_engine::firmware::FirmwareInfo)->Report {
+    Report { expected_version:info.version.clone(), expected_build_id:info.build_id.clone(), actual_build_id:None, expected_model:request.model.clone(), expected_sha256:info.sha256.clone(), peer_mac:mac.into(), recovery_mac:mac.into(), network_restored:false, observation:"restore_failed", identity:"unavailable",storage:"unknown", detail:String::new(), route_check:"boot_route_not_checked", identity_check:"boot_http_not_checked", allocation:None, overlay_metadata:"unknown", shell_check:"boot_shell_not_checked" }
+}
+
+// Read-only reacquisition on an isolated LAN. Never create an OEM receipt.
+pub fn resume_q(request:&Request,info:&installer_engine::firmware::FirmwareInfo,
+    route:&mut dyn FnMut()->Result<network::BootRoute,&'static str>)->Result<Report,String>{
+    let first=route().map_err(|_|"DHCP와 LAN1 직결 상태를 확인하세요.")?;
+    let boot::QRestore::Compact(addr)=boot::probe_q_restore(first.source,first.peer)? else{
+        return Err("이미 확장된 저장공간입니다. 추가 설치를 진행하지 않습니다.".into());
+    };
+    let mac=boot::format_mac(addr);
+    let mut report=initial_report(request,&mac,info);
+    let mut previous=None;
+    let mut pinned_route=||route().and_then(|r|if r==first{Ok(r)}else{Err("boot_route_changed")});
+    for attempt in 0..2 {
+        if attempt==1 {std::thread::sleep(Duration::from_secs(1));}
+        let sample=observe_ax(&request.model,&info.build_id,&mac,&mut pinned_route,boot::probe_peer_identity,boot::probe);
+        if apply_sample(&mut report,sample,&mut previous){break;}
+    }
+    report.network_restored=true;
+    if !compact_q(&report) || report.actual_build_id.as_deref()!=Some(info.build_id.as_str()) || pinned_route()!=Ok(first){
+        return Err("선택한 빌드와 공유기 정보, LAN1 연결 또는 저장공간이 일치하지 않습니다.".into());
+    }
+    remember(request,&mac,&report,true);
+    Ok(report)
+}
+
 pub fn complete(session: &RecoverySession<'_>, request: &Request, mac: &str,
     info: &installer_engine::firmware::FirmwareInfo, local_factory: bool,
     progress: impl Fn(&'static str, u64)) -> Report {
-    let mut report = Report { expected_version:info.version.clone(), expected_build_id:info.build_id.clone(), actual_build_id:None, expected_model:request.model.clone(), expected_sha256:info.sha256.clone(), peer_mac:mac.into(), recovery_mac:mac.into(), network_restored:false, observation:"restore_failed", identity:"unavailable",storage:"unknown", detail:String::new(), route_check:"boot_route_not_checked", identity_check:"boot_http_not_checked", allocation:None, overlay_metadata:"unknown", shell_check:"boot_shell_not_checked" };
+    let mut report=initial_report(request,mac,info);
     // The last ACK is not a flash-complete signal. No close, restore or new transfer
     // may occur during this conservative settling interval (network lock is held).
     settle("settling", &progress);
@@ -229,8 +257,23 @@ pub fn recheck() -> Result<Report,String> {
     Ok(report)
 }
 
+pub fn same_q_request(request:&Request,report:&Report)->bool {
+    CONTEXT.lock().is_ok_and(|c|c.as_ref().is_some_and(|ctx|ctx.request==*request &&
+        ctx.report.expected_sha256==report.expected_sha256 && ctx.report.peer_mac==report.peer_mac))
+}
+fn compact_q(report:&Report)->bool {
+    report.expected_model==installer_engine::devices::Q &&
+        report.network_restored && matches!(report.observation,"shell_ready"|"identity_ready") &&
+        report.identity=="match" && report.storage=="persistent" && report.overlay_metadata=="matches" &&
+        report.allocation.is_some_and(|a|(a.overlay_lebs,a.available_lebs,a.overlay_total_kib)==(265,502,28440))
+}
+
 pub fn stage_two_report(optimization_approved:bool)->Result<Report,String>{
     let report=recheck()?;
+    if optimization_approved && compact_q(&report) &&
+        (report.expected_build_id=="20261222T135926Z-252b729f6060" || boot::q_pin().is_some_and(|p|p.0==report.expected_build_id)) {
+        return Ok(report);
+    }
     if report.expected_model!="iptime-ax3000sm" || !report.network_restored || !matches!(report.observation,"shell_ready"|"identity_ready") || report.identity!="match" || (report.storage!="factory_pending" && !(optimization_approved && report.storage=="persistent" && report.overlay_metadata=="matches" && report.allocation.is_some_and(|a|a.optimization_available()))) {
         return Err("동일 AX3000SM의 추가 설치 또는 저장공간 최적화 조건을 확인하지 못했습니다. 자동 설치하지 않습니다.".into());
     }

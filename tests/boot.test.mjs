@@ -55,7 +55,7 @@ test('웹 확인은 고정된 두 경로만 사용하고 재확인은 펌웨어�
 test('자동 웹 확인 실패 후 재확인 안내와 최종 WAN 연결 안내가 표시된다',()=>{
  const ui=read('src/main.tsx');
  assert.match(ui,/invoke<BootReport>\('boot_recheck'\)/);
- assert.match(ui,/net\?\.pending!==false\|\|transferState!=='acked'/);
+ assert.match(ui,/net\?\.pending!==false\|\|\(transferState!=='acked'&&transferState!=='resumed'\)/);
  assert.match(ui,/웹사이트 다시 확인/);
  const finish=ui.slice(ui.indexOf('{state.step===5&&'),ui.indexOf('</main>'));
  assert.match(finish,/WAN\(인터넷\) 포트/);assert.match(finish,/LAN 포트에 그대로/);

@@ -5,7 +5,7 @@ use tauri::Manager;
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all="snake_case")]
 enum Code {
-    QCheckCompact,QCheckExpanded,QCheckFailed,FirmwareStart,FirmwareReady,FirmwareFailed,AdapterFound,AdapterMissing,AdapterFailed,
+    QAutoStart,QAutoReady,QAutoFailed,QDhcpRequired,#[serde(rename="q_before_767_free_0")] QBefore767Free0,#[serde(rename="q_after_265_free_502")] QAfter265Free502,QUpgradeStart,QUpgradeScheduled,QUpgradeVerified,QUpgradeFailed,QOutcomeUnknown,QCheckCompact,QCheckExpanded,QCheckFailed,FirmwareStart,FirmwareReady,FirmwareFailed,AdapterFound,AdapterMissing,AdapterFailed,
     NetworkApply,NetworkApplied,NetworkFailed,WinFirewallReady,WinFirewallClean,WinFirewallPrepareFailed,WinFirewallCleanupFailed,WinNetworkAdmin,WinNetworkPending,WinNetworkBaseline,WinNetworkBaselineInterfaceCount,WinNetworkBaselineDhcpMode,WinNetworkBaselineSavedAddress,WinNetworkBaselineSavedRoute,WinNetworkBaselineActiveAddress,WinNetworkBaselineActiveRoute,WinNetworkBaselineStaticIncomplete,WinNetworkBaselineStaticAddress,WinNetworkBaselineStaticRoute,WinNetworkAddressInUse,WinNetworkSubnetConflict,WinNetworkAdapter,WinNetworkSnapshotInterface,WinNetworkSnapshotAddress,WinNetworkSnapshotRoute,WinNetworkSnapshotDns,WinNetworkNetsh,WinNetworkAlias,WinNetworkVerify,WinNetworkPersistent,WinNetworkConfigChanged,WinNetworkOther,WinNetworkRollback,WinNetworkStart,WinNetworkExit,WinNetworkResponse,RestoreStart,Restored,RestoreFailed,
     ResetIdle,ResetWaitOff,ResetWaitOn,ResetBuffer,ResetCountdown,ResetDone,ResetTimeout,ResetLedConfirmed,
     ProbeStart,ProbeFound,ProbeNoResponse,ProbeFailed,TransferStart,TransferAcked,TransferFailed,
@@ -100,7 +100,7 @@ fn save_to_download_dir(dir:&Path, report:Report, timestamp:u128)->Result<String
         }
     }
     #[test] fn transfer_categories_are_serializable_without_raw_details(){
-        for code in ["recovery_revalidate_start","transfer_io_start","transfer_not_started","recovery_revalidate_failed","transfer_prepare_failed","transfer_io_failed","transfer_outcome_unknown","authorization_cancelled","authorization_failed","authorization_unknown","network_command_failed","arp_refresh_failed"] {
+        for code in ["q_auto_start","q_auto_ready","q_auto_failed","q_dhcp_required","q_before_767_free_0","q_after_265_free_502","q_upgrade_start","q_upgrade_scheduled","q_upgrade_verified","q_upgrade_failed","q_outcome_unknown","recovery_revalidate_start","transfer_io_start","transfer_not_started","recovery_revalidate_failed","transfer_prepare_failed","transfer_io_failed","transfer_outcome_unknown","authorization_cancelled","authorization_failed","authorization_unknown","network_command_failed","arp_refresh_failed"] {
             let report:Report=serde_json::from_value(serde_json::json!({"mode":"install","model":"iptime-ax3000sm","events":[{"code":code,"elapsedMs":1}]})).unwrap();
             assert!(report.valid());
             assert_eq!(serde_json::to_value(report).unwrap()["events"][0]["code"].as_str(),Some(code));

@@ -1,4 +1,4 @@
-export type Device = {code:string; model:string; profile:string; recoveryVerified:boolean; transferSupported?:boolean};
+export type Device = {qBuild?:string|null;code:string; model:string; profile:string; recoveryVerified:boolean; transferSupported?:boolean};
 export type Adapter = {index:number; name:string; description:string; status:string; mac:string; guid:string};
 export const demoDevices: Device[] = [
   {code:'iptime-ax3000sm',model:'ipTIME AX3000SM',profile:'iptime_ax3000sm',recoveryVerified:false},
@@ -8,7 +8,8 @@ export const demoDevices: Device[] = [
 // Add a model only after its installation workflow has been validated for release.
 const PUBLIC_DEVICE_CODES: ReadonlySet<string> = new Set(['iptime-ax3000sm']);
 export function publicDevices(devices: readonly Device[]): Device[] {
-  return devices.filter(d=>PUBLIC_DEVICE_CODES.has(d.code));
+  return devices.filter(d=>PUBLIC_DEVICE_CODES.has(d.code)||
+    (d.code===Q_MODEL&&d.profile==='iptime_ax3000q'&&d.transferSupported===true));
 }
 export const Q_MODEL = 'iptime-ax3000q';
 export function requiresIdentity(code:string):boolean {
@@ -124,7 +125,7 @@ export function canCloseCompleted(s:Wizard,a:ActionState):boolean {
   return s.step===5 && !a.demo && canSwitchMode(a);
 }
 export function canOpenRouterWebsite(s:Wizard, report:BootReport|null, net:NetworkStatus|null, a:ActionState, transferState:string):boolean {
-  return canSwitchMode(a) && !a.demo && (s.step===4 || s.step===5) && transferState==='acked' && !!report && report.expectedModel===s.device && net?.pending===false;
+  return canSwitchMode(a) && !a.demo && (s.step===4 || s.step===5) && (transferState==='acked'||transferState==='resumed') && !!report && report.expectedModel===s.device && net?.pending===false;
 }
 export function canPrepareFirmware(s:Wizard,a:ActionState,preparing:boolean):boolean {
   return s.step===1 && canSwitchMode(a) && !a.demo && s.consent && !!s.device && !preparing;
@@ -155,12 +156,25 @@ export function stockFileExtension(name:string):string|null {
   // ASCII case-insensitive suffix only; no trimming or MIME fallback.
   return STOCK_EXTENSIONS.find(ext=>ext===suffix.toLowerCase()&&/^\.[A-Za-z]+$/.test(suffix))??null;
 }
+export function qExpanded(report:BootReport):boolean{
+  const a=report.allocation;
+  return report.expectedModel===Q_MODEL && storageReady(report) && report.overlayMetadata==='matches' &&
+    !!a && a.overlay_lebs===767 && a.available_lebs===0 && Number.isInteger(a.overlay_total_kib) &&
+    a.overlay_total_kib>=65536 && a.overlay_total_kib<=95108;
+}
 export function storageOptimizationAvailable(report:BootReport|null):boolean {
   const a=report?.allocation;
+  if(report?.expectedModel===Q_MODEL)return storageReady(report)&&report.overlayMetadata==='matches'&&
+    a?.overlay_lebs===265&&a.available_lebs===502&&a.overlay_total_kib===28440;
   return !!report&&report.expectedModel==='iptime-ax3000sm'&&report.identity==='match'&&bootVerified(report)&&report.storage==='persistent'&&report.overlayMetadata==='matches'&&!!a&&Number.isInteger(a.overlay_lebs)&&a.overlay_lebs>0&&a.overlay_lebs<=880&&Number.isInteger(a.available_lebs)&&a.available_lebs>=64&&a.available_lebs<=880-a.overlay_lebs&&Number.isInteger(a.overlay_total_kib)&&a.overlay_total_kib>0&&a.overlay_total_kib<=a.overlay_lebs*124;
 }
 export function canPrepareSysupgrade(report:BootReport|null, net:NetworkStatus|null):boolean {
-  return !!report && report.expectedModel==='iptime-ax3000sm' && report.networkRestored && net?.pending===false && bootVerified(report) && report.identity==='match' && (report.storage==='factory_pending'||storageOptimizationAvailable(report));
+  return !!report && (report.expectedModel==='iptime-ax3000sm'||(report.expectedModel===Q_MODEL&&storageOptimizationAvailable(report))) && report.networkRestored && net?.pending===false && bootVerified(report) && report.identity==='match' && (report.storage==='factory_pending'||storageOptimizationAvailable(report));
+}
+// The local pair shares an expiry. Factory bytes are consumed before stage two.
+export function qUpgradeReady(report:BootReport|null,net:NetworkStatus|null,pin:string|null|undefined,expires:number,now:number):boolean {
+  return !!pin && report?.expectedModel===Q_MODEL && report.expectedBuildId===pin && report.actualBuildId===pin &&
+    canPrepareSysupgrade(report,net) && Number.isSafeInteger(expires) && Number.isSafeInteger(now) && expires-now>=150;
 }
 export type LocalFactoryMetadata = {buildId:string; sha256:string; sysupgradeSha256:string};
 export function canSelectLocalManifest(s:Wizard,a:ActionState,preparing:boolean):boolean {

@@ -272,3 +272,8 @@ input:disabled, select:disabled { background: var(--disabled); color: var(--disa
   .legal-prep-columns { margin-block: 6px; }
   .legal-prep-action { gap: 8px; }
 }
+
+.q-action { display:grid; gap:12px; min-width:0 }
+.q-submit { display:flex; flex-wrap:wrap; align-items:end; gap:12px }
+.q-submit label { display:grid; flex:1 1 240px; gap:6px; min-width:0 }
+.q-submit input { min-height:44px; width:100%; min-width:0; box-sizing:border-box }

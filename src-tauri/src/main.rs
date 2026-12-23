@@ -18,10 +18,10 @@ use tauri::Emitter;
 use serde::Serialize;
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct DeviceDto { transfer_supported: bool, code: &'static str, model: &'static str, profile: &'static str, recovery_verified: bool }
+struct DeviceDto { q_build:Option<&'static str>, transfer_supported: bool, code: &'static str, model: &'static str, profile: &'static str, recovery_verified: bool }
 #[tauri::command]
 fn list_devices() -> Vec<DeviceDto> {
-    installer_engine::devices::DEVICES.iter().chain(std::iter::once(&installer_engine::devices::Q_DEVICE).filter(|d| q_lab(d.code))).map(|d| DeviceDto { transfer_supported: transfer_enabled(d.code), code:d.code, model:d.model, profile:d.profile, recovery_verified:d.recovery_verified }).collect()
+    installer_engine::devices::DEVICES.iter().chain(std::iter::once(&installer_engine::devices::Q_DEVICE).filter(|d| q_lab(d.code))).map(|d| DeviceDto { q_build:installer_engine::boot::q_pin().map(|p|p.0), transfer_supported: transfer_enabled(d.code), code:d.code, model:d.model, profile:d.profile, recovery_verified:d.recovery_verified }).collect()
 }
 #[tauri::command]
 async fn list_adapters() -> Result<Vec<platform::Adapter>, String> {
@@ -153,7 +153,7 @@ async fn stock_prepare_recovery(window:tauri::WebviewWindow, request: network::R
         use tauri_plugin_dialog::{DialogExt,MessageDialogButtons,MessageDialogKind};
         return tauri::async_runtime::spawn_blocking(move || network::with_failsafe(&request,|s|{
             firmware::reclaim_q(&request,s,||window.dialog()
-                .message("AX3000Q 시험 복원입니다. 기존 설정과 앱을 영구 삭제하고 767 LEB 데이터 볼륨을 빈 265 LEB로 다시 만듭니다. 실패 시 복구 장비가 필요할 수 있습니다. 백업 및 복구 수단을 준비했습니까?")
+                .message("AX3000Q 제조사 복원입니다. 기존 설정과 앱을 영구 삭제하고 767 LEB 데이터 볼륨을 빈 265 LEB로 다시 만듭니다. 실패 시 복구 장비가 필요할 수 있습니다. 백업 및 복구 수단을 준비했습니까?")
                 .title("AX3000Q · 되돌릴 수 없는 삭제")
                 .kind(MessageDialogKind::Warning).buttons(MessageDialogButtons::OkCancelCustom("데이터 영구 삭제".into(),"취소".into()))
                 .parent(&window).blocking_show())
@@ -167,13 +167,49 @@ fn firmware_clear() -> Result<(), String> { boot::clear()?; firmware::clear() }
 fn stock_model(code:&str)->bool { code==oem_recovery::MODEL || q_lab(code) }
 
 #[tauri::command]
-async fn stock_prepare_q(request:network::Request,confirmed:bool)->Result<Option<oem_recovery::Prepared>,String>{
-    if !confirmed || !q_lab(&request.model) || !request.valid(){return Err("AX3000Q 시험 환경과 동의를 확인하세요.".into());}
+async fn stock_prepare_q(request:network::Request,confirmed:bool)->Result<(Option<oem_recovery::Prepared>,bool),String>{
+    if !confirmed || !q_lab(&request.model) || !request.valid(){return Err("AX3000Q 지원 환경과 동의를 확인하세요.".into());}
+    #[cfg(target_os="macos")]
+    if crate::unix_network::address_mode(&request)=="manual"{
+        return Err("[Q_DHCP] Mac 유선 IPv4를 DHCP 사용으로 변경한 뒤 읽기 전용 점검을 다시 실행하세요.".into());
+    }
     tauri::async_runtime::spawn_blocking(move || network::with_boot_route(&request,|route|firmware::prepare_q(&request,route)))
         .await.map_err(|_|"읽기 전용 점검 중단".to_string())??
 }
+#[tauri::command]
+async fn q_resume(request:network::Request,confirmed:bool)->Result<boot::Report,String>{
+    if !confirmed || !q_lab(&request.model) || !request.valid(){return Err("AX3000Q LAN1 직결을 확인하세요.".into());}
+    #[cfg(target_os="macos")]
+    if crate::unix_network::address_mode(&request)=="manual"{
+        return Err("Mac 유선 IPv4를 DHCP 사용으로 변경하세요.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || network::with_boot_route(&request,|route|firmware::resume_q(&request,route)))
+        .await.map_err(|_|"2단계 점검 중단".to_string())??
+}
+#[tauri::command]
+async fn q_action(window:tauri::WebviewWindow,request:network::Request,password:String,isolated:bool,upgrade:bool)->Result<(),String>{
+    use tauri_plugin_dialog::{DialogExt,MessageDialogButtons,MessageDialogKind};
+    let secret=recovery_pilot::Password::new(password)?;
+    if !q_lab(&request.model)||!isolated||!request.valid(){return Err("AX3000Q LAN1 직결을 확인하세요.".into());}
+    tauri::async_runtime::spawn_blocking(move||{
+        let (label,message)=if upgrade {
+            ("Sysupgrade 설치","검증된 같은 빌드의 추가 펌웨어를 설치합니다. 설정 보존을 요청하지만 데이터가 사라질 수 있습니다. 백업과 전원 연결을 확인하세요.")
+        }else{
+            ("Failsafe로 재부팅","WAN과 다른 LAN을 분리하고 PC와 LAN1만 연결하세요. 다음 부팅에서만 Failsafe를 요청합니다. 격리된 연결에서만 사용하세요. 데이터는 삭제하지 않습니다.")
+        };
+        if !window.dialog().message(message).title("AX3000Q").kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom(label.into(),"취소".into())).parent(&window).blocking_show(){
+            return Err("사용자가 취소했습니다.".into());
+        }
+        let report=if upgrade{Some(boot::stage_two_report(true)?)}else{None};
+        network::with_failsafe(&request,|s|match report.as_ref(){
+            Some(report)=>firmware::q_upgrade(&request,s,&secret,report),
+            None=>firmware::q_auto(&request,s,&secret),
+        })
+    }).await.map_err(|_|"[Q_UNKNOWN] 응답 중단. 전원을 유지하고 상태를 확인하세요.".to_string())?
+}
 fn q_lab(code: &str) -> bool {
-    cfg!(all(target_os="macos", debug_assertions)) && code == installer_engine::devices::Q
+    cfg!(any(target_os="macos", target_os="windows")) && code == installer_engine::devices::Q
 }
 fn transfer_enabled(code: &str) -> bool {
     if code == installer_engine::devices::Q { return q_lab(code); }
@@ -219,7 +255,7 @@ impl TransferFailure {
 }
 #[tauri::command]
 async fn recovery_transfer(app: tauri::AppHandle, request: network::Request, expected_mac: String, confirmed: bool, restore_stock: Option<bool>, stock_direct_boot: Option<bool>, local_factory: Option<bool>) -> Result<boot::Report,TransferFailure> {
-    if q_lab(&request.model) && local_factory!=Some(true) && restore_stock!=Some(true) {return Err(TransferFailure::new("지원되지 않는 기기 또는 환경이거나 설치 확인이 필요합니다.".into(),TransferPhase::Preparing)); }
+
     if !confirmed || !transfer_enabled(&request.model) || (restore_stock==Some(true) && local_factory==Some(true)) { return Err(TransferFailure::new("지원되지 않는 기기 또는 환경이거나 설치 확인이 필요합니다.".into(),TransferPhase::Preparing)); }
     tauri::async_runtime::spawn_blocking(move || {
         let mut phase=TransferPhase::Revalidating;
@@ -380,7 +416,7 @@ fn main() {
     let _instance = network::instance_lock().expect("Another installer is running or the recovery directory is inaccessible");
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, stock_boot_open, boot_recheck, sysupgrade_export, diagnostics_save, local_factory_prepare, local_manifest_prepare, recovery_pilot_test, stock_prepare_auto, openssh_notices, recovery_link, stock_prepare_q, close_installer])
+        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, stock_boot_open, boot_recheck, sysupgrade_export, diagnostics_save, local_factory_prepare, local_manifest_prepare, recovery_pilot_test, stock_prepare_auto, openssh_notices, recovery_link, stock_prepare_q, q_resume, q_action, close_installer])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]

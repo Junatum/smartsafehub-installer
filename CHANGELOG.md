@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.33
+
+### 추가
+- Request a single AX3000Q Failsafe boot without WPS on a paired Q6 image. Keep data deletion and OEM transfer under separate confirmations.
+- Offer an authenticated second installation step for the paired Sysupgrade image and check the expanded allocation after reboot.
+
+### 개선
+- Offer AX3000Q on macOS and Windows, check Mac DHCP settings and record fixed allocation milestones. Retain WPS entry for r5.
+
+### 테스트
+- Exercise one-shot boot requests, image validation, mismatched volumes and rollback. Physical Q6 and Windows tests remain pending.
+
 ## 1.0.32
 
 ### 개선

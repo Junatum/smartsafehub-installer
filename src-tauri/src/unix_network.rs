@@ -670,6 +670,10 @@ pub fn backend(op:&str,req:Option<&Request>)->Result<Status,String>{
         "apply"|"failsafe_apply"=>{
             let failsafe=op=="failsafe_apply";
             if failsafe && !crate::stock_model(&r.model){return Err(err("지원하지 않는 복원 모델"));}
+            #[cfg(target_os="macos")]
+            if r.model==installer_engine::devices::Q && !plain_dhcp(&mac_service_info(&n.name)?.1) {
+                return Err(err("[Q_DHCP] Mac 시스템 설정 → 네트워크 → USB LAN → 세부사항 → TCP/IP에서 DHCP 사용을 선택하고 추가 IP와 DHCP 클라이언트 ID를 지우세요."));
+            }
             let (local,remote)=if failsafe {(FAILSAFE_LOCAL,BOOT)} else {(LOCAL,REMOTE)};
             if s.pending{return Err(err("이전 복구 기록을 먼저 복원하세요."));}preflight_for(&all,&n.name,local)?;
             #[cfg(target_os="macos")]
