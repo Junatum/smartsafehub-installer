@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.32
+
+### 개선
+- Show the supplied AX3000Q product photo and recognize the pinned r5 test build in macOS development sessions.
+
+### 추가
+- Guide WPS entry with a UDP hint and a temporary LAN address. Check Failsafe without writing flash.
+- Require an isolated, verified r5 session and separate native consent before reclaiming space for OEM recovery.
+
+### 테스트
+- Test supported layouts, mismatched identities, mounted data, failures and single-use preparation. Expanded recovery still requires hardware validation.
+
 ## 1.0.31
 
 ### 추가

@@ -14,8 +14,13 @@ Use `npm run tauri -- dev` in the repository. The developer button is hidden in 
 ### Separate AX3000Q OEM trial
 
 On a spare macOS debug setup select manufacturer restore and AX3000Q. The native picker accepts only the two reference .bin files (16.01.8 and 15.36.6). Matching bytes do not prove authenticity or recovery compatibility.
-Start with SmartSafeHub running on LAN1, WAN unplugged, Wi-Fi and VPN off, and DHCP on the Mac. The read-only check requires build `20261222T084748Z-252b729f6060`, schema 6, persistent matching metadata, a matching LAN peer and 265 overlay LEBs with 28440 KiB total and 502 free LEBs. No Failsafe or volume changes occur during preparation.
-Stop after the check without independent recovery equipment. With a recovery plan, consent to temporary addressing, follow the RESET and LED prompts, and confirm transfer separately. Switching adapter or bootloader MAC invalidates the attempt. Do not retry an ambiguous write. Verify the OEM model and version, factory reset, save a test SSID and verify it survives reboot before marking completion. Restore the Mac network.
+Use LAN1 only. Disconnect WAN, Wi-Fi and VPN. Start the Mac on ordinary DHCP without a manually added 192.168.1.100 alias. The WPS connection-only trial accepts compact r3 or r5 in Failsafe. It never issues a transfer receipt. This also supports testing r3 after reinstall when the ROM CGI reports invalid storage for data ID 0. Select the isolated connection and listen before powering on. A UDP 4919 hint can trigger one optional read-only check after about seven seconds. Use the LED and manual check when broadcasts are missing. Temporary addressing is journaled and restored after inspection.
+
+Normal boot preflight checks the actual LAN peer, persistent storage, matching metadata and schema 6. The compact path requires 265 data LEBs, 502 free LEBs and 28440 KiB total on r3 `20261222T084748Z-252b729f6060` or r5 `20261222T135926Z-252b729f6060`. It never reclaims space.
+
+Only r5 with 767 data LEBs and zero free LEBs can enter the expanded lab path. Stop after read-only inspection without a current backup and independent recovery equipment. This path is unverified on hardware. The first isolated SSH connection uses temporary trust on first use. Later checks and preparation require that exact SSH host key, adapter, peer and bootloader MAC. Both mount namespaces must show a read-only squashfs root without mounted data. Verify the kernel/rootfs/data layout (IDs 0/1/2 and 36/52/767 LEBs), ROM CGI digest and U-Boot identity. The desktop confirmation permanently deletes only rootfs_data and creates an empty 265 LEB volume at ID 2. A read-only check alone cannot authorize this. On uncertain results keep power and LAN1 connected, stop and investigate. Never automatically repeat a write or reboot.
+
+Require a verified 502 free LEBs before the separate RESET sequence. Verify the LED, bootloader peer and transfer consent. After the transfer, manually verify version, reset, save a test SSID, reboot, confirm persistence and restore the Mac network. No automatic reboot into Failsafe is implemented for Q.
 
 ## AX3000SM
 

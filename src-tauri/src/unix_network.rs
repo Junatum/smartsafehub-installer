@@ -259,7 +259,7 @@ fn journal()->Result<Option<Journal>,String>{
     let p=journal_path()?;
     match fs::symlink_metadata(&p) {Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(None),Ok(m) if m.is_file()&&m.len()<65536=>{},_=>return Err(err("복구 기록 형식 오류"))}
     let j:Journal=serde_json::from_slice(&fs::read(p).map_err(|_|err("복구 기록 읽기 오류"))?).map_err(|_|err("복구 기록 형식 오류"))?;
-    if !matches!(j.schema,1|2)||!j.request.valid()||!safe_name(&j.name)||(j.failsafe&&j.request.model!=crate::oem_recovery::MODEL)||j.original.iter().any(|a|!original_safe_for(a,cfg!(target_os="macos"),j.local())){return Err(err("복구 기록 검증 실패"));}
+    if !matches!(j.schema,1|2)||!j.request.valid()||!safe_name(&j.name)||(j.failsafe&&!crate::stock_model(&j.request.model))||j.original.iter().any(|a|!original_safe_for(a,cfg!(target_os="macos"),j.local())){return Err(err("복구 기록 검증 실패"));}
     if (j.dhcp.is_some()||j.boot_alias||j.stock_access) && (j.schema!=2||!cfg!(target_os="macos")||!installer_engine::devices::local_model(&j.request.model)||j.stock_access&&(j.failsafe||!crate::stock_model(&j.request.model))||j.boot_alias&&(j.failsafe||j.original.iter().any(|a|a.ip==FAILSAFE_LOCAL))){return Err(err("확장 복구 기록 검증 실패"));} Ok(Some(j))
 }
 fn save(j:&Journal)->Result<(),String>{
@@ -669,7 +669,7 @@ pub fn backend(op:&str,req:Option<&Request>)->Result<Status,String>{
         },
         "apply"|"failsafe_apply"=>{
             let failsafe=op=="failsafe_apply";
-            if failsafe && r.model!=crate::oem_recovery::MODEL{return Err(err("지원하지 않는 복원 모델"));}
+            if failsafe && !crate::stock_model(&r.model){return Err(err("지원하지 않는 복원 모델"));}
             let (local,remote)=if failsafe {(FAILSAFE_LOCAL,BOOT)} else {(LOCAL,REMOTE)};
             if s.pending{return Err(err("이전 복구 기록을 먼저 복원하세요."));}preflight_for(&all,&n.name,local)?;
             #[cfg(target_os="macos")]

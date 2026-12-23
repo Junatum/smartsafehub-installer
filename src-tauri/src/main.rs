@@ -108,6 +108,10 @@ async fn stock_prepare(window: tauri::WebviewWindow, code: String, confirmed: bo
 }
 #[tauri::command]
 async fn stock_verify_failsafe(request: network::Request, isolated: bool) -> Result<(),String> {
+    if isolated && q_lab(&request.model) {
+        return tauri::async_runtime::spawn_blocking(move || network::with_failsafe(&request,|s|firmware::inspect_q(&request,s)))
+            .await.map_err(|_|"Failsafe 점검 중단".to_string())?;
+    }
     if !isolated || request.model!=oem_recovery::MODEL || !transfer_enabled(&request.model) {return Err("AX3000SM과 LAN1 직결을 확인하세요.".into());}
     tauri::async_runtime::spawn_blocking(move || network::with_failsafe(&request,|session| {
         oem_recovery::verify_failsafe(session.source)?;
@@ -144,7 +148,17 @@ async fn failsafe_window_hint(isolated: bool) -> Result<bool,String> {
     tauri::async_runtime::spawn_blocking(failsafe_hint::wait).await.map_err(|_|"부팅 신호 감지가 중단되었습니다.".to_string())?
 }
 #[tauri::command]
-async fn stock_prepare_recovery(request: network::Request, confirmed: bool) -> Result<oem_recovery::Prepared,String> {
+async fn stock_prepare_recovery(window:tauri::WebviewWindow, request: network::Request, confirmed: bool) -> Result<oem_recovery::Prepared,String> {
+    if confirmed && q_lab(&request.model) {
+        use tauri_plugin_dialog::{DialogExt,MessageDialogButtons,MessageDialogKind};
+        return tauri::async_runtime::spawn_blocking(move || network::with_failsafe(&request,|s|{
+            firmware::reclaim_q(&request,s,||window.dialog()
+                .message("AX3000Q 시험 복원입니다. 기존 설정과 앱을 영구 삭제하고 767 LEB 데이터 볼륨을 빈 265 LEB로 다시 만듭니다. 실패 시 복구 장비가 필요할 수 있습니다. 백업 및 복구 수단을 준비했습니까?")
+                .title("AX3000Q · 되돌릴 수 없는 삭제")
+                .kind(MessageDialogKind::Warning).buttons(MessageDialogButtons::OkCancelCustom("데이터 영구 삭제".into(),"취소".into()))
+                .parent(&window).blocking_show())
+        })).await.map_err(|_|"삭제 결과 불명. 전원 유지, 재시도 금지".to_string())?;
+    }
     if !confirmed || request.model!=oem_recovery::MODEL || !transfer_enabled(&request.model) {return Err("AX3000SM과 데이터 삭제 동의를 확인하세요.".into());}
     tauri::async_runtime::spawn_blocking(move || network::with_failsafe(&request,|session|firmware::prepare_stock_recovery(&request,session))).await.map_err(|_|"복원 준비 작업 결과를 확인하지 못했습니다. 전원을 유지하고 상태를 점검하세요.".to_string())?
 }
@@ -153,7 +167,7 @@ fn firmware_clear() -> Result<(), String> { boot::clear()?; firmware::clear() }
 fn stock_model(code:&str)->bool { code==oem_recovery::MODEL || q_lab(code) }
 
 #[tauri::command]
-async fn stock_prepare_q(request:network::Request,confirmed:bool)->Result<oem_recovery::Prepared,String>{
+async fn stock_prepare_q(request:network::Request,confirmed:bool)->Result<Option<oem_recovery::Prepared>,String>{
     if !confirmed || !q_lab(&request.model) || !request.valid(){return Err("AX3000Q 시험 환경과 동의를 확인하세요.".into());}
     tauri::async_runtime::spawn_blocking(move || network::with_boot_route(&request,|route|firmware::prepare_q(&request,route)))
         .await.map_err(|_|"읽기 전용 점검 중단".to_string())??

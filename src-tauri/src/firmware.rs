@@ -67,7 +67,12 @@ pub fn take_for_transfer(code: &str, local: bool) -> Result<InstallImage,String>
 // Separate user-selected image type, shared preparation lock. Preparing either kind
 // invalidates the other; a transfer can never consume the wrong kind.
 struct StockReceipt { request: crate::network::Request, peer_mac: String }
-struct StockCache { image: installer_engine::stock::LocalStock, receipt: Option<StockReceipt>, attempted: bool }
+struct QPending {
+    request: crate::network::Request,
+    boot_mac: String,
+    verified: Option<crate::oem_recovery::QSession>,
+}
+struct StockCache { pending_q:Option<QPending>, image: installer_engine::stock::LocalStock, receipt: Option<StockReceipt>, attempted: bool }
 static STOCK: Mutex<Option<StockCache>> = Mutex::new(None);
 /// Validate the real, selected basename, not extension metadata from the renderer.
 fn stock_extension(path:&Path)->Result<(&str,&'static str),String> {
@@ -115,7 +120,7 @@ pub fn pick_stock(code:&str,confirmed:bool,pick:impl FnOnce()->Result<Option<Pat
     let image=installer_engine::stock::prepare(code,&bytes,confirmed,extension)?;
     let mut info=image.info();
     info.filename=name.to_owned(); // Only basename metadata goes to the renderer.
-    *stock=Some(StockCache{image,receipt:None,attempted:false});
+    *stock=Some(StockCache{pending_q:None,image,receipt:None,attempted:false});
     Ok(Some(info))
 }
 //// Both local files are selected and verified before any transfer is authorized.
@@ -261,21 +266,74 @@ pub fn prepare_stock_auto(req:&crate::network::Request, session:&crate::network:
 }
 
 // Read-only Q trial. No Failsafe session, SSH, erase or volume allocation.
-pub fn prepare_q(req:&crate::network::Request,route:&mut dyn FnMut()->Result<crate::network::BootRoute,&'static str>)->Result<crate::oem_recovery::Prepared,String>{
+pub fn prepare_q(req:&crate::network::Request,route:&mut dyn FnMut()->Result<crate::network::BootRoute,&'static str>)->Result<Option<crate::oem_recovery::Prepared>,String>{
     if !crate::q_lab(&req.model) || !req.valid(){return Err("지원하지 않는 시험 환경입니다.".into());}
     let _cache=CACHE.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
     let mut stock=STOCK.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
     let entry=stock.as_mut().ok_or("제조사 펌웨어 파일을 먼저 선택하세요.")?;
     if entry.receipt.is_some() || entry.attempted {return Err("파일을 다시 선택하세요.".into());}
     entry.image.bytes_for(&req.model)?;
+    entry.pending_q=None;
     let first=route().map_err(|_|"LAN1 직결 및 192.168.1.x 주소를 확인하세요.")?;
     let mac=installer_engine::boot::probe_q_restore(first.source,first.peer)?;
     if route()!=Ok(first){return Err("유선 경로가 변경되었습니다.".into());}
     entry.image.bytes_for(&req.model)?;
-    let boot_mac=installer_engine::boot::format_mac(mac);
+    let boot_mac=match mac {
+        installer_engine::boot::QRestore::Compact(addr)=>installer_engine::boot::format_mac(addr),
+        installer_engine::boot::QRestore::Expanded(addr)=>{
+            entry.pending_q=Some(QPending{request:req.clone(),boot_mac:installer_engine::boot::format_mac(addr),verified:None});
+            return Ok(None);
+        }
+    };
     entry.attempted=true;
     entry.receipt=Some(StockReceipt{request:req.clone(),peer_mac:boot_mac.clone()});
-    Ok(crate::oem_recovery::Prepared{available_pebs:502,released_pebs:0,oem_reserved_pebs:0,boot_mac})
+    Ok(Some(crate::oem_recovery::Prepared{available_pebs:502,released_pebs:0,oem_reserved_pebs:0,boot_mac}))
+}
+
+// Compact Failsafe inspection never produces a transfer receipt. An expanded plan
+// is bound to the original HTTP peer evidence, adapter, cached image and SSH host.
+pub fn inspect_q(req:&crate::network::Request,s:&crate::network::FailsafeSession)->Result<(),String>{
+    let _cache=CACHE.try_lock().map_err(|_|"펌웨어 준비 중")?;
+    let mut stock=STOCK.try_lock().map_err(|_|"펌웨어 준비 중")?;
+    let entry=stock.as_mut().ok_or("복원 파일을 선택하세요.")?;
+    if !crate::q_lab(&req.model)||entry.attempted||entry.receipt.is_some(){return Err("점검 단계가 아닙니다.".into());}
+    entry.image.bytes_for(&req.model)?;
+    if let Some(plan)=entry.pending_q.as_mut(){
+        plan.verified=None;
+        if plan.request!=*req{return Err("어댑터가 변경되었습니다.".into());}
+        let verified=crate::oem_recovery::QSession::inspect(s,Some(&plan.boot_mac))?;
+        s.restore()?;
+        plan.verified=Some(verified);
+    }else{
+        crate::oem_recovery::QSession::inspect(s,None)?;
+        s.restore()?;
+    }
+    Ok(())
+}
+
+pub fn reclaim_q(req:&crate::network::Request,s:&crate::network::FailsafeSession,consent:impl FnOnce()->bool)->Result<crate::oem_recovery::Prepared,String>{
+    let _cache=CACHE.try_lock().map_err(|_|"펌웨어 준비 중")?;
+    let mut stock=STOCK.try_lock().map_err(|_|"펌웨어 준비 중")?;
+    let entry=stock.as_mut().ok_or("복원 파일을 선택하세요.")?;
+    if !crate::q_lab(&req.model)||entry.attempted||entry.receipt.is_some(){return Err("복원 준비 상태 오류".into());}
+    let size=entry.image.bytes_for(&req.model)?.len();
+    let plan=entry.pending_q.as_mut().filter(|p|p.request==*req).ok_or("r5 확장 구성 점검이 필요합니다.")?;
+    let verified=plan.verified.take().ok_or("Failsafe 검증이 필요합니다.")?;
+    verified.recheck(s)?;
+    if !consent(){return Err("삭제를 취소했습니다. 기존 데이터는 유지됩니다.".into());}
+    verified.recheck(s)?;
+    let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_|"PC 시간 오류")?.as_secs();
+    if entry.image.info().expires_at.saturating_sub(now)<240{return Err("남은 파일 유효 시간이 4분 미만입니다. 삭제하지 않았습니다.".into());}
+    entry.attempted=true;
+    let result=(||->Result<crate::oem_recovery::Prepared,String>{
+        let p=verified.apply(s,size)?;
+        s.verify()?;
+        s.restore()?;
+        entry.image.bytes_for(&req.model)?;
+        Ok(p)
+    })().map_err(|_|"삭제가 시작되었을 수 있습니다. 전원과 LAN1을 유지하세요. 재시도·재부팅·전송 없이 상태를 확인하세요.".to_string())?;
+    entry.receipt=Some(StockReceipt{request:req.clone(),peer_mac:result.boot_mac.clone()});
+    Ok(result)
 }
 
 fn receipt_matches(receipt:Option<&StockReceipt>, req:&crate::network::Request, peer:&str)->bool {

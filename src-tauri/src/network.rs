@@ -187,7 +187,7 @@ pub fn with_failsafe<T>(req:&Request, work:impl FnOnce(&FailsafeSession)->Result
     { with_failsafe_inner(req,work) }
 }
 fn with_failsafe_inner<T>(req:&Request, work:impl FnOnce(&FailsafeSession)->Result<T,String>)->Result<T,String> {
-    if !req.valid() || req.model!=crate::oem_recovery::MODEL {return Err("지원하지 않는 복원 모델 또는 어댑터입니다.".into());}
+    if !req.valid() || !crate::stock_model(&req.model) {return Err("지원하지 않는 복원 모델 또는 어댑터입니다.".into());}
     let _guard=OPERATION.try_lock().map_err(|_|"다른 네트워크 작업이 진행 중입니다.")?;
     if CLOSING.load(Ordering::SeqCst) {return Err("프로그램 종료 중입니다.".into());}
     #[cfg(windows)]

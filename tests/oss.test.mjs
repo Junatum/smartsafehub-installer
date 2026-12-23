@@ -30,7 +30,7 @@ test('developer preview documents distinguish licensing, official release and th
  assert.match(read('SECURITY.md'),/private vulnerability reporting/);
  assert.match(read('CONTRIBUTING.md'),/GPL-3\.0-or-later/);
  const notices=read('THIRD-PARTY-NOTICES.md');
- for(const path of ['src/assets/iptime-ax3000sm.webp','src/assets/iptime-ax3000se.webp','src/assets/iptime-a3004t.webp','src/assets/xiaomi-ax3000t.webp','src/assets/gl-mt300n-v2.webp'])assert.ok(notices.includes(path));
+ for(const path of ['src/assets/iptime-ax3000q.webp','src/assets/iptime-ax3000sm.webp','src/assets/iptime-ax3000se.webp','src/assets/iptime-a3004t.webp','src/assets/xiaomi-ax3000t.webp','src/assets/gl-mt300n-v2.webp'])assert.ok(notices.includes(path));
  assert.match(notices,/not a completed dependency or asset license audit/);
  assert.match(read('docs/PUBLIC-REPOSITORY.md'),/new public repository/);
 });
@@ -38,7 +38,7 @@ test('developer preview documents distinguish licensing, official release and th
 test('local router illustrations are distinct transparent WebPs with correct model mapping',()=>{
  const app=read('src/main.tsx');
  const assets=[];
- for(const [model,alias] of [['iptime-ax3000sm','sm'],['iptime-ax3000se','se'],['iptime-a3004t','a3004t'],['xiaomi-ax3000t','ax3000t'],['gl-mt300n-v2','mt300nv2']]){
+ for(const [model,alias] of [['iptime-ax3000q','qPhoto'],['iptime-ax3000sm','sm'],['iptime-ax3000se','se'],['iptime-a3004t','a3004t'],['xiaomi-ax3000t','ax3000t'],['gl-mt300n-v2','mt300nv2']]){
   const path=`src/assets/${model}.webp`;
   const asset=new URL('../'+path,import.meta.url);
   assert.ok(existsSync(asset),path);

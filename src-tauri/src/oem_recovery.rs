@@ -1,4 +1,4 @@
-//! AX3000SM engineering workflow. Fixed OpenWrt failsafe SSH operation only.
+//! AX3000SM and AX3000Q engineering workflow. Fixed OpenWrt failsafe SSH operation only.
 //! Physical isolation is required: the ephemeral failsafe host key is not a vendor identity.
 use std::{io::{Read, Write}, net::Ipv4Addr, process::Stdio, time::{Duration, Instant}};
 use serde::Serialize;
@@ -58,11 +58,63 @@ pub fn verify_failsafe(source: Ipv4Addr) -> Result<(),String> {
 
 // Only fixed entry points; the read-only probe never calls recovery_entry.
 fn run_ssh(source: Ipv4Addr, minimum: Option<u32>) -> Result<Vec<u8>,String> {
+    let dir=crate::ssh_client::Workspace::new()?;
+    run_fixed(&dir,source,minimum,None)
+}
+
+pub struct QSession {
+    dir:crate::ssh_client::Workspace,
+    peer:String,
+    boot:String,
+}
+
+const Q_CHECK:&str=include_str!("recovery/q-check.sh");
+const Q_WRITE:&str=include_str!("recovery/q-prepare.sh");
+enum QStep<'a> { Compact, Expanded, Recheck, Apply(&'a str) }
+
+impl QSession {
+    pub fn inspect(s:&crate::network::FailsafeSession,expected:Option<&str>)->Result<Self,String>{
+        let dir=crate::ssh_client::Workspace::new()?;
+        let step=if expected.is_some(){QStep::Expanded}else{QStep::Compact};
+        let out=run_fixed(&dir,s.source,None,Some(step)).map_err(|_|"AX3000Q Failsafe 인증에 실패했습니다. WPS 진입, LAN1 및 저장공간 구성을 확인하세요.")?;
+        let boot=std::str::from_utf8(&out).ok().and_then(|v|v.strip_suffix('\n')).filter(|v|valid_mac(v))
+            .ok_or("AX3000Q 부트로더 주소 확인 실패")?.to_owned();
+        if expected.is_some_and(|v|v!=boot){return Err("점검한 공유기와 다른 기기입니다.".into());}
+        s.verify()?;
+        Ok(Self{dir,peer:s.peer_mac.clone(),boot})
+    }
+    pub fn recheck(&self,s:&crate::network::FailsafeSession)->Result<(),String>{
+        if !self.peer.eq_ignore_ascii_case(&s.peer_mac){return Err("Failsafe 연결 대상 변경".into());}
+        s.verify()?;
+        let out=run_fixed(&self.dir,s.source,None,Some(QStep::Recheck))?;
+        if out!=format!("{}\n",self.boot).as_bytes(){return Err("Failsafe 재검증 실패".into());}
+        s.verify()
+    }
+    pub fn apply(self,s:&crate::network::FailsafeSession,size:usize)->Result<Prepared,String>{
+        let out=run_fixed(&self.dir,s.source,Some(required_pebs(size)),Some(QStep::Apply(&self.boot)))?;
+        let p=parse_oem_prepared(&out,required_pebs(size))?;
+        if p.available_pebs!=502 || p.released_pebs!=767 || p.boot_mac!=self.boot{return Err(unknown());}
+        Ok(p)
+    }
+}
+
+fn run_fixed(dir:&crate::ssh_client::Workspace,source:Ipv4Addr,minimum:Option<u32>,q:Option<QStep<'_>>)->Result<Vec<u8>,String>{
     let octets=source.octets();
     if octets[..3] != [192,168,1] || !(2..=254).contains(&octets[3]) { return Err("Failsafe용 PC 주소를 확인하세요.".into()); }
-    let dir=crate::ssh_client::Workspace::new()?;
-    let argument=minimum.map(|n|n.to_string()).unwrap_or_default();
+    let strict=if matches!(&q,Some(QStep::Apply(_)|QStep::Recheck)){"StrictHostKeyChecking=yes"}else{"StrictHostKeyChecking=accept-new"};
+    let argument=match &q {
+        Some(QStep::Apply(mac)) if valid_mac(mac)=>mac.to_string(),
+        Some(QStep::Apply(_))=>return Err(unknown()),
+        _=>minimum.map(|n|n.to_string()).unwrap_or_default(),
+    };
     let entry: &'static [u8]=if minimum.is_some() { b"\nrecovery_lock_dir=/tmp/smartsafehub-oem-recovery.lock\nrecovery_entry \"$@\"\n" } else { b"\nrecovery_verify_entry\n" };
+    let write_q=matches!(&q,Some(QStep::Apply(_)));
+    let (script,entry):(&'static str,&'static [u8])=match q {
+        None=>(SCRIPT,entry),
+        Some(QStep::Compact)=>(Q_CHECK,b"\nq_check compact && echo \"$boot\"\n"),
+        Some(QStep::Expanded|QStep::Recheck)=>(Q_CHECK,b"\nq_check expanded && echo \"$boot\"\n"),
+        Some(QStep::Apply(_))=>(Q_CHECK,b"\nq_prepare \"$1\"\n"),
+    };
     // Fixed local client binary, no user ssh config, passwords, agent, private keys,
     // forwarding, proxy, local commands, arbitrary destinations or persistent host keys.
     // OpenWrt generates a fresh host key for each failsafe boot. TOFU here is restricted
@@ -73,7 +125,7 @@ fn run_ssh(source: Ipv4Addr, minimum: Option<u32>) -> Result<Vec<u8>,String> {
         "-o","PasswordAuthentication=no","-o","KbdInteractiveAuthentication=no","-o","IdentityAgent=none",
         "-o","ClearAllForwardings=yes","-o","PermitLocalCommand=no","-o","ProxyCommand=none",
         "-o","GlobalKnownHostsFile=none","-o","UserKnownHostsFile=./known_hosts",
-        "-o","StrictHostKeyChecking=accept-new","-o","CheckHostIP=no","-o","UpdateHostKeys=no",
+        "-o",strict,"-o","CheckHostIP=no","-o","UpdateHostKeys=no",
         "-o","ConnectTimeout=5","-o","ConnectionAttempts=1","-o","ServerAliveInterval=3","-o","ServerAliveCountMax=2",
         "-o","LogLevel=ERROR","root@192.168.1.1","sh -s --", &argument]);
     #[cfg(target_os="windows")] { use std::os::windows::process::CommandExt; cmd.creation_flags(0x08000000); }
@@ -84,7 +136,11 @@ fn run_ssh(source: Ipv4Addr, minimum: Option<u32>) -> Result<Vec<u8>,String> {
     let out=std::thread::spawn(move || {let mut bytes=Vec::new(); stdout.take(MAX_REPLY+1).read_to_end(&mut bytes).map(|_|bytes)});
     let err=std::thread::spawn(move || {let mut bytes=Vec::new(); stderr.take(MAX_REPLY+1).read_to_end(&mut bytes).map(|_|bytes)});
     let mut input=child.stdin.take().ok_or_else(unknown)?;
-    let writer=std::thread::spawn(move || input.write_all(SCRIPT.as_bytes()).and_then(|_|input.write_all(entry)));
+    let writer=std::thread::spawn(move || {
+        input.write_all(script.as_bytes())?;
+        if write_q { input.write_all(Q_WRITE.as_bytes())?; }
+        input.write_all(entry)
+    });
     let deadline=if minimum.is_some() {DEADLINE} else {Duration::from_secs(20)};
     let start=Instant::now();
     let status=loop {

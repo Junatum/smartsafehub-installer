@@ -4,6 +4,7 @@ The GPL-3.0-or-later declaration applies to first-party Installer source and doc
 
 - JavaScript dependencies: see `package.json`, `package-lock.json`, and the license notices shipped with each package.
 - Rust dependencies: see the workspace Cargo manifests and `Cargo.lock`; check the license and notices of each resolved crate, including transitive and platform-specific dependencies.
+- The AX3000Q photo in `src/assets/iptime-ax3000q.webp` was supplied for this project on 2026-12-22. Confirm redistribution terms before publication.
 - Router illustrations: `src/assets/iptime-ax3000sm.webp`, `src/assets/iptime-ax3000se.webp`, `src/assets/iptime-a3004t.webp`, `src/assets/xiaomi-ax3000t.webp` and `src/assets/gl-mt300n-v2.webp` are local, unbranded, photo-based WebP illustrations for model identification. See the provenance and review notes below.
 - Project logos/icons and other artwork: verify ownership and any third-party notices before publication. Trademark use is separate from copyright; see [TRADEMARKS.md](TRADEMARKS.md).
 - Hub API responses, downloaded firmware, and upstream firmware packages are not relicensed by this repository. Their own terms apply.

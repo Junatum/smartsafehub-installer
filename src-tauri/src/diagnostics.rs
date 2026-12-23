@@ -5,7 +5,7 @@ use tauri::Manager;
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all="snake_case")]
 enum Code {
-    FirmwareStart,FirmwareReady,FirmwareFailed,AdapterFound,AdapterMissing,AdapterFailed,
+    QCheckCompact,QCheckExpanded,QCheckFailed,FirmwareStart,FirmwareReady,FirmwareFailed,AdapterFound,AdapterMissing,AdapterFailed,
     NetworkApply,NetworkApplied,NetworkFailed,WinFirewallReady,WinFirewallClean,WinFirewallPrepareFailed,WinFirewallCleanupFailed,WinNetworkAdmin,WinNetworkPending,WinNetworkBaseline,WinNetworkBaselineInterfaceCount,WinNetworkBaselineDhcpMode,WinNetworkBaselineSavedAddress,WinNetworkBaselineSavedRoute,WinNetworkBaselineActiveAddress,WinNetworkBaselineActiveRoute,WinNetworkBaselineStaticIncomplete,WinNetworkBaselineStaticAddress,WinNetworkBaselineStaticRoute,WinNetworkAddressInUse,WinNetworkSubnetConflict,WinNetworkAdapter,WinNetworkSnapshotInterface,WinNetworkSnapshotAddress,WinNetworkSnapshotRoute,WinNetworkSnapshotDns,WinNetworkNetsh,WinNetworkAlias,WinNetworkVerify,WinNetworkPersistent,WinNetworkConfigChanged,WinNetworkOther,WinNetworkRollback,WinNetworkStart,WinNetworkExit,WinNetworkResponse,RestoreStart,Restored,RestoreFailed,
     ResetIdle,ResetWaitOff,ResetWaitOn,ResetBuffer,ResetCountdown,ResetDone,ResetTimeout,ResetLedConfirmed,
     ProbeStart,ProbeFound,ProbeNoResponse,ProbeFailed,TransferStart,TransferAcked,TransferFailed,
