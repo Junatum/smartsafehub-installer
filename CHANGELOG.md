@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.0.36
+
+### 추가
+
+- Install AX3000Q from the latest Hub Stable release on Windows and macOS, like AX3000SM. New firmware releases no longer need a new Installer.
+
+### 개선
+
+- Restore manufacturer firmware from any AX3000Q release that passes the ROM and storage checks, instead of an embedded build list.
+- Keep local test installation in development sessions only, and remove the WPS connection-only test.
+- Remove the embedded Beta pairs, signed catalog additions and build registration tools. Firmware for `20261223T025138Z-252b729f6060` and earlier needs Installer 1.0.35 for the automatic second step.
+
+### 테스트
+
+- Cover Hub pair trust, exact build IDs, the ROM contract check before deletion and per-platform AX3000Q approval.
+
 ## 1.0.35
 
 ### 개선

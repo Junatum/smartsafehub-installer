@@ -4,7 +4,6 @@ import {createReadStream} from 'node:fs';
 import {lstat, readFile, writeFile} from 'node:fs/promises';
 import {basename, join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {hasStable} from './ax3000q/register.mjs';
 import {parseArgs} from 'node:util';
 
 const version=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8')).version;
@@ -22,8 +21,8 @@ export async function createManifest({directory,sourceCommit,sourceRepository='J
   if (typeof releaseNotes!=='string'||releaseNotes.length>16000) throw new Error('Invalid release notes');
   if (typeof directory!=='string'||!directory) throw new Error('Release directory required');
   if(!Array.isArray(approvedQ)||new Set(approvedQ).size!==approvedQ.length||
-    approvedQ.some(p=>!approved.includes(p))||(approvedQ.length&&!hasStable()))
-    throw new Error('AX3000Q requires a registered stable pair and matching platform approval');
+    approvedQ.some(p=>!approved.includes(p)))
+    throw new Error('AX3000Q requires a matching platform approval');
   const root=resolve(directory);
   if (basename(root)!==version || !(await lstat(root)).isDirectory()) throw new Error(`Use a real release directory named ${version}`);
   const artifacts=[];

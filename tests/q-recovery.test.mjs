@@ -10,7 +10,9 @@ const unix={skip:process.platform==='win32'};
 const check=read('src-tauri/src/recovery/q-check.sh');
 const prepare=read('src-tauri/src/recovery/q-prepare.sh');
 const mac='02-AA-BB-CC-DD-EE';
+const id='20261224T010203Z-abcdef123456';
 function fixture(t,compact=false){
+ // The Installer sends the build it read over LAN1 before this script.
  const root=mkdtempSync(join(tmpdir(),'q-restore-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
  const put=(p,v,mode=0o600)=>{const f=join(root,p);mkdirSync(dirname(f),{recursive:true});writeFileSync(f,String(v)+'\n',{mode});};
  const base='sys/class/ubi/ubi0';
@@ -37,9 +39,9 @@ function fixture(t,compact=false){
  jsonfilter(){ case "$4" in
   @.device_code) echo iptime-ax3000q;; @.channel) echo "$TEST_CHANNEL";; @.region) echo KR;;
   @.build_id) echo "$BUILD_ID";; *) return 1;; esac; }
- sha256sum(){ echo a24581ef3f1371682dc4a5001f0be308642067f30271ded69d8181efefd9c934; }
+ sha256sum(){ echo "\${ROM_HASH:-a24581ef3f1371682dc4a5001f0be308642067f30271ded69d8181efefd9c934}"; }
  `;
- const run=(cmd,build='20261222T135926Z-252b729f6060',channel='beta')=>spawnSync('sh',['-c',script+'\n'+mock+'\n'+cmd],{cwd:root,encoding:'utf8',env:{...process.env,BUILD_ID:build,TEST_CHANNEL:channel}});
+ const run=(cmd,build=id,channel='stable',expected=id)=>spawnSync('sh',['-c','expected_build='+expected+'\n'+script+'\n'+mock+'\n'+cmd],{cwd:root,encoding:'utf8',env:{...process.env,BUILD_ID:build,TEST_CHANNEL:channel}});
  return {run,put,base,mounts,writes:()=>existsSync(join(root,'writes'))?readFileSync(join(root,'writes'),'utf8'):''};
 }
 test('Q photo uses the supplied WebP on the device card',()=>{
@@ -47,12 +49,12 @@ test('Q photo uses the supplied WebP on the device card',()=>{
  assert.equal(createHash('sha256').update(img).digest('hex'),'c9ab8952a6ea2e272d6e0fbcec9cde4cb3fb3ba4f9b28d473e2ad90a5ee48108');
  assert.match(read('src/main.tsx'),/'iptime-ax3000q':qPhoto/);
 });
-test('Q inspection is read only on compact and expanded hardware',unix,t=>{
+test('Q inspection is read only and accepts only the expanded layout',unix,t=>{
  assert.doesNotMatch(check,/^\s*\/usr\/sbin\/ubi(mkvol|rmvol) /m);
  for(const compact of [true,false]){
   const f=fixture(t,compact);
-  const r=f.run('q_check '+(compact?'compact':'expanded')+' && echo "$boot"');
-  assert.equal(r.status,0,r.stderr);assert.equal(r.stdout.trim(),mac);assert.equal(f.writes(),'');
+  const r=f.run('q_check && echo "$boot"');
+  assert.equal(r.status===0,!compact,r.stderr);assert.equal(r.stdout.trim(),compact?'':mac);
   if(compact)assert.notEqual(f.run('q_prepare '+mac).status,0);
   assert.equal(f.writes(),'');
  }
@@ -60,7 +62,7 @@ test('Q inspection is read only on compact and expanded hardware',unix,t=>{
 test('Q refuses a different MAC, ROM, mounted PID 1, bad blocks or wrong volume before writing',unix,t=>{
  const f=fixture(t);
  const cmd='q_prepare '+mac;
- assert.notEqual(f.run(cmd,'20261222T084748Z-252b729f6060').status,0);
+ assert.notEqual(f.run(cmd,'20261225T010203Z-abcdef123456').status,0);
  assert.notEqual(f.run(cmd+'1').status,0);
  for(const [path,bad,ok] of [
   ['proc/1/mountinfo',f.mounts+'\n3 1 0:2 / /overlay rw - ubifs /dev/ubi0_2 rw',f.mounts],
@@ -87,17 +89,13 @@ test('Q native consent, pinned recheck and one-shot guard precede apply',()=>{
  assert.match(fw,/verified\.recheck\(s\)\?;[\s\S]*if !consent\(\)[\s\S]*verified\.recheck\(s\)\?;[\s\S]*entry\.attempted=true;[\s\S]*verified\.apply\(s,size\)\?[\s\S]*s\.restore\(\)\?;[\s\S]*entry\.receipt=Some/);
  assert.match(read('src-tauri/src/oem_recovery.rs'),/QStep::Apply\(_\)\|QStep::Recheck.*StrictHostKeyChecking=yes/);
 });
-test('Q6 storage checks reject an unpaired build and accept the exact paired ROM',unix,t=>{
- const q6='20261223T000000Z-252b729f6060',f=fixture(t);
- assert.notEqual(f.run('q_check expanded',q6).status,0);
- assert.equal(f.run('registered_build='+q6+'; q_check expanded',q6).status,0);
+test('Q Failsafe requires the build seen over LAN1 and the known ROM contract',unix,t=>{
+ const f=fixture(t);
+ for(const channel of ['stable','beta'])assert.equal(f.run('q_check',id,channel).status,0);
+ assert.notEqual(f.run('q_check',id.replace('24T','25T')).status,0);
+ assert.notEqual(f.run('q_check',id,'stable','').status,0);
+ assert.notEqual(f.run('ROM_HASH='+'0'.repeat(64)+'; q_check').status,0);
  assert.equal(f.writes(),'');
-});
-test('Q stable failsafe binds channel and registered ROM before writing',unix,t=>{
- const f=fixture(t,false), id='20261224T010203Z-abcdef123456';
- const cmd='registered_build='+id+'; q_channel=stable; q_check expanded';
- assert.equal(f.run(cmd,id,'stable').status,0);
- assert.notEqual(f.run(cmd,id,'beta').status,0);
- assert.notEqual(f.run(cmd,id.replace('24T','25T'),'stable').status,0);
- assert.equal(f.writes(),'');
+ const native=read('src-tauri/src/oem_recovery.rs').split('fn run_fixed(')[1];
+ assert.ok(native.indexOf('valid_build(build)')<native.indexOf('expected_build={build}'));
 });

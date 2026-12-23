@@ -10,7 +10,7 @@ Requires Hub 1.4.213 or later. Existing Sysupgrade requests and responses remain
 {"schema":1,"device_code":"iptime-ax3000sm","channel":"stable","purpose":"install"}
 ```
 
-Omitting `purpose` or using `upgrade` returns the existing update response. `install` permits only Stable AX3000SM/SE without login. `current_build_id` must be omitted or empty. Beta, unsupported devices and invalid requests return HTTP 400; missing public releases/Factory images or invalid metadata return HTTP 503. Select exactly one Factory image in the latest successfully published production/stable release. Do not fall back to earlier releases if the latest is invalid. Respond with `Cache-Control: private, no-store`. Check actual file existence on download and verify the byte hash in the installer.
+Omitting `purpose` or using `upgrade` returns the existing update response. `install` permits only Stable AX3000SM/SE without login. `install_pair` returns the Factory and Sysupgrade images of one Stable release for AX3000SM and AX3000Q; AX3000Q accepts only `install_pair`. `current_build_id` must be omitted or empty. Beta, unsupported devices and invalid requests return HTTP 400; missing public releases/Factory images or invalid metadata return HTTP 503. Select exactly one Factory image in the latest successfully published production/stable release. Do not fall back to earlier releases if the latest is invalid. Respond with `Cache-Control: private, no-store`. Check actual file existence on download and verify the byte hash in the installer.
 
 ## Response
 

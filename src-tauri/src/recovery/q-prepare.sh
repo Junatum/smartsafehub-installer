@@ -1,6 +1,6 @@
 # Appended only after native confirmation and an SSH host-pinned recheck.
 q_prepare() {
-    q_check expanded && [ "$boot" = "$1" ] && [ -c /dev/ubi0 ] || return 1
+    q_check && [ "$boot" = "$1" ] && [ -c /dev/ubi0 ] || return 1
     # Leave the RAM lock in place even if the write fails or SSH disconnects.
     mkdir /tmp/smartsafehub-oem-recovery.lock || return 1
     q_mounts 2 && q_layout ' 0:kernel:36 1:rootfs:52 2:rootfs_data:767' 0 || return 1

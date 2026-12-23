@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {demoDevices} from '../src/model.ts';
+import {Q_MODEL,demoDevices} from '../src/model.ts';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 test('native app exposes bounded network commands and local assets',()=>{
  const main=read('src-tauri/src/main.rs');
@@ -12,7 +12,7 @@ test('native app exposes bounded network commands and local assets',()=>{
 });
 test('UI catalog matches Rust and no recovery profile is physically verified',()=>{
  const rust=read('engine/src/devices.rs');
- for(const d of demoDevices){assert.ok(rust.includes(`code: "${d.code}"`));assert.ok(rust.includes(`profile: "${d.profile}"`));assert.equal(d.recoveryVerified,false);}
+ for(const d of demoDevices){assert.ok(rust.includes(d.code===Q_MODEL?`Q: &str = "${d.code}"`:`code: "${d.code}"`));assert.ok(rust.includes(`profile: "${d.profile}"`));assert.equal(d.recoveryVerified,false);}
  assert.equal((rust.match(/recovery_verified: false/g)||[]).length,3);
  assert.match(rust,/Q_DEVICE: Device = Device .*profile: "iptime_ax3000q"/);
 });

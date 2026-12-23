@@ -58,11 +58,11 @@ test('transfer rechecks peer under network lock and consumes image; final ACK is
  assert.match(ui,/자동 재전송하지 않습니다/);
 });
 
-test('기본 빌드는 두 지원 모델의 전송을 허용하고 미지원 환경과 시뮬레이션은 실제 전송하지 않는다',()=>{
+test('기본 빌드는 지원 모델의 전송을 허용하고 미지원 환경과 시뮬레이션은 실제 전송하지 않는다',()=>{
  for(const d of demoDevices){
   const selected={...s,device:d.code};
   assert.equal(canTransfer(selected,{...d,transferSupported:true},net,mac,true,true,true),true);
-  assert.equal(canTransfer(selected,d,net,mac,true,true,true),false);
+  assert.equal(canTransfer(selected,{...d,transferSupported:undefined},net,mac,true,true,true),false);
   assert.equal(canTransfer(selected,{...d,transferSupported:false},net,mac,true,true,true),false);
   assert.equal(canTransfer({...selected,consent:false},{...d,transferSupported:true},net,mac,true,true,true),false);
   assert.equal(canTransfer({...selected,connected:false},{...d,transferSupported:true},net,mac,true,true,true),false);

@@ -2,11 +2,11 @@ import { render } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { listen } from '@tauri-apps/api/event';
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { Q_MODEL, localDevices, requiresIdentity, canNext, next, initial, chooseDevice, chooseAdapter, steps, demoDevices, demoAdapters, publicDevices, canStartNetworkApply, isFirmwareReady, canStartTransfer, canSwitchMode, canCloseCompleted, canPrepareFirmware, autoPrepareFirmware, canConfirmInstallation, canOpenRouterWebsite, installationProgress, shouldAutoProbe, canRetryRecoveryProbe, autoAdapter, connectedAdapters, simulationProgress, canSelectStock, stockFileAllowed, stockFileExtension, STOCK_FILE_ACCEPT, canConfirmStock, canSelectLocalFactory, canSelectLocalManifest, canConfirmLocalFactory } from './model.ts';
+import { Q_MODEL, requiresIdentity, canNext, next, initial, chooseDevice, chooseAdapter, steps, demoDevices, demoAdapters, publicDevices, canStartNetworkApply, isFirmwareReady, canStartTransfer, canSwitchMode, canCloseCompleted, canPrepareFirmware, autoPrepareFirmware, canConfirmInstallation, canOpenRouterWebsite, installationProgress, shouldAutoProbe, canRetryRecoveryProbe, autoAdapter, connectedAdapters, simulationProgress, canSelectStock, stockFileAllowed, stockFileExtension, STOCK_FILE_ACCEPT, canConfirmStock, canSelectLocalFactory, canSelectLocalManifest, canConfirmLocalFactory } from './model.ts';
 import { qUpgradeReady, canPrepareSysupgrade, bootVerified, storageOptimizationAvailable } from './model.ts';
 import type { Device, Adapter, NetworkStatus, FirmwareInfo, BootReport, LocalFactoryMetadata } from './model.ts';
 import {QAction} from './QAction';
-import {localInstallDevices,qExpanded,qInstallTask,oemAlreadyInstalled} from './model';
+import {qExpanded,oemAlreadyInstalled} from './model';
 import qPhoto from './assets/iptime-ax3000q.webp';
 import sm from './assets/iptime-ax3000sm.webp';
 import se from './assets/iptime-ax3000se.webp';
@@ -36,8 +36,8 @@ const futureDevices=[
   {code:'xiaomi-ax3000t',model:'Xiaomi AX3000T'},
   {code:'gl-mt300n-v2',model:'GL-MT300N-V2'},
 ] as const;
-// Development sessions offer every local model; see localInstallDevices for the Windows AX3000Q exception.
-const LOCAL_FACTORY_DEV = import.meta.env.DEV;
+// Local Factory images are for development sessions only. Production uses Hub Stable.
+const SHOW_LOCAL_FACTORY_INSTALL = import.meta.env.DEV;
 const native = isTauri();
 function App(){
  const [demo,setDemo]=useState(!native),[catalog,setCatalog]=useState<Device[]>(native?[]:publicDevices(demoDevices)),[adapters,setAdapters]=useState<Adapter[]>(native?[]:demoAdapters),[state,setState]=useState(initial),[busy,setBusy]=useState(false),[error,setError]=useState(''),[catalogError,setCatalogError]=useState(''),[platform,setPlatform]=useState('browser');
@@ -52,15 +52,15 @@ function App(){
  }
  useEffect(()=>()=>{const ctx=recoveryAudio.current;recoveryAudio.current=null;if(ctx)void ctx.close().catch(()=>{});},[]);
  const [stockPrepared,setStockPrepared]=useState<{availablePebs:number;releasedPebs:number;oemReservedPebs:number}|null>(null),[failsafeConfirmed,setFailsafeConfirmed]=useState(false),[stockDirectBoot,setStockDirectBoot]=useState(false),[stockPrepError,setStockPrepError]=useState('');
- const [qStage,setQStage]=useState<'normal'|'inspect'|'expanded'>('normal');
- const [qAuto,setQAuto]=useState(false),[qManual,setQManual]=useState(false);
+ const [qStage,setQStage]=useState<'normal'|'expanded'>('normal');
+ const [qManual,setQManual]=useState(false);
  const [qExpires,setQExpires]=useState(0);
  const [qScheduled,setQScheduled]=useState(false);
  const [qMessage,setQMessage]=useState('');
  const [pilotMode,setPilotMode]=useState(true);
  const [failsafeVerified,setFailsafeVerified]=useState(false),[failsafeError,setFailsafeError]=useState('');
  function resetFailsafe(){setFailsafeVerified(false);setFailsafeConfirmed(false);setFailsafeError('');}
- useEffect(()=>{if(state.step!==3){setQStage('normal');setQAuto(false);setQManual(false);resetFailsafe();setPilotMode(true);}},[state.step,demo,state.device,state.adapter,stock]);
+ useEffect(()=>{if(state.step!==3){setQStage('normal');setQManual(false);resetFailsafe();setPilotMode(true);}},[state.step,demo,state.device,state.adapter,stock]);
  const diagnostics=useRef<DiagnosticEvent[]>([]),started=useRef(performance.now());
  const [diagnosticMessage,setDiagnosticMessage]=useState('');
  const tftpSummaryRef=useRef<TftpSummary|null>(null),[tftpSummary,setTftpSummary]=useState<TftpSummary|null>(null);
@@ -77,7 +77,7 @@ function App(){
    const report={mode:demo?'simulation':stock?'restore':'install',model:state.device||null,events:diagnostics.current,...(!demo&&tftpSummaryRef.current?{tftp:tftpSummaryRef.current}:{})};
    try{
      if(native){const filename=await invoke<string>('diagnostics_save',{report});setDiagnosticMessage(`다운로드 폴더에 저장했습니다: ${filename}`);}
-     else{const url=URL.createObjectURL(new Blob([JSON.stringify({schema:1,version:'1.0.35',platform:'browser',report},null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=`smartsafehub-diagnostics-${Date.now()}.json`;a.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000);setDiagnosticMessage('진단 정보 다운로드를 요청했습니다.');}
+     else{const url=URL.createObjectURL(new Blob([JSON.stringify({schema:1,version:'1.0.36',platform:'browser',report},null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=`smartsafehub-diagnostics-${Date.now()}.json`;a.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000);setDiagnosticMessage('진단 정보 다운로드를 요청했습니다.');}
    }catch{setDiagnosticMessage(native?'진단 정보를 다운로드하지 못했습니다. 다운로드 폴더의 접근 권한을 확인하고 다시 시도해 주세요.':'진단 정보 다운로드에 실패했습니다. 다시 시도해 주세요.');}
  }
  const [simDownload,setSimDownload]=useState(0),[simElapsed,setSimElapsed]=useState(0);
@@ -87,13 +87,10 @@ function App(){
  const platformLabel=platform==='windows'?'Windows':platform==='macos'?'macOS':platform==='linux'?'Linux':platform==='browser'?'브라우저 미리보기':platform;
  const unixPlatform=platform==='macos'||platform==='linux';
  const qStock=stock&&state.device===Q_MODEL;
- const localTargets=native&&!demo?localInstallDevices(catalog,LOCAL_FACTORY_DEV,platform):[];
- const devices=demo?publicDevices(catalog):stock?localDevices(catalog):localFactory?localTargets:publicDevices(catalog);
+ const localAvailable=SHOW_LOCAL_FACTORY_INSTALL&&native&&!demo;
+ const devices=publicDevices(catalog);
  const deviceSelectionCards=localFactory?devices:[...devices,...futureDevices.filter(candidate=>!devices.some(existing=>existing.code===candidate.code))];
  const deviceAvailable=(code:string)=>devices.some(d=>d.code===code);
- // A Beta-only registry must not open the Stable path. Use the local test manifest instead.
- const qLocalInstall=localTargets.some(d=>d.code===Q_MODEL);
- const qInstallTarget=qInstallTask(catalog,qLocalInstall);
  const qOemPresent=qStock&&oemAlreadyInstalled(stockPrepError);
  const authHelp=platform==='macos'?'필요한 경우 PC 관리자 인증을 다시 요청합니다.':platform==='linux'?'네트워크 변경 또는 복원 시 관리자 인증을 승인해 주세요.': '설치 프로그램을 다시 실행하고 Windows 관리자 권한 요청을 승인하세요.';
  const firmwareReady=isFirmwareReady(firmware,state.device,clock);
@@ -152,13 +149,13 @@ function App(){
    setBusy(true);try{await clearFirmware();}catch(e){setFirmwareError(String(e));}finally{setBusy(false);}
  }
  async function selectTask(restore:boolean,local=false){
-   if((local&&!localTargets.length)||!canSwitchMode(actionState)||demo||state.step!==0||(stock===restore&&localFactory===local))return;
+   if((local&&!localAvailable)||!canSwitchMode(actionState)||demo||state.step!==0||(stock===restore&&localFactory===local))return;
    await changeTask(restore,local);
  }
  // The read-only check found OEM firmware. Leave restore without touching the router.
  async function installFromOem(){
-   if(!qOemPresent||!qInstallTarget||!canSwitchMode(actionState)||demo||state.step!==3||stockPrepared)return;
-   await changeTask(false,qInstallTarget==='local',Q_MODEL);
+   if(!qOemPresent||!canSwitchMode(actionState)||demo||state.step!==3||stockPrepared)return;
+   await changeTask(false,false,Q_MODEL);
  }
  async function changeTask(restore:boolean,local:boolean,code=''){
    setBusy(true);
@@ -252,7 +249,7 @@ function App(){
    setBusy(true);setError('');
    try{
      const report=await invoke<BootReport>('q_resume',{request:r,confirmed:true});
-     if(!qUpgradeReady(report,net,approvedQ(report.expectedBuildId),firmware.expiresAt,Math.floor(Date.now()/1000))||report.expectedSha256!==firmware.sha256)
+     if(!qUpgradeReady(report,net,firmware.buildId,firmware.expiresAt,Math.floor(Date.now()/1000))||report.expectedSha256!==firmware.sha256)
        throw new Error('이전 화면에서 같은 빌드를 다시 준비하세요.');
      setQExpires(firmware.expiresAt);setTransferState('resumed');acceptBootRecheck(report);
      setState(s=>({...s,step:4}));
@@ -262,8 +259,8 @@ function App(){
  async function runQ(password:string,upgrade:boolean){
    const r=request();
    if(!native||demo||!r||r.model!==Q_MODEL||busy||networkBlocked||firmwareBusy||!state.connected||!state.consent)return;
-   if(upgrade?(stock||state.step!==4||!optimizationApproved||qScheduled||!qUpgradeReady(bootReport,net,approvedQ(bootReport?.expectedBuildId),qExpires,Math.floor(Date.now()/1000))):
-     (!firmwareReady||!stock||state.step!==3||!qAuto||qManual||qStage!=='expanded'||!!stockPrepared||failsafeVerified))return;
+   if(upgrade?(stock||state.step!==4||!optimizationApproved||qScheduled||!qUpgradeReady(bootReport,net,bootReport?.expectedBuildId,qExpires,Math.floor(Date.now()/1000))):
+     (!firmwareReady||!stock||state.step!==3||qManual||qStage!=='expanded'||!!stockPrepared||failsafeVerified))return;
    setBusy(true);setQMessage('');setFailsafeError('');record(upgrade?'q_upgrade_start':'q_auto_start');
    try{
      await invoke('q_action',{request:r,isolated:true,upgrade,password});
@@ -296,8 +293,8 @@ function App(){
    if(!r||!qStock||r.model!==Q_MODEL||demo||!native||busy||firmwareBusy||networkBlocked||stockPrepared||!firmwareReady||!state.consent||!state.connected||state.step!==3)return;
    setBusy(true);setStockPrepError('');setQMessage('');
    try{
-     const [result,automatic]=await invoke<[{availablePebs:number;releasedPebs:number;oemReservedPebs:number}|null,boolean]>('stock_prepare_q',{request:r,confirmed:state.consent,temporary});
-     if(result===null){setQAuto(automatic);setQManual(!automatic);setQStage('expanded');record('q_check_expanded');record('q_before_767_free_0');}
+     const result=await invoke<{availablePebs:number;releasedPebs:number;oemReservedPebs:number}|null>('stock_prepare_q',{request:r,confirmed:state.consent,temporary});
+     if(result===null){setQManual(false);setQStage('expanded');record('q_check_expanded');record('q_before_767_free_0');}
      else{setStockPrepared(result);record('q_check_compact');}
    }catch(e){for(const code of windowsNetworkFailure(e))record(code);if(String(e).includes('[Q_DHCP]'))record('q_dhcp_required');record(oemAlreadyInstalled(e)?'q_oem_present':'q_check_failed');setStockPrepError(String(e));}
    finally{if(temporary)await refreshNetwork();setBusy(false);}
@@ -391,13 +388,10 @@ function App(){
  const device=devices.find(d=>d.code===state.device);
  const selectedAdapter=adapters.find(a=>a.index===state.adapter);
  const lanPortLabel=requiresIdentity(state.device)?'공유기 LAN1':'공유기 LAN';
- function approvedQ(id?:string){
-   return id&&device?.qBuilds?.includes(id)?id:undefined;
- }
- const resumeVisible=native&&!demo&&!stock&&state.step===2&&state.device===Q_MODEL&&!!approvedQ(firmware?.buildId);
+ const resumeVisible=native&&!demo&&!stock&&state.step===2&&state.device===Q_MODEL&&!!firmware?.buildId;
  const resumeReady=resumeVisible&&firmwareReady&&!busy&&!firmwareBusy&&!networkBlocked&&state.consent&&state.connected&&
    !!selectedAdapter&&eligibleAdapters.includes(selectedAdapter)&&(firmware?.expiresAt??0)-clock>=150;
- const qReady=qUpgradeReady(bootReport,net,approvedQ(bootReport?.expectedBuildId),qExpires,clock);
+ const qReady=qUpgradeReady(bootReport,net,bootReport?.expectedBuildId,qExpires,clock);
  const lanPortGuide=demo?'아래는 가상 연결 예시입니다.':`공유기의 WAN(인터넷) 케이블을 분리하고 ${requiresIdentity(state.device)?'LAN1':'LAN 포트'}에 PC를 직접 연결하세요.`;
  const lanPortConsent=demo?'예시 LAN 연결을 확인했습니다.':`공유기 ${requiresIdentity(state.device)?'LAN1':'LAN'}과 PC를 직접 연결했으며 다른 네트워크 장비는 분리했습니다. 임시 네트워크 변경과 일시적인 인터넷 단절에 동의합니다.`;
  function confirmGuide(ready:boolean){if(ready)record('reset_led_confirmed');probeStarted.current=false;setProbeState('idle');setGuideReady(ready);setPeer('');setFlashConfirmed(false);setStockDirectBoot(false);}
@@ -412,7 +406,7 @@ function App(){
  function resetKeyFailure(manual:boolean){if(busy||networkBlocked||!stock||stockPrepared||!canResetRecoveryKeyFailure(stockPrepError))return;resetRecoveryDiscovery();resetFailsafe();setStockPrepError('');setPilotMode(!manual);}
  function back(){if((!demo&&state.step===5)||networkBlocked||firmwareBusy||(stock&&stockPrepared&&(!qStock||stockPrepared.releasedPebs>0)&&state.step===3))return;if(qStock&&state.step===3){setStockPrepared(null);setStockPrepError('');setFirmware(null);setState(s=>({...s,step:1,consent:false,recovery:false}));resetRecoveryDiscovery();return;}setError('');resetFailsafe();resetRecoveryDiscovery();if(canResetRecoveryKeyFailure(stockPrepError))setStockPrepError('');setState(s=>({...s,step:Math.max(0,s.step-1),consent:s.step<=2?false:s.consent,recovery:false}));}
  return <div class="shell" data-step={state.step} data-mode={demo?'simulation':stock?'restore':'install'}>
-  <header><div class="brand"><div class="logo" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M16 3 27 7v8c0 7-5 12-11 14C10 27 5 22 5 15V7Z" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="m10 16 4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div><strong>SmartSafeHub</strong><small>INSTALLER · 1.0.35</small></div></div><div class="mode-controls"><div class="mode-indicator" role="status"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{demo?<><rect x="2.5" y="3" width="15" height="11" rx="2"/><path d="M7 17h6m-3-3v3m-2-11 5 2.5L8 11Z"/></>:<><rect x="3" y="9" width="14" height="7" rx="2"/><path d="M5 9V3m10 6V3M6 12.5h1m3 0h1"/></>}</svg><span><small>현재 모드</small><strong>{stock?'제조사 펌웨어 복원':localFactory?'시험 펌웨어 설치':<>{demo?'시뮬레이션':'실제 설치'}</>}</strong></span></div><button class="subtle mode-switch" onClick={switchMode} disabled={!canSwitchMode(actionState)||(stock&&!!stockPrepared&&(!qStock||stockPrepared.releasedPebs>0)&&state.step===3)}>{demo?'실제 설치로 전환':'시뮬레이션으로 전환'}<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5h12l-3-3M14 11H2l3 3"/></svg></button></div></header>
+  <header><div class="brand"><div class="logo" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M16 3 27 7v8c0 7-5 12-11 14C10 27 5 22 5 15V7Z" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="m10 16 4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div><strong>SmartSafeHub</strong><small>INSTALLER · 1.0.36</small></div></div><div class="mode-controls"><div class="mode-indicator" role="status"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{demo?<><rect x="2.5" y="3" width="15" height="11" rx="2"/><path d="M7 17h6m-3-3v3m-2-11 5 2.5L8 11Z"/></>:<><rect x="3" y="9" width="14" height="7" rx="2"/><path d="M5 9V3m10 6V3M6 12.5h1m3 0h1"/></>}</svg><span><small>현재 모드</small><strong>{stock?'제조사 펌웨어 복원':localFactory?'시험 펌웨어 설치':<>{demo?'시뮬레이션':'실제 설치'}</>}</strong></span></div><button class="subtle mode-switch" onClick={switchMode} disabled={!canSwitchMode(actionState)||(stock&&!!stockPrepared&&(!qStock||stockPrepared.releasedPebs>0)&&state.step===3)}>{demo?'실제 설치로 전환':'시뮬레이션으로 전환'}<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5h12l-3-3M14 11H2l3 3"/></svg></button></div></header>
   <nav aria-label="설치 단계">{(stock?['공유기 선택','복원 준비','연결 확인','복구 모드','펌웨어 전송','마침']:steps).map((s,i)=><div key={s} class={`step ${i===state.step?'current':i<state.step?'done':''}`} aria-current={i===state.step?'step':undefined}><span>{i<state.step?'✓':i+1}</span><small>{s}</small></div>)}</nav>
   <div class="wizard-content" key={state.step} tabIndex={0} aria-label="설치 단계 내용">
   {native&&!demo&&(net===null||net.pending||!!netError||showNetMessage)&&<section class="network-status" aria-label="네트워크 복구 상태">
@@ -422,7 +416,7 @@ function App(){
   </section>}
   <main>
    <div class="step-kicker">{state.step+1} / 6 · {(stock?['공유기 선택','복원 준비','연결 확인','복구 모드','펌웨어 전송','마침']:steps)[state.step]}</div>
-   {state.step===0&&<><h1>어떤 공유기를 사용하시나요?</h1>{native&&!demo&&<div class="task-choice" aria-label="작업 선택"><button class={!stock&&!localFactory?'primary':'subtle'} aria-pressed={!stock&&!localFactory} disabled={busy||networkBlocked} onClick={()=>void selectTask(false)}>SmartSafeHub 설치</button>{localTargets.length>0&&<button class={localFactory?'primary':'subtle'} aria-pressed={localFactory} disabled={busy||firmwareBusy||networkBlocked} onClick={()=>void selectTask(false,true)}>시험 펌웨어 직접 설치</button>}<button class={stock?'primary':'subtle'} aria-pressed={stock} disabled={busy||networkBlocked} onClick={()=>void selectTask(true)}>제조사 펌웨어 복원</button></div>}{localFactory&&<p class="error">시험용 Factory 설치입니다. 여분의 공유기에서만 사용하세요.</p>}{stock&&<p class="error">{deviceAvailable(Q_MODEL)?'AX3000SM과 AX3000Q':'AX3000SM'}의 제조사 펌웨어 복원을 지원합니다. 제조사 펌웨어를 직접 준비해 주세요. 잘못된 파일을 전송하면 공유기가 고장날 수 있습니다.</p>}<div class="guide-columns device-layout"><section class="guide-panel"><h2>모델명 확인</h2><p>그림은 참고용이며 모델명을 확인해주세요</p><p class="muted">본체 라벨의 하드웨어 버전도 확인하세요.</p><p class="muted">지원 예정 모델은 아직 설치할 수 없습니다.</p>{qLocalInstall&&!stock&&!localFactory&&!deviceAvailable(Q_MODEL)&&<p class="muted">AX3000Q 시험 빌드는 ‘시험 펌웨어 직접 설치’에서 선택하세요.</p>}</section><div class="devices">{deviceSelectionCards.map(d=>{const available=deviceAvailable(d.code);const disabled=networkBlocked||busy||!available||(stock&&!requiresIdentity(d.code));const label=available?(stock?(d.code==='iptime-ax3000sm'?'제조사 펌웨어 복원 지원':'AX3000Q 제조사 복원'):localFactory?'시험 설치 대상':'초기 지원 대상'):d.code===Q_MODEL&&!stock?'정식 펌웨어 준비 중':(d.code==='iptime-ax3000se'?'지원 준비 중':'추후 지원 예정');return <button key={d.code} class={`device ${available?'':'upcoming'} ${!available&&d.code===Q_MODEL?'validation-pending':''} ${state.device===d.code?'selected':''}`} aria-pressed={state.device===d.code} disabled={disabled} onClick={()=>available&&void selectDevice(d.code)}><img src={images[d.code]} alt={d.model}/><strong>{d.model}</strong><small>{label}</small></button>;})}</div></div><p class="independence-notice">{INDEPENDENCE_NOTICE}</p>{catalogError&&<p class="error">{catalogError}</p>}{firmwareError&&<p class="error" role="alert">{firmwareError}</p>}</>}
+   {state.step===0&&<><h1>어떤 공유기를 사용하시나요?</h1>{native&&!demo&&<div class="task-choice" aria-label="작업 선택"><button class={!stock&&!localFactory?'primary':'subtle'} aria-pressed={!stock&&!localFactory} disabled={busy||networkBlocked} onClick={()=>void selectTask(false)}>SmartSafeHub 설치</button>{localAvailable&&<button class={localFactory?'primary':'subtle'} aria-pressed={localFactory} disabled={busy||firmwareBusy||networkBlocked} onClick={()=>void selectTask(false,true)}>시험 펌웨어 직접 설치</button>}<button class={stock?'primary':'subtle'} aria-pressed={stock} disabled={busy||networkBlocked} onClick={()=>void selectTask(true)}>제조사 펌웨어 복원</button></div>}{localFactory&&<p class="error">시험용 Factory 설치입니다. 여분의 공유기에서만 사용하세요.</p>}{stock&&<p class="error">{deviceAvailable(Q_MODEL)?'AX3000SM과 AX3000Q':'AX3000SM'}의 제조사 펌웨어 복원을 지원합니다. 제조사 펌웨어를 직접 준비해 주세요. 잘못된 파일을 전송하면 공유기가 고장날 수 있습니다.</p>}<div class="guide-columns device-layout"><section class="guide-panel"><h2>모델명 확인</h2><p>그림은 참고용이며 모델명을 확인해주세요</p><p class="muted">본체 라벨의 하드웨어 버전도 확인하세요.</p><p class="muted">지원 예정 모델은 아직 설치할 수 없습니다.</p></section><div class="devices">{deviceSelectionCards.map(d=>{const available=deviceAvailable(d.code);const disabled=networkBlocked||busy||!available||(stock&&!requiresIdentity(d.code));const label=available?(stock?'제조사 펌웨어 복원 지원':localFactory?'시험 설치 대상':'초기 지원 대상'):d.code===Q_MODEL?'이 운영체제에서 지원 안 함':(d.code==='iptime-ax3000se'?'지원 준비 중':'추후 지원 예정');return <button key={d.code} class={`device ${available?'':'upcoming'} ${state.device===d.code?'selected':''}`} aria-pressed={state.device===d.code} disabled={disabled} onClick={()=>available&&void selectDevice(d.code)}><img src={images[d.code]} alt={d.model}/><strong>{d.model}</strong><small>{label}</small></button>;})}</div></div><p class="independence-notice">{INDEPENDENCE_NOTICE}</p>{catalogError&&<p class="error">{catalogError}</p>}{firmwareError&&<p class="error" role="alert">{firmwareError}</p>}</>}
    {state.step===1&&stock&&<><h1>제조사 펌웨어 복원 준비</h1>{qStock&&<p class="error">AX3000Q 제조사 복원 · 16.01.8 또는 15.36.6 원본 .bin만 선택하세요. 파일 일치는 복원 성공을 보장하지 않습니다. 복구 수단이 없다면 읽기 전용 점검에서 멈추세요.</p>}<p>{device?.model}</p><p class="independence-notice">{INDEPENDENCE_NOTICE}</p><div class="guide-columns prep-columns legal-prep-columns"><section class="info guide-panel legal-risk-panel"><strong>복원 전 확인</strong><p class="error" role="alert"><strong>경고: 잘못된 펌웨어를 설치하면 공유기가 영구적으로 고장날 수 있습니다.</strong></p><ul class="legal-risks">{[...RISK_COMMON,...RESTORE_RISKS].map(t=><li key={t}>{t}</li>)}</ul></section><div class="legal-prep-action"><div class="info"><strong>위험 확인</strong><p class="muted">{LIABILITY_NOTICE}</p><p class="muted">{INSTALLER_LOCAL_NOTICE}</p><label class="check"><input type="checkbox" checked={state.consent} disabled={busy||firmwareBusy} onChange={e=>setState(s=>({...s,consent:e.currentTarget.checked}))}/>모델·하드웨어 버전과 복원 파일의 호환성 및 백업을 확인했고, 기기 고장 및 데이터 삭제 위험에 동의합니다. 개인정보 처리 안내도 확인했습니다.</label></div><div class="info action-panel"><section class="stock-file" aria-label="제조사 펌웨어 파일 선택"><strong>제조사 펌웨어 파일 선택</strong><div class="stock-picker"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 13h6m-6 4h6"/></svg><div class="stock-picker-name" aria-live="polite"><strong>{firmware?.filename??'펌웨어 파일을 선택하세요'}{qStock&&firmware&&' · '+firmware.version}</strong><small>{firmwareBusy?'파일 선택 및 준비 중…':firmware&&firmwareReady?`${(firmware.sizeBytes/1048576).toFixed(2)} MiB · 선택 완료`:firmware?'준비 시간 만료 · 다시 선택 필요':'선택된 파일 없음'}</small></div><button type="button" class="subtle" disabled={!canSelectStock(state,actionState,preparing.current)} onClick={()=>void selectStock()}>{firmwareBusy?'처리 중…':firmware?'다시 선택':'파일 선택'}</button></div></section><p class="muted">지원 확장자: {STOCK_FILE_ACCEPT.replaceAll(',',', ')} · 압축 파일은 먼저 해제하세요. 파일 형식만으로 호환성을 판단할 수 없습니다.</p>{firmware&&firmwareReady&&<div class="firmware-ready"><strong>파일 준비 완료 · 호환성 직접 확인 필요</strong><p>{Math.max(0,Math.ceil((firmware.expiresAt-clock)/60))}분 이내 전송 시작</p></div>}{firmware&&!firmwareReady&&<p class="error">파일 준비 시간이 만료되었습니다. 다시 선택하세요.</p>}{firmwareError&&<p class="error" role="alert">{firmwareError}</p>}</div></div></div></>}
    {state.step===1&&!stock&&<><h1>설치를 준비해 주세요</h1><p>{device?.model} · {localFactory?'시험 Factory 설치':'최초 설치'}</p><p class="independence-notice">{INDEPENDENCE_NOTICE}</p><div class="compact-columns prep-columns legal-prep-columns"><section class="info guide-panel legal-risk-panel"><strong>설치 전 확인</strong><p>{localFactory?'LAN1 직결용 케이블과 로컬 빌드 폴더를 준비하세요.':'LAN 케이블을 준비하고, 정식 펌웨어 다운로드 전 인터넷 연결을 확인하세요.'}</p><ul class="legal-risks">{[...RISK_COMMON,...INSTALL_RISKS].map(t=><li key={t}>{t}</li>)}{state.device==='iptime-ax3000sm'&&<li>최초 부팅 시 저장공간이 자동 초기화될 수 있습니다. 별도 펌웨어 설치는 일반적으로 필요하지 않습니다.</li>}</ul></section><div class="legal-prep-action"><div class="info"><strong>위험 확인</strong><p class="muted">{LIABILITY_NOTICE}</p><details class="muted" open><summary>개인정보 및 보호 통계 안내</summary><p>{INSTALL_PRIVACY_NOTICE}</p><p>{INSTALLER_LOCAL_NOTICE}</p></details>{!demo&&!localFactory&&<p class="muted">{DOWNLOAD_NOTICE}</p>}<label class="check"><input type="checkbox" checked={state.consent} disabled={firmwareBusy||busy} onChange={e=>setState(s=>({...s,consent:e.currentTarget.checked}))}/>모델·하드웨어 버전의 호환성을 확인했습니다. 기존 설정이 초기화될 수 있음을 확인했고, 필요한 설정은 백업했습니다. 위 설치 위험과 개인정보 처리 안내를 확인했습니다.{state.device==='iptime-ax3000sm'&&' 저장공간 자동 초기화 및 기존 데이터 삭제 가능성에도 동의합니다.'}</label></div>
     {demo?<div class="info firmware-panel"><strong>펌웨어 준비 미리보기</strong><p>실제 다운로드 없이 설치 준비를 체험합니다.</p><progress max={100} value={simDownload} aria-label="가상 펌웨어 준비 진행률"/><p role="status">{simDownload===100?'✓ 가상 다운로드 및 검증 완료':state.consent?`${simDownload}% · 가상 다운로드 및 검증 중`:'설치 동의를 기다리고 있습니다.'}</p></div>:localFactory?<section class="info firmware-panel local-factory-panel" aria-label="시험 펌웨어 직접 설치"><strong>로컬 Factory 펌웨어</strong><p class="error">직접 빌드한 동일 {device?.model} 릴리스의 Factory 및 Sysupgrade와 신뢰할 수 있는 두 SHA-256을 사용하세요. 파일명과 해시 일치만 확인하며 호환성이나 서명을 보증하지 않습니다.</p><p>신뢰할 수 있는 직접 빌드 결과의 firmware-manifest.json을 선택하세요. 같은 폴더의 두 이미지, 크기, SHA-256, 모델 및 전체 Build ID를 자동 확인합니다. manifest 자체의 출처나 서명을 보증하지 않습니다.</p><button class="primary" disabled={!canSelectLocalManifest(state,actionState,preparing.current)} onClick={()=>void selectLocalManifest()}>{firmware?'Manifest 다시 선택':'firmware-manifest.json 선택'}</button>{state.device!==Q_MODEL&&<details class="muted"><summary>고급: 빌드 정보 및 파일 직접 입력</summary><div class="local-factory-fields"><label>ROM build_id<input type="text" value={localMetadata.buildId} maxLength={128} disabled={busy||firmwareBusy||!!firmware} onInput={e=>setLocalMetadata({...localMetadata,buildId:e.currentTarget.value})}/></label><label>Factory SHA-256<input type="text" value={localMetadata.sha256} maxLength={64} disabled={busy||firmwareBusy||!!firmware} onInput={e=>setLocalMetadata({...localMetadata,sha256:e.currentTarget.value})}/></label><label>Sysupgrade SHA-256<input type="text" value={localMetadata.sysupgradeSha256} maxLength={64} disabled={busy||firmwareBusy||!!firmware} onInput={e=>setLocalMetadata({...localMetadata,sysupgradeSha256:e.currentTarget.value})}/></label></div><button class="subtle" disabled={!canSelectLocalFactory(state,actionState,preparing.current,localMetadata)} onClick={()=>void selectLocalFactory()}>Factory 및 Sysupgrade 직접 선택</button></details>}
@@ -441,7 +435,7 @@ function App(){
     {resumeVisible&&<div class="info"><strong>이 빌드의 Factory를 이미 설치하셨나요?</strong>
      <p>정상 부팅된 공유기에서 빌드와 저장공간만 확인합니다. RESET을 누르지 마세요.</p>
      <button class="primary" disabled={!resumeReady} onClick={()=>void resumeQ()}>2단계 이어서 진행</button>
-     {(firmware?.expiresAt??0)-clock<150&&<p role="alert">이전 화면에서 파일을 다시 준비하세요.</p>}
+     {(firmware?.expiresAt??0)-clock<150&&<p role="alert">이전 화면에서 펌웨어를 다시 준비하세요.</p>}
     </div>}</section></div></>}
    {state.step===3&&<><h1>복구 모드 연결</h1><p>{device?.model} · WAN은 분리하고 PC와 {requiresIdentity(state.device)?'LAN1':'LAN'}의 직접 연결을 유지하세요.</p>{demo?<RecoveryGuide audio={recoveryAudio} adapter={demoAdapters[0]} busy={false} ready={state.recovery} demo onDiagnostic={record} onReady={v=>setState(s=>({...s,recovery:v}))}/>:<>{qStock&&!stockPrepared&&qStage==='normal'&&<section class="info">
      <strong>AX3000Q 읽기 전용 점검</strong>
@@ -451,25 +445,22 @@ function App(){
        <button class="primary" disabled={busy||networkBlocked||!firmwareReady||!state.connected} onClick={()=>void checkQStock(true)}>임시 IP로 점검</button>
      </>}
      <button class={platform==='windows'?'subtle':'primary'} disabled={busy||networkBlocked||!firmwareReady||!state.connected} onClick={()=>void checkQStock()}>{platform==='windows'?'현재 IP로 점검':'읽기 전용 점검'}</button>
-     <button class="subtle" disabled={busy||networkBlocked||!firmwareReady} onClick={()=>{resetFailsafe();setStockPrepError('');setQStage('inspect');}}>WPS 연결 시험만 진행</button>
-     <p class="muted">연결 시험은 확장 전 기기 전용입니다. Failsafe 상태만 확인하고 삭제와 전송은 하지 않습니다.</p>
      {qOemPresent?<div class="info" role="status"><strong>이미 제조사 펌웨어가 설치되어 있습니다</strong>
        <p>192.168.0.1에서 ipTIME AX3000Q 제조사 펌웨어를 확인했습니다. 복원할 필요가 없으며 공유기와 PC 설정은 변경하지 않았습니다.</p>
-       {qInstallTarget?<button class="primary" disabled={!canSwitchMode(actionState)} onClick={()=>void installFromOem()}>{qInstallTarget==='local'?'시험 펌웨어 설치로 전환':'SmartSafeHub 설치로 전환'}</button>:<p>AX3000Q용 정식 SmartSafeHub 펌웨어는 아직 준비 중이라 이 버전에서는 설치할 수 없습니다.</p>}
+       <button class="primary" disabled={!canSwitchMode(actionState)} onClick={()=>void installFromOem()}>SmartSafeHub 설치로 전환</button>
      </div>:stockPrepError&&<p class="error" role="alert">{stockPrepError}</p>}
      {!firmwareReady&&<p>복원 준비로 돌아가 파일을 다시 선택하세요.</p>}
    </section>}
    {qStock&&!stockPrepared&&qStage!=='normal'&&<>
-     {qStage==='expanded'&&!failsafeVerified&&<p class="info">확장 구성 확인 · 설정 볼륨 767 LEB · 미할당 0 LEB. 먼저 삭제 없이 연결을 확인합니다.</p>}
-     {qAuto&&!failsafeVerified&&!stockPrepError&&<>
+     {!failsafeVerified&&<p class="info">확장 구성 확인 · 설정 볼륨 767 LEB · 미할당 0 LEB. 먼저 삭제 없이 연결을 확인합니다.</p>}
+     {!failsafeVerified&&!stockPrepError&&<>
        {!qManual&&<QAction upgrade={false} disabled={networkBlocked||!firmwareReady} busy={busy} run={p=>void runQ(p,false)}/>}
        <button class="subtle" disabled={busy||networkBlocked} onClick={()=>{setQManual(!qManual);setQMessage('');resetFailsafe();}}>{qManual?'자동 진입으로 돌아가기':'WPS로 직접 진입'}</button>
        {qMessage&&<p class="error" role="alert">{qMessage}</p>}
      </>}
-     {qAuto&&!qManual&&failsafeVerified&&<p class="info">자동 Failsafe 연결 확인 완료 · 설정은 유지 중입니다.</p>}
-     {!stockPrepError&&(!qAuto||qManual)&&<FailsafeGuide q busy={busy} blocked={networkBlocked||!firmwareReady||!net?.supported||!net.elevated} verified={failsafeVerified} error={failsafeError} verify={v=>void verifyStockFailsafe(v)} reset={resetFailsafe} audio={recoveryAudio}/>}
-     {qStage==='inspect'&&failsafeVerified&&<p class="info">연결 시험 완료 · 데이터 변경 없음. 시험을 종료하고 공유기를 정상 부팅하세요.</p>}
-     {qStage==='expanded'&&failsafeVerified&&<section class="info">
+     {!qManual&&failsafeVerified&&<p class="info">자동 Failsafe 연결 확인 완료 · 설정은 유지 중입니다.</p>}
+     {!stockPrepError&&qManual&&<FailsafeGuide q busy={busy} blocked={networkBlocked||!firmwareReady||!net?.supported||!net.elevated} verified={failsafeVerified} error={failsafeError} verify={v=>void verifyStockFailsafe(v)} reset={resetFailsafe} audio={recoveryAudio}/>}
+     {failsafeVerified&&<section class="info">
        <strong>복원 공간 확보 · 기존 설정 삭제</strong>
        <p class="error">기존 설정과 앱을 영구 삭제한 뒤 빈 265 LEB 볼륨을 만듭니다. 실패하면 공유기가 부팅되지 않을 수 있습니다. 복구 장비가 없다면 여기서 멈추세요.</p>
        <label class="check"><input type="checkbox" checked={failsafeConfirmed} disabled={busy||networkBlocked} onChange={e=>setFailsafeConfirmed(e.currentTarget.checked)}/>백업과 독립적인 복구 수단을 준비했고, 데이터 영구 삭제에 동의합니다.</label>
@@ -520,7 +511,7 @@ function App(){
     {webCheckMessage&&<p role="status">{webCheckMessage}</p>}
     {bootReport.expectedModel===Q_MODEL&&qMessage&&<p class="info" role="status">{qMessage}</p>}
     {!qScheduled&&canPrepareSysupgrade(bootReport,net)&&<section class="info" aria-label="2단계 Sysupgrade 설치"><strong>{optimizationAvailable?'저장공간 추가 최적화 (고급 · 선택)':'2단계 · 설정 저장공간 준비'}</strong>{optimizationAvailable&&bootReport.allocation?<><p>현재 전체 {(bootReport.allocation.overlay_total_kib/1024).toFixed(1)} MiB · 추가 할당 가능 {(bootReport.allocation.available_lebs*124/1024).toFixed(1)} MiB (파일시스템 실제 증가량은 다를 수 있습니다).</p><p>자동 최적화가 적용되지 않았거나 추가 할당 가능 공간이 남아 있습니다. 현재 상태로 설치를 완료할 수 있습니다. 꼭 필요한 경우에만 같은 빌드의 추가 설치 파일을 사용하세요. 기존 설정, 앱 및 사용자 데이터가 삭제될 수 있으므로 먼저 백업하세요.</p><label class="check"><input type="checkbox" checked={optimizationApproved} disabled={busy||networkBlocked} onChange={e=>setOptimizationApproved(e.currentTarget.checked)}/>백업을 완료했고 설정 초기화 가능성을 확인했습니다.</label>
-    {bootReport.expectedModel===Q_MODEL&&approvedQ(bootReport.expectedBuildId)&&(qReady?<QAction upgrade disabled={!optimizationApproved||networkBlocked} busy={busy} run={p=>void runQ(p,true)}/>:<p role="alert">2단계 파일의 남은 시간 또는 빌드 정보를 확인하세요. 처음으로 돌아가 같은 빌드를 다시 준비한 뒤 연결 확인에서 ‘2단계 이어서 진행’을 누르세요.</p>)}</>:<p>최초 부팅을 확인했습니다. 설정을 저장하려면 검증된 같은 빌드의 추가 설치 파일(Sysupgrade)을 공유기 웹사이트에서 설치하세요.</p>}<button class="primary" disabled={busy||networkBlocked||(optimizationAvailable&&!optimizationApproved)} onClick={()=>void exportSysupgrade()}>검증된 추가 설치 파일 저장</button>{sysupgradeFile&&<><p class="firmware-filename">{sysupgradeFile.filename}</p><details><summary>SHA-256</summary><p class="firmware-filename">{sysupgradeFile.sha256}</p></details><ol><li>WAN을 분리하고 LAN 직결을 유지하세요. 공유기 웹사이트를 열어 임시 관리자 비밀번호를 설정하세요.</li><li>업데이트 메뉴에서 저장한 파일을 업로드하고 표시된 SHA-256이 위 값과 같은지 확인하세요.</li><li>{bootReport.expectedModel===Q_MODEL?'현재 설정 유지 옵션을 선택하고 설치하세요.':'현재 설정 유지 옵션을 해제하고 설치하세요. 임시 관리자 비밀번호도 초기화됩니다.'} 전원을 끄거나 RESET을 누르지 마세요.</li><li>재부팅이 끝나면 이 화면에서 웹사이트 다시 확인을 누르세요. {optimizationAvailable?'전체 저장공간이 증가했는지 확인하세요.':'영구 저장공간이 확인되기 전에는 완료할 수 없습니다.'}</li></ol></>}</section>}
+    {bootReport.expectedModel===Q_MODEL&&(qReady?<QAction upgrade disabled={!optimizationApproved||networkBlocked} busy={busy} run={p=>void runQ(p,true)}/>:<p role="alert">2단계 파일의 남은 시간 또는 빌드 정보를 확인하세요. 처음으로 돌아가 같은 빌드를 다시 준비한 뒤 연결 확인에서 ‘2단계 이어서 진행’을 누르세요.</p>)}</>:<p>최초 부팅을 확인했습니다. 설정을 저장하려면 검증된 같은 빌드의 추가 설치 파일(Sysupgrade)을 공유기 웹사이트에서 설치하세요.</p>}<button class="primary" disabled={busy||networkBlocked||(optimizationAvailable&&!optimizationApproved)} onClick={()=>void exportSysupgrade()}>검증된 추가 설치 파일 저장</button>{sysupgradeFile&&<><p class="firmware-filename">{sysupgradeFile.filename}</p><details><summary>SHA-256</summary><p class="firmware-filename">{sysupgradeFile.sha256}</p></details><ol><li>WAN을 분리하고 LAN 직결을 유지하세요. 공유기 웹사이트를 열어 임시 관리자 비밀번호를 설정하세요.</li><li>업데이트 메뉴에서 저장한 파일을 업로드하고 표시된 SHA-256이 위 값과 같은지 확인하세요.</li><li>{bootReport.expectedModel===Q_MODEL?'현재 설정 유지 옵션을 선택하고 설치하세요.':'현재 설정 유지 옵션을 해제하고 설치하세요. 임시 관리자 비밀번호도 초기화됩니다.'} 전원을 끄거나 RESET을 누르지 마세요.</li><li>재부팅이 끝나면 이 화면에서 웹사이트 다시 확인을 누르세요. {optimizationAvailable?'전체 저장공간이 증가했는지 확인하세요.':'영구 저장공간이 확인되기 전에는 완료할 수 없습니다.'}</li></ol></>}</section>}
     {!qScheduled&&optimizationNeedsRecheck&&<p role="status">추가 설치 파일을 저장했습니다. 설치를 마치거나 설치하지 않기로 결정한 뒤 웹사이트를 다시 확인하세요.</p>}
     {optimizationBefore!==null&&!optimizationNeedsRecheck&&bootReport.identity==='match'&&bootVerified(bootReport)&&bootReport.storage==='persistent'&&bootReport.allocation&&<p role="status">{bootReport.allocation.overlay_total_kib>optimizationBefore?`저장공간 증가 확인: ${(optimizationBefore/1024).toFixed(1)} → ${(bootReport.allocation.overlay_total_kib/1024).toFixed(1)} MiB`:'저장공간 증가를 아직 확인하지 못했습니다. 재부팅 후 다시 확인하거나 최적화 없이 완료하세요.'}</p>}
     {requiresIdentity(bootReport.expectedModel)&&bootReport.identity!=='match'&&bootReport.identity!=='mismatch'?<p class="error" role="alert">공유기 모델과 펌웨어를 확인하지 못했습니다. 저장공간도 아직 확인하지 못했습니다. 연결을 확인한 뒤 다시 확인하세요.</p>:requiresIdentity(bootReport.expectedModel)&&bootReport.storage!=='persistent'&&bootReport.identity==='match'&&bootReport.storage!=='factory_pending'?<p class="error" role="alert">{bootReport.storage==='volatile'||bootReport.storage==='invalid'?'설정 저장공간이 준비되지 않았습니다. 재부팅하면 설정이 사라질 수 있습니다.':'설정 저장공간을 확인하지 못했습니다. 이전 펌웨어에서는 확인 기능이 없을 수 있습니다.'} 설치를 완료할 수 없습니다. 펌웨어를 다시 전송하지 않고 웹사이트를 다시 확인하세요.</p>:bootReport.storage==='factory_pending'?<p role="status">1단계 완료 · 추가 설치 및 설정 저장공간 확인 필요</p>:bootReport.identity==='match'?<p class="success-text" role="status">✓ 공유기 모델 및 펌웨어 자동 확인 완료{requiresIdentity(bootReport.expectedModel)&&' · 설정 저장공간 확인 완료'}</p>:bootReport.identity==='mismatch'?<p class="error" role="alert">공유기가 반환한 모델 또는 펌웨어 빌드가 예상 정보와 다릅니다. 완료할 수 없습니다. 웹사이트를 다시 확인하세요.</p>:<><p>{localFactory?'WAN을 분리한 채 실제 모델과 ROM build_id를 직접 확인하세요.':'WAN을 분리한 채 실제 모델과 버전을 직접 확인하세요.'}</p>

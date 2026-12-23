@@ -19,8 +19,6 @@ use serde::Serialize;
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DeviceDto {
-    q_stable: bool,
-    q_builds: Vec<&'static str>,
     transfer_supported: bool,
     code: &'static str,
     model: &'static str,
@@ -29,14 +27,9 @@ struct DeviceDto {
 }
 #[tauri::command]
 fn list_devices() -> Vec<DeviceDto> {
-    use installer_engine::{boot::q_catalog, devices::{DEVICES, Q_DEVICE}};
-    let catalog = q_catalog();
+    use installer_engine::devices::{DEVICES, Q_DEVICE};
     DEVICES.iter().chain(std::iter::once(&Q_DEVICE).filter(|d| supports_q(d.code)))
         .map(|d| DeviceDto {
-            q_stable: supports_q(d.code) && catalog.iter().any(|(ch,_)| *ch=="stable"),
-            q_builds: if supports_q(d.code) {
-                catalog.iter().map(|(_,pin)| pin.0).collect()
-            } else { Vec::new() },
             transfer_supported: transfer_enabled(d.code),
             code:d.code, model:d.model, profile:d.profile, recovery_verified:d.recovery_verified,
         }).collect()
@@ -185,7 +178,7 @@ fn firmware_clear() -> Result<(), String> { boot::clear()?; firmware::clear() }
 fn stock_model(code:&str)->bool { code==oem_recovery::MODEL || supports_q(code) }
 
 #[tauri::command]
-async fn stock_prepare_q(request:network::Request,confirmed:bool,temporary:bool)->Result<(Option<oem_recovery::Prepared>,bool),String>{
+async fn stock_prepare_q(request:network::Request,confirmed:bool,temporary:bool)->Result<Option<oem_recovery::Prepared>,String>{
     if !confirmed || !supports_q(&request.model) || !request.valid(){return Err("AX3000Q 지원 환경과 동의를 확인하세요.".into());}
     #[cfg(target_os="macos")]
     if crate::unix_network::address_mode(&request)=="manual"{
@@ -456,15 +449,6 @@ fn main() {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     let _instance = network::instance_lock().expect("Another installer is running or the recovery directory is inaccessible");
     tauri::Builder::default()
-        .setup(|app| {
-            use tauri::Manager;
-            if let Ok(dir) = app.path().app_config_dir() {
-                if let Err(message) = installer_engine::ax3000q::load_extension(&dir.join("ax3000q.signed")) {
-                    eprintln!("{message}. Using embedded releases only.");
-                }
-            }
-            Ok(())
-        })
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, stock_boot_open, boot_recheck, sysupgrade_export, diagnostics_save, local_factory_prepare, local_manifest_prepare, recovery_pilot_test, stock_prepare_auto, openssh_notices, recovery_link, stock_prepare_q, q_resume, q_action, close_installer])
         .on_window_event(|window, event| {

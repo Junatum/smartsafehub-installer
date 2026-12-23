@@ -1,14 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Q_MODEL, localDevices, publicDevices, demoDevices, canSelectLocalManifest,
+import {Q_MODEL, publicDevices, demoDevices, canSelectLocalManifest,
  canSelectLocalFactory, canConfirmLocalFactory} from '../src/model.ts';
-const q={qStable:true,code:Q_MODEL,profile:'iptime_ax3000q',transferSupported:true};
+const q={code:Q_MODEL,profile:'iptime_ax3000q',transferSupported:true};
 test('Q is selectable on supported platforms with exact profile',()=>{
- const all=[...demoDevices,q];
- assert.deepEqual(publicDevices([{...q,qStable:false}]),[]);
- assert.deepEqual(publicDevices(all),[demoDevices[0],q]);
- assert.deepEqual(localDevices(all),[demoDevices[0],q]);
- assert.deepEqual(localDevices([{...q,transferSupported:false},{...q,profile:'iptime_ax3000sm'}]),[]);
+ assert.deepEqual(publicDevices(demoDevices).map(d=>d.code),['iptime-ax3000sm',Q_MODEL]);
+ assert.deepEqual(publicDevices([demoDevices[0],demoDevices[1],q]),[demoDevices[0],q]);
+ assert.deepEqual(publicDevices([{...q,transferSupported:undefined},{...q,transferSupported:false},{...q,profile:'iptime_ax3000sm'}]),[]);
 });
 test('Q requires a native manifest and consent',()=>{
  const s={step:1,device:Q_MODEL,consent:true};
@@ -49,21 +47,9 @@ test('Q preflight is native, bound to the checked route and isolated from SM era
  assert.match(main,/cfg!\(any\(target_os="macos", target_os="windows"\)\) && code == installer_engine::devices::Q/);
 });
 
-import {qInstallTask,oemAlreadyInstalled,localInstallDevices} from '../src/model.ts';
+import {oemAlreadyInstalled} from '../src/model.ts';
 import {addDiagnostic} from '../src/diagnostics.ts';
-test('a Beta-only registry keeps AX3000Q visible but never opens the Stable install',()=>{
- const beta={...q,qStable:false};
- assert.equal(qInstallTask([beta],false),null);
- assert.equal(qInstallTask([beta],true),'local');
- assert.equal(qInstallTask([q],false),'stable');
- assert.equal(qInstallTask([q],true),'stable');
- assert.equal(qInstallTask([{...beta,transferSupported:false}],true),null);
- assert.equal(qInstallTask([],true),null);
- const app=readFileSync(new URL('../src/main.tsx',import.meta.url),'utf8');
- assert.ok(app.includes("d.code===Q_MODEL&&!stock?'정식 펌웨어 준비 중'"));
- assert.ok(app.includes('qLocalInstall=localTargets.some('));
-});
-test('existing OEM firmware is reported before any temporary address and offers only a usable task',()=>{
+test('existing OEM firmware is reported before any temporary address and offers the Stable install',()=>{
  assert.equal(oemAlreadyInstalled('[Q_OEM] 안내'),true);
  for(const e of ['[win_network_boot_arp] x','x [Q_OEM] y','',null,{message:'[Q_OEM] '}])assert.equal(oemAlreadyInstalled(e),false);
  assert.equal(addDiagnostic([],'q_oem_present',1).length,1);
@@ -78,18 +64,7 @@ test('existing OEM firmware is reported before any temporary address and offers 
  assert.doesNotMatch(check,/apply|restore|handoff/);
  assert.match(read('src-tauri/src/diagnostics.rs'),/QOemPresent/);
  const app=read('src/main.tsx'),change=app.slice(app.indexOf('async function installFromOem'),app.indexOf('async function scan'));
- assert.match(change,/!qOemPresent\|\|!qInstallTarget\|\|!canSwitchMode\(actionState\)/);
+ assert.match(change,/!qOemPresent\|\|!canSwitchMode\(actionState\)/);
+ assert.match(change,/changeTask\(false,false,Q_MODEL\)/);
  assert.match(change,/await clearFirmware\(\);[\s\S]*setState\(initial\(\)\);if\(code\)/);
-});
-test('Windows production opens only registered AX3000Q test builds',()=>{
- const beta={...q,qStable:false,qBuilds:['20261223T105411Z-252b729f6060']},all=[...demoDevices,beta];
- assert.deepEqual(localInstallDevices(all,false,'windows'),[beta]);
- for(const platform of ['macos','linux','browser','unknown'])assert.deepEqual(localInstallDevices(all,false,platform),[]);
- for(const patch of [{qBuilds:[]},{qBuilds:undefined},{transferSupported:false},{profile:'iptime_ax3000sm'}])
-  assert.deepEqual(localInstallDevices([...demoDevices,{...beta,...patch}],false,'windows'),[]);
- assert.deepEqual(localInstallDevices(all,true,'macos'),[demoDevices[0],beta]);
- // The renderer only reveals the entry. The native picker enforces the registered pair.
- const fw=readFileSync(new URL('../src-tauri/src/firmware.rs',import.meta.url),'utf8');
- const pick=fw.slice(fw.indexOf('pub fn pick_local_manifest'),fw.indexOf('pub fn prepare_stock_recovery'));
- assert.match(pick,/q_release\(&m\.build_id\), Some\(\("beta",_\)\)[\s\S]*!installer_engine::boot::q_pair\(&info,&companion\.info\(\)\)[\s\S]*\*cache=Some/);
 });

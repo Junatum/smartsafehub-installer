@@ -38,18 +38,12 @@ q_identity() {
     tr '\000' '\n' </proc/device-tree/compatible | grep -Fxq iptime,ax3000q || return 1
     meta=/usr/share/smartsafehub/firmware.json
     [ "$(jsonfilter -i "$meta" -e '@.device_code')" = iptime-ax3000q ] &&
-    [ "$(jsonfilter -i "$meta" -e '@.channel')" = "${q_channel:-beta}" ] &&
     [ "$(jsonfilter -i "$meta" -e '@.region')" = KR ] || return 1
     build="$(jsonfilter -i "$meta" -e '@.build_id')" || return 1
-    [ -z "${registered_build:-}" ] || [ "$build" = "$registered_build" ] || return 1
-    case "$build" in
-        20261222T084748Z-252b729f6060) ;;
-        20261222T135926Z-252b729f6060|"${registered_build:-disabled}")
-            [ "$build" != disabled ] || return 1
-            hash="$(sha256sum /www/cgi-bin/smartsafehub-install-status)" || return 1
-            [ "${hash%% *}" = a24581ef3f1371682dc4a5001f0be308642067f30271ded69d8181efefd9c934 ] || return 1 ;;
-        *) return 1 ;;
-    esac
+    # The build reported over LAN1 must be the one running in this Failsafe ROM.
+    [ -n "${expected_build:-}" ] && [ "$build" = "$expected_build" ] || return 1
+    hash="$(sha256sum /www/cgi-bin/smartsafehub-install-status)" || return 1
+    [ "${hash%% *}" = a24581ef3f1371682dc4a5001f0be308642067f30271ded69d8181efefd9c934 ]
 }
 q_env() (
     [ "$(cat /sys/class/mtd/mtd1/name)" = u-boot-env ] &&
@@ -69,18 +63,6 @@ q_env() (
 q_check() {
     umask 077
     q_identity && [ -x /usr/sbin/ubirmvol ] && [ -x /usr/sbin/ubimkvol ] || return 1
-    if [ "$1" = expanded ]; then
-        { [ "$build" = 20261222T135926Z-252b729f6060 ] || [ "$build" = "${registered_build:-disabled}" ]; } &&
-        q_layout ' 0:kernel:36 1:rootfs:52 2:rootfs_data:767' 0 && q_mounts 2 || return 1
-    else
-        case "$1" in compact) ;; *) return 1 ;; esac
-        if q_layout ' 0:rootfs_data:265 1:kernel:36 2:rootfs:52' 502; then
-            q_mounts 0 || return 1
-        elif q_layout ' 0:kernel:36 1:rootfs:52 2:rootfs_data:265' 502; then
-            q_mounts 2 || return 1
-        else
-            q_layout ' 1:kernel:36 2:rootfs:52 3:rootfs_data:265' 502 && q_mounts 3 || return 1
-        fi
-    fi
+    q_layout ' 0:kernel:36 1:rootfs:52 2:rootfs_data:767' 0 && q_mounts 2 || return 1
     boot="$(q_env)" || return 1
 }

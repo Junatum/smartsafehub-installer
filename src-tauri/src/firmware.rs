@@ -21,8 +21,7 @@ pub fn export_companion(report:&crate::boot::Report,optimization_approved:bool,p
     let companion=slot.as_ref().ok_or("검증된 Sysupgrade 파일이 없습니다.")?;
     let info=companion.info();
     if report.expected_model==installer_engine::devices::Q && (info.device_code!=report.expected_model ||
-        remaining(info.expires_at)==0 || !installer_engine::ax3000q::companion_matches(
-            &report.expected_build_id,&report.expected_sha256,&info.sha256)){return Err("AX3000Q 추가 이미지 검증 실패".into());}
+        remaining(info.expires_at)==0){return Err("AX3000Q 추가 이미지 검증 실패".into());}
     let bytes=companion.bytes_for(&report.expected_sha256,&report.expected_build_id).map_err(|e|e.message().to_string())?;
     let Some(path)=pick(&info.filename)? else{return Ok(None);};
     let current=crate::boot::stage_two_report(optimization_approved)?;
@@ -48,10 +47,9 @@ pub fn prepare(code: &str) -> Result<FirmwareInfo, String> {
     let firmware = if installer_engine::devices::local_model(code) {
         let (factory,companion)=firmware::prepare_pair(code).map_err(|e|e.message().to_string())?;
         let info=factory.info();
-        if code==installer_engine::devices::Q &&
-            !(matches!(installer_engine::boot::q_release(&info.build_id), Some(("stable",_)))
-              && installer_engine::boot::q_pair(&info,&companion.info())) {
-            return Err("AX3000Q의 승인된 Stable 이미지 쌍이 없습니다. 현재 펌웨어는 변경되지 않았습니다.".into());
+        // Hub already bound both images to one published Stable release.
+        if code==installer_engine::devices::Q && !installer_engine::ax3000q::valid_build(&info.build_id) {
+            return Err("AX3000Q 정식 펌웨어의 빌드 번호를 확인하지 못했습니다. 현재 펌웨어는 변경되지 않았습니다.".into());
         }
         *COMPANION.try_lock().map_err(|_|"2단계 파일 작업 진행 중")?=Some(companion);
         factory
@@ -77,7 +75,7 @@ pub fn take_for_transfer(code: &str, local: bool) -> Result<InstallImage,String>
 // invalidates the other; a transfer can never consume the wrong kind.
 struct StockReceipt { request: crate::network::Request, peer_mac: String }
 struct QPending {
-    build:Option<&'static str>, automatic:bool, armed:bool, lan:String,
+    build:String, armed:bool, lan:String,
     request: crate::network::Request,
     boot_mac: String,
     verified: Option<crate::oem_recovery::QSession>,
@@ -177,10 +175,9 @@ fn parse_local_manifest(raw:&[u8],code:&str)->Result<(LocalBuildManifest,usize,u
     if raw.len() as u64>LOCAL_MANIFEST_MAX {return Err("펌웨어 manifest 크기 한도 초과".into());}
     let m:LocalBuildManifest=serde_json::from_slice(raw).map_err(|_|"펌웨어 manifest JSON 형식 오류")?;
     let q = code == installer_engine::devices::Q;
-    if q && (m.profile!="iptime_ax3000q" || !(m.release_status=="local_test_only" || (m.release_status=="review_requested" &&
-        installer_engine::boot::q_release(&m.build_id).is_some_and(|(ch,_)|ch=="beta"))) ||
+    if q && (m.profile!="iptime_ax3000q" || m.release_status!="review_requested" || !installer_engine::ax3000q::valid_build(&m.build_id) ||
         m.target!="mediatek/filogic" || m.package_arch!="aarch64_cortex-a53") {
-        return Err("AX3000Q 전용 로컬 시험 빌드를 선택하세요.".into());
+        return Err("AX3000Q용 Beta 빌드를 선택하세요.".into());
     }
     if m.region!=firmware::INSTALL_REGION || m.regulatory!=serde_json::json!({"schema":1,"region":firmware::INSTALL_REGION,"country":firmware::INSTALL_REGION}) || !installer_engine::devices::local_model(code) || m.device_code!=code || m.artifact_type!="firmware" || m.build_status!="success" || m.channel!="beta" || m.branch!="develop" || !full_build_id(&m.build_id) ||
         m.openwrt_git_sha.len()!=40 || !m.openwrt_git_sha.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')) ||
@@ -225,18 +222,11 @@ pub fn pick_local_manifest(code:&str,confirmed:bool,pick:impl FnOnce()->Result<O
     let Some(path)=pick()? else{return Ok(None);};
     let raw=read_local_manifest(&path)?;
     let (m,f,u)=parse_local_manifest(&raw,code)?;
-    if code==installer_engine::devices::Q &&
-        !matches!(installer_engine::boot::q_release(&m.build_id), Some(("beta",_))) {
-        return Err("등록된 AX3000Q 시험 펌웨어를 선택하세요. 설치 파일의 빌드 번호를 확인하세요.".into());
-    }
     let dir=path.parent().ok_or("manifest 폴더 확인 실패")?;
     let (f,u)=(&m.files[f],&m.files[u]);
     let factory=firmware::prepare_local_factory(code,&f.filename,read_manifest_image(dir,f)?,&m.build_id,&f.sha256,confirmed).map_err(|e|e.message().to_string())?;
     let info=factory.info();
     let companion=firmware::local_companion(&info,&u.filename,read_manifest_image(dir,u)?,&u.sha256).map_err(|e|e.message().to_string())?;
-    if code==installer_engine::devices::Q && !installer_engine::boot::q_pair(&info,&companion.info()){
-        return Err("선택한 AX3000Q 설치 파일 두 개가 등록된 빌드와 일치하지 않습니다.".into());
-    }
     factory.bytes_for(code).map_err(|e|e.message().to_string())?;
     *COMPANION.try_lock().map_err(|_|"2단계 파일 작업 진행 중")?=Some(companion);
     *cache=Some(InstallImage::Local(factory));Ok(Some(info))
@@ -284,8 +274,8 @@ pub fn prepare_stock_auto(req:&crate::network::Request, session:&crate::network:
 }
 
 // The router is read-only. Release any temporary PC address before granting a plan.
-pub fn prepare_q(req:&crate::network::Request,route:&mut dyn FnMut()->Result<crate::network::BootRoute,String>,restore_pc:impl FnOnce()->Result<(),String>)->Result<(Option<crate::oem_recovery::Prepared>,bool),String>{
-    if !crate::supports_q(&req.model) || !req.valid(){return Err("지원하지 않는 시험 환경입니다.".into());}
+pub fn prepare_q(req:&crate::network::Request,route:&mut dyn FnMut()->Result<crate::network::BootRoute,String>,restore_pc:impl FnOnce()->Result<(),String>)->Result<Option<crate::oem_recovery::Prepared>,String>{
+    if !crate::supports_q(&req.model) || !req.valid(){return Err("지원하지 않는 환경입니다.".into());}
     let _cache=CACHE.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
     let mut stock=STOCK.try_lock().map_err(|_|"펌웨어 준비 작업이 진행 중입니다.")?;
     let entry=stock.as_mut().ok_or("제조사 펌웨어 파일을 먼저 선택하세요.")?;
@@ -299,19 +289,17 @@ pub fn prepare_q(req:&crate::network::Request,route:&mut dyn FnMut()->Result<cra
     restore_pc()?;
     let boot_mac=match mac {
         installer_engine::boot::QRestore::Compact(addr)=>installer_engine::boot::format_mac(addr),
-        installer_engine::boot::QRestore::Expanded(addr)|installer_engine::boot::QRestore::Automatic(addr,_)=>{
-            let build=match mac{installer_engine::boot::QRestore::Automatic(_,id)=>Some(id),_=>None};
-            let automatic=build.is_some();
-            entry.pending_q=Some(QPending{build,automatic,armed:false,lan:installer_engine::boot::format_mac(first.peer),request:req.clone(),boot_mac:installer_engine::boot::format_mac(addr),verified:None});
-            return Ok((None,automatic));
+        installer_engine::boot::QRestore::Expanded(addr,build)=>{
+            entry.pending_q=Some(QPending{build,armed:false,lan:installer_engine::boot::format_mac(first.peer),request:req.clone(),boot_mac:installer_engine::boot::format_mac(addr),verified:None});
+            return Ok(None);
         }
     };
     entry.attempted=true;
     entry.receipt=Some(StockReceipt{request:req.clone(),peer_mac:boot_mac.clone()});
-    Ok((Some(crate::oem_recovery::Prepared{available_pebs:502,released_pebs:0,oem_reserved_pebs:0,boot_mac}),false))
+    Ok(Some(crate::oem_recovery::Prepared{available_pebs:502,released_pebs:0,oem_reserved_pebs:0,boot_mac}))
 }
 
-// Compact Failsafe inspection never produces a transfer receipt. An expanded plan
+// Read-only Failsafe inspection never produces a transfer receipt. The plan
 // is bound to the original HTTP peer evidence, adapter, cached image and SSH host.
 pub fn inspect_q(req:&crate::network::Request,s:&crate::network::FailsafeSession)->Result<(),String>{
     let _cache=CACHE.try_lock().map_err(|_|"펌웨어 준비 중")?;
@@ -319,16 +307,12 @@ pub fn inspect_q(req:&crate::network::Request,s:&crate::network::FailsafeSession
     let entry=stock.as_mut().ok_or("복원 파일을 선택하세요.")?;
     if !crate::supports_q(&req.model)||entry.attempted||entry.receipt.is_some(){return Err("점검 단계가 아닙니다.".into());}
     entry.image.bytes_for(&req.model)?;
-    if let Some(plan)=entry.pending_q.as_mut(){
-        plan.verified=None;
-        if plan.request!=*req{return Err("어댑터가 변경되었습니다.".into());}
-        let verified=crate::oem_recovery::QSession::inspect(s,Some(&plan.boot_mac),plan.build)?;
-        s.restore()?;
-        plan.verified=Some(verified);
-    }else{
-        crate::oem_recovery::QSession::inspect(s,None,None)?;
-        s.restore()?;
-    }
+    let plan=entry.pending_q.as_mut().ok_or("AX3000Q 저장공간 점검이 필요합니다.")?;
+    plan.verified=None;
+    if plan.request!=*req{return Err("어댑터가 변경되었습니다.".into());}
+    let verified=crate::oem_recovery::QSession::inspect(s,&plan.boot_mac,&plan.build)?;
+    s.restore()?;
+    plan.verified=Some(verified);
     Ok(())
 }
 
@@ -393,7 +377,7 @@ pub fn take_stock(req:&crate::network::Request, peer:&str, direct_boot:bool)->Re
         let mut m=manifest_fixture();
         m["device_code"]=serde_json::json!("iptime-ax3000q");
         m["profile"]=serde_json::json!("iptime_ax3000q");
-        m["release_status"]=serde_json::json!("local_test_only");
+        m["release_status"]=serde_json::json!("review_requested");
         m["target"]=serde_json::json!("mediatek/filogic");
         m["package_arch"]=serde_json::json!("aarch64_cortex-a53");
         let parse=|v:&serde_json::Value|parse_local_manifest(&serde_json::to_vec(v).unwrap(),installer_engine::devices::Q);
@@ -411,7 +395,7 @@ pub fn take_stock(req:&crate::network::Request, peer:&str, direct_boot:bool)->Re
         assert!(image.bytes_for(q).is_ok());
         assert!(firmware::local_companion(&image.info(),&sys.filename,b"def".to_vec(),&sys.sha256).is_ok());
         assert!(firmware::local_companion(&image.info(),&sys.filename,b"bad".to_vec(),&sys.sha256).is_err());
-        for key in ["profile","release_status","target","package_arch","device_code"] {
+        for key in ["profile","release_status","target","package_arch","device_code","build_id"] {
             let mut bad=m.clone();
             bad[key]=serde_json::json!("wrong");
             assert!(parse(&bad).is_err());
@@ -515,15 +499,15 @@ pub fn q_auto(req:&crate::network::Request,s:&crate::network::FailsafeSession,pa
     let _cache=CACHE.try_lock().map_err(|_|"다른 작업 진행 중")?;
     let mut stock=STOCK.try_lock().map_err(|_|"다른 작업 진행 중")?;
     let entry=stock.as_mut().filter(|e|!e.attempted && e.receipt.is_none()).ok_or("복원 파일을 확인하세요.")?;
-    let plan=entry.pending_q.as_mut().filter(|p|p.request==*req && p.automatic && !p.armed && p.verified.is_none()).ok_or("AX3000Q 저장공간 점검이 필요합니다.")?;
+    let plan=entry.pending_q.as_mut().filter(|p|p.request==*req && !p.armed && p.verified.is_none()).ok_or("AX3000Q 저장공간 점검이 필요합니다.")?;
     let valid=||->Result<(),String>{
         entry.image.bytes_for(&req.model)?;
         if remaining(entry.image.info().expires_at)<420{return Err("파일 유효 시간이 부족합니다. 새로 준비하세요.".into());}
         Ok(())
     };
     valid()?;
-    let build=plan.build.ok_or("등록된 빌드가 필요합니다.")?;
-    let id=crate::recovery_pilot::q_request(s,password,build,&plan.boot_mac,&plan.lan,None,||{
+    let build=plan.build.clone();
+    let id=crate::recovery_pilot::q_request(s,password,&build,&plan.boot_mac,&plan.lan,None,||{
         valid()?;
         plan.armed=true;
         Ok(())
@@ -532,7 +516,7 @@ pub fn q_auto(req:&crate::network::Request,s:&crate::network::FailsafeSession,pa
     std::thread::sleep(Duration::from_secs(15));
     while start.elapsed()<Duration::from_secs(105){
         if let Ok(current)=s.q_reconnect(){
-            if let Ok(verified)=crate::oem_recovery::QSession::auto_check(&current,&plan.boot_mac,&id,build){
+            if let Ok(verified)=crate::oem_recovery::QSession::auto_check(&current,&plan.boot_mac,&id,&build){
                 current.restore()?;
                 plan.verified=Some(verified);
                 return Ok(());
@@ -552,20 +536,20 @@ fn remaining(expiry:u64)->u64{
 pub fn resume_q(req:&crate::network::Request,route:&mut dyn FnMut()->Result<crate::network::BootRoute,&'static str>)->Result<crate::boot::Report,String>{
     let mut cache=CACHE.try_lock().map_err(|_|"설치 작업 진행 중")?;
     let slot=COMPANION.try_lock().map_err(|_|"2단계 파일 작업 진행 중")?;
-    let Some(factory)=cache.as_ref() else{return Err("시험 빌드 파일을 다시 선택하세요.".into());};
+    let Some(factory)=cache.as_ref() else{return Err("설치 파일을 다시 준비하세요.".into());};
     let local=matches!(factory,InstallImage::Local(_));
     match factory{
         InstallImage::Local(image)=>image.bytes_for(&req.model),
         InstallImage::Hub(image)=>image.bytes_for(&req.model),
     }.map_err(|e|e.message())?;
     let info=factory.info();
-    let companion=slot.as_ref().ok_or("Sysupgrade 파일을 다시 선택하세요.")?;
+    let companion=slot.as_ref().ok_or("설치 파일을 다시 준비하세요.")?;
     let sys=companion.info();
-    if sys.device_code!=req.model || installer_engine::boot::q_pin_for(&info.build_id)!=Some((&info.build_id,&info.sha256,&sys.sha256)){
-        return Err("등록된 AX3000Q 빌드와 파일이 일치하지 않습니다.".into());
+    if sys.device_code!=req.model || !installer_engine::ax3000q::valid_build(&info.build_id){
+        return Err("AX3000Q 설치 파일의 모델과 빌드 번호를 확인하세요.".into());
     }
     companion.bytes_for(&info.sha256,&info.build_id).map_err(|e|e.message())?;
-    if remaining(sys.expires_at)<150{return Err("이전 화면에서 파일을 다시 선택하세요.".into());}
+    if remaining(sys.expires_at)<150{return Err("이전 화면에서 설치 파일을 다시 준비하세요.".into());}
     let report=crate::boot::resume_q(req,local,&info,route)?;
     *cache=None;
     Ok(report)
@@ -579,11 +563,11 @@ pub fn q_upgrade(req:&crate::network::Request,s:&crate::network::FailsafeSession
     let companion=slot.as_ref().ok_or("이미 사용했거나 검증된 파일이 없습니다.")?;
     let info=companion.info();
     if info.device_code!=installer_engine::devices::Q ||
-        installer_engine::boot::q_pin_for(&report.expected_build_id)!=Some((&report.expected_build_id,&report.expected_sha256,&info.sha256)){
+        !installer_engine::ax3000q::valid_build(&report.expected_build_id){
         return Err("AX3000Q 설치 파일의 빌드 번호와 해시를 확인하세요.".into());
     }
     let bytes=companion.bytes_for(&report.expected_sha256,&report.expected_build_id).map_err(|e|e.message())?.to_vec();
-    crate::recovery_pilot::q_request(s,password,&report.expected_build_id,&report.recovery_mac,&report.peer_mac,Some(bytes),||{
+    crate::recovery_pilot::q_request(s,password,&report.expected_build_id,&report.recovery_mac,&report.peer_mac,Some((bytes,&info.sha256)),||{
         if remaining(info.expires_at)<150{return Err("설치 파일 유효 시간이 부족합니다.".into());}
         slot.take();
         Ok(())

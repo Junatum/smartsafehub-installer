@@ -496,31 +496,16 @@ fn run_mode(session: &FailsafeSession, password: &Password, progress: impl Fn(&'
     }
 }
 
-// The original Q6 ROM rejected compact ubi0_2 before acquiring its lock.
-// For this exact offline pair only, run the fixed controller in the authenticated
-// SSH command. Stdin remains binary firmware. No script is installed on the router.
-fn q_upgrade_command(pin:(&str,&str,&str),length:usize)->String{
-    let (build,_,digest)=pin;
-    let args=format!("upgrade {build} {digest} {length}");
-    if pin!=("20261223T025138Z-252b729f6060",
-        "24ab76dc52f109163ed05c52a7194e9cea868c8a1d3101d574b97f10a5ff6180",
-        "c41be64603e64db345c7c83231f239f916124ef2c4a7ea144457ddcf618eb377"){
-        return format!("/rom/usr/libexec/q-control {args}");
-    }
-    const GUARD:&str=r#"set -eu
-rom_hash="$(sha256sum /rom/usr/libexec/q-control)"
-[ "${rom_hash%% *}" = 23ea8e7da362c33c872f7fbc46cd00348c9b5301dd8282513d7034b99bca604c ] || exit 1"#;
-    let controller=include_str!("../../scripts/ax3000q/q-control").replace("\r\n","\n");
-    format!("{GUARD}\nset -- {args}\n{controller}")
-}
-
 // Only the authenticated Q ROM controller can request a one-shot reboot.
 // No arbitrary command, filename or payload can originate in the renderer.
-pub fn q_request(s:&FailsafeSession,password:&Password,approved_build:&str,boot:&str,lan:&str,
-    image:Option<Vec<u8>>,before_send:impl FnOnce()->Result<(),String>)->Result<String,String>{
-    use installer_engine::boot::{parse_mac,probe_peer_identity,q_key,q_pin_for};
-    let pin=q_pin_for(approved_build).ok_or("자동 전환을 지원하는 AX3000Q 펌웨어를 확인하세요.")?;
-    let (build,_,digest)=pin;
+pub fn q_request(s:&FailsafeSession,password:&Password,build:&str,boot:&str,lan:&str,
+    image:Option<(Vec<u8>,&str)>,before_send:impl FnOnce()->Result<(),String>)->Result<String,String>{
+    use installer_engine::boot::{parse_mac,probe_peer_identity,q_key};
+    // Both values become arguments of the fixed ROM controller command below.
+    if !installer_engine::ax3000q::valid_build(build) || image.as_ref().is_some_and(|(_,digest)|
+        digest.len()!=64 || !digest.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))) {
+        return Err("AX3000Q 펌웨어의 빌드 정보를 확인하세요.".into());
+    }
     let expected=parse_mac(boot).ok_or("부트 주소 오류")?;
     let peer=parse_mac(lan).ok_or("LAN 주소 오류")?;
     let verify=||->Result<(),String>{
@@ -539,13 +524,13 @@ pub fn q_request(s:&FailsafeSession,password:&Password,approved_build:&str,boot:
     fs::write(dir.path().join("known_hosts"),format!("192.168.1.1 ssh-ed25519 {key}\n")).map_err(|_|"호스트 확인 준비 실패")?;
     let id=random_hex()?;
     let (command,expected_reply)=match &image {
-        Some(bytes)=>(q_upgrade_command(pin,bytes.len()),format!("Q_SCHEDULED {digest}\n")),
+        Some((bytes,digest))=>(format!("/rom/usr/libexec/q-control upgrade {build} {digest} {}",bytes.len()),format!("Q_SCHEDULED {digest}\n")),
         None=>(format!("/rom/usr/libexec/q-control arm {build} {id}"),format!("Q_ARMED {id}\n")),
     };
     verify()?;
     before_send()?;
     let unknown="[Q_UNKNOWN] 요청 결과를 확인할 수 없습니다. 전원을 유지하고 재시도 없이 부팅 상태를 확인하세요.";
-    let reply=ssh_payload(&dir,&command,Some(password),image).map_err(|_|unknown)?;
+    let reply=ssh_payload(&dir,&command,Some(password),image.map(|(bytes,_)|bytes)).map_err(|_|unknown)?;
     if !reply.exact(&expected_reply){return Err(unknown.into());}
     Ok(id)
 }

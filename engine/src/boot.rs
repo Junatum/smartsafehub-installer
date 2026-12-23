@@ -170,31 +170,18 @@ fn peer_identity(body:&[u8], model:&str, build_id:&str, expected:Mac, peer:Mac)-
     let identity=if info.device_code==model && info.build_id==build_id {"match"}else{"mismatch"};
     IdentityProbe{allocation:if info.schema==6 && identity=="match" && matches!(&info.storage,Storage::Persistent) && overlay_metadata=="matches" {info.allocation}else{None},observation:IdentityObservation{identity,storage:if identity=="match"{info.storage.code()}else{"unknown"}},overlay_metadata:if identity=="match"{overlay_metadata}else{"unknown"},diagnostic:if info.schema==6{"boot_http_schema6"}else{"boot_http_schema5"},actual_build_id:Some(info.build_id)}
 }
-#[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum QRestore { Compact(Mac), Expanded(Mac), Automatic(Mac,&'static str) }
-pub use crate::ax3000q::{q_catalog, q_pin_for, q_release};
-#[cfg(test)]
-use crate::ax3000q::parse_q_pin;
-pub fn q_pair(f:&crate::firmware::FirmwareInfo,u:&crate::firmware::FirmwareInfo)->bool {
-    f.device_code==crate::devices::Q && u.device_code==f.device_code && u.build_id==f.build_id &&
-    crate::ax3000q::companion_matches(&f.build_id,&f.sha256,&u.sha256)
-}
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub enum QRestore { Compact(Mac), Expanded(Mac,String) }
 fn q_restore_identity(body:&[u8],peer:Mac)->Option<QRestore>{
     if body.len()>MAX_IDENTITY {return None;}
     let info:PeerIdentity=serde_json::from_slice(body).ok()?;
     let boot=parse_mac(&info.bootloader_mac)?;
-    let automatic=q_pin_for(&info.build_id);
-    let expanded_allowed=match info.build_id.as_str(){
-        crate::ax3000q::COMPACT_ONLY=>false,
-        crate::ax3000q::MANUAL=>true,
-        _ if automatic.is_some()=>true,
-        _=>return None,
-    };
+    if !crate::ax3000q::valid_build(&info.build_id) {return None;}
     let a=peer_identity(body,crate::devices::Q,&info.build_id,boot,peer).allocation?;
     match (a.overlay_lebs,a.available_lebs,a.overlay_total_kib){
         (265,502,28440)=>Some(QRestore::Compact(boot)),
-        (767,0,65536..=95108) if automatic.is_some()=>Some(QRestore::Automatic(boot,automatic?.0)),
-        (767,0,65536..=95108) if expanded_allowed=>Some(QRestore::Expanded(boot)),
+        // The Failsafe inspection must still find this exact build and ROM contract.
+        (767,0,65536..=95108)=>Some(QRestore::Expanded(boot,info.build_id)),
         _=>None,
     }
 }
@@ -211,28 +198,26 @@ pub fn probe_q_restore(source:Ipv4Addr,peer:Mac)->Result<QRestore,String>{
     }
     let mut body=Vec::new();
     response.take(MAX_IDENTITY as u64+1).read_to_end(&mut body).map_err(|_|"공유기 응답 읽기 실패")?;
-    q_restore_identity(&body,peer).ok_or_else(||"AX3000Q 등록 빌드, LAN 주소 또는 저장공간(265/502 또는 767/0 LEB)이 일치하지 않습니다. 전송을 중단합니다.".into())
+    q_restore_identity(&body,peer).ok_or_else(||"AX3000Q 펌웨어, LAN 주소 또는 저장공간(265/502 또는 767/0 LEB)이 일치하지 않습니다. 전송을 중단합니다.".into())
 }
 
 #[test]
-fn q_restore_requires_trial_layout_and_peer(){
+fn q_restore_requires_exact_layout_and_peer(){
     let data=r#"{"schema":6,"device_code":"iptime-ax3000q","build_id":"20261222T084748Z-252b729f6060","storage":"persistent","bootloader_mac":"b0:38:6c:02:35:48","lan_mac":"b0:38:6c:02:35:4b","overlay_metadata":"matches","allocation":{"overlay_lebs":265,"available_lebs":502,"overlay_total_kib":28440}}"#;
     let lan=parse_mac("b0:38:6c:02:35:4b").unwrap();
     let boot=parse_mac("b0:38:6c:02:35:48").unwrap();
     assert_eq!(q_restore_identity(data.as_bytes(),lan),Some(QRestore::Compact(boot)));
-    let r5=data.replace("084748","135926");
-    let expanded=r5.replace("265","767").replace("502","0").replace("28440","87000");
+    let build="20261224T010203Z-abcdef123456";
+    let next=data.replace("20261222T084748Z-252b729f6060",build);
+    let expanded=next.replace("265","767").replace("502","0").replace("28440","87000");
     let check=|s:&str|q_restore_identity(s.as_bytes(),lan);
-    assert_eq!(check(&r5),Some(QRestore::Compact(boot)));
-    assert_eq!(check(&expanded),Some(QRestore::Expanded(boot)));
-    for (_,(build,_,_)) in q_catalog(){
-        assert_eq!(check(&expanded.replace("20261222T135926Z-252b729f6060",build)),Some(QRestore::Automatic(boot,build)));
-    }
-    for (a,b) in [("135926","084748"),("135926","135927"),("767","766"),("87000","28440"),("matches","stale"),("lebs\":0","lebs\":1")] {
+    assert_eq!(check(&next),Some(QRestore::Compact(boot)));
+    assert_eq!(check(&expanded),Some(QRestore::Expanded(boot,build.into())));
+    for (a,b) in [("010203Z","01020;Z"),("abcdef123456","build"),("767","766"),("87000","28440"),("matches","stale"),("lebs\":0","lebs\":1")] {
         assert_eq!(check(&expanded.replace(a,b)),None);
     }
     assert_eq!(q_restore_identity(data.as_bytes(),boot),None);
-    for (a,b) in [("502","501"),("265","266"),("28440","28441"),("084748","064558"),("matches","stale"),("persistent","volatile"),("3000q","3000sm"),("schema\":6","schema\":5")] {
+    for (a,b) in [("502","501"),("265","266"),("28440","28441"),("matches","stale"),("persistent","volatile"),("3000q","3000sm"),("schema\":6","schema\":5")] {
         assert_eq!(q_restore_identity(data.replace(a,b).as_bytes(),lan),None);
     }
 }
@@ -563,23 +548,8 @@ mod tests {
 }
 
 #[test]
-fn q6_pin_and_key_are_model_bound(){
-    let pin=format!("20261223T010203Z-252b729f6060 {} {}", "1".repeat(64),"b".repeat(64));
-    assert!(parse_q_pin(&pin).is_some());
-    for bad in [pin.replace('b',"x"),pin.replace("010203Z","01020;Z"),format!("{pin} extra"),
-        pin.replace("20261223T010203Z","20261222T135926Z"),pin.replace(&"b".repeat(64),&"1".repeat(64))] {
-        assert!(parse_q_pin(&bad).is_none());
-    }
+fn q_key_is_model_bound(){
     let payload=serde_json::json!({"schema":1,"model":"iptime-ax3000q","publicKey":format!("{:A<68}","AAAAC3NzaC1lZDI1NTE5AAAAI")}).to_string();
     assert!(key_response(payload.as_bytes(),crate::devices::Q).is_some());
     assert!(recovery_key_response(payload.as_bytes()).is_none());
-}
-
-#[test]
-fn release_id_and_distinct_hashes_are_required() {
-    let id = "20261224T010203Z-abcdef123456";
-    let line = format!("{id} {} {}", "a".repeat(64), "b".repeat(64));
-    assert_eq!(parse_q_pin(&line).unwrap().0, id);
-    assert!(parse_q_pin(&line.replace("123456", "12345;")).is_none());
-    assert!(parse_q_pin(&line.replace(&"a".repeat(64), &"b".repeat(64))).is_none());
 }

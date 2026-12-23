@@ -1,40 +1,24 @@
-export type Device = {qStable?:boolean;qBuilds?:string[];code:string; model:string; profile:string; recoveryVerified:boolean; transferSupported?:boolean};
+export type Device = {code:string; model:string; profile:string; recoveryVerified:boolean; transferSupported?:boolean};
 export type Adapter = {index:number; name:string; description:string; status:string; mac:string; guid:string};
 export const demoDevices: Device[] = [
   {code:'iptime-ax3000sm',model:'ipTIME AX3000SM',profile:'iptime_ax3000sm',recoveryVerified:false},
-  {code:'iptime-ax3000se',model:'ipTIME AX3000SE',profile:'iptime_ax3000se',recoveryVerified:false}
+  {code:'iptime-ax3000se',model:'ipTIME AX3000SE',profile:'iptime_ax3000se',recoveryVerified:false},
+  {code:'iptime-ax3000q',model:'ipTIME AX3000Q',profile:'iptime_ax3000q',recoveryVerified:false,transferSupported:true}
 ];
 // Public selection is intentionally narrower than the native development catalog.
 // Add a model only after its installation workflow has been validated for release.
 const PUBLIC_DEVICE_CODES: ReadonlySet<string> = new Set(['iptime-ax3000sm']);
 export function publicDevices(devices: readonly Device[]): Device[] {
   return devices.filter(d=>PUBLIC_DEVICE_CODES.has(d.code)||
-    (d.code===Q_MODEL&&d.qStable===true&&d.profile==='iptime_ax3000q'&&d.transferSupported===true));
+    (d.code===Q_MODEL&&d.profile==='iptime_ax3000q'&&d.transferSupported===true));
 }
 export const Q_MODEL = 'iptime-ax3000q';
-// Local test installs: every local model in development, only registered AX3000Q
-// builds in the Windows production app. The native picker still pins both hashes.
-export function localInstallDevices(catalog:readonly Device[],dev:boolean,platform:string):Device[] {
-  const all=localDevices(catalog);
-  if(dev)return all;
-  return platform==='windows'?all.filter(d=>d.code===Q_MODEL&&!!d.qBuilds?.length):[];
-}
-// Which install task can currently take an AX3000Q: Hub Stable first, then the
-// local test manifest. null means this build has no way to install it.
-export function qInstallTask(catalog:readonly Device[],local:boolean):'stable'|'local'|null {
-  if(publicDevices(catalog).some(d=>d.code===Q_MODEL))return 'stable';
-  return local&&localDevices(catalog).some(d=>d.code===Q_MODEL)?'local':null;
-}
 // Fixed native category, issued before any PC network change or router command.
 export function oemAlreadyInstalled(error:unknown):boolean {
   return typeof error==='string'&&error.startsWith('[Q_OEM] ');
 }
 export function requiresIdentity(code:string):boolean {
   return code==='iptime-ax3000sm' || code===Q_MODEL;
-}
-export function localDevices(catalog:readonly Device[]):Device[] {
-  return catalog.filter(d=>d.code==='iptime-ax3000sm' ||
-    (d.code===Q_MODEL && d.profile==='iptime_ax3000q' && d.transferSupported===true));
 }
 export const demoAdapters: Adapter[] = [{index:1,name:'이더넷 (예시)',description:'USB Gigabit Ethernet · 가상 데이터',status:'Up',mac:'00-00-00-00-00-00',guid:'00000000-0000-0000-0000-000000000000'}];
 export const steps = ['공유기 선택','설치 준비','연결 확인','복구 모드','펌웨어 전송','마침'] as const;
@@ -188,9 +172,9 @@ export function storageOptimizationAvailable(report:BootReport|null):boolean {
 export function canPrepareSysupgrade(report:BootReport|null, net:NetworkStatus|null):boolean {
   return !!report && (report.expectedModel==='iptime-ax3000sm'||(report.expectedModel===Q_MODEL&&storageOptimizationAvailable(report))) && report.networkRestored && net?.pending===false && bootVerified(report) && report.identity==='match' && (report.storage==='factory_pending'||storageOptimizationAvailable(report));
 }
-// The local pair shares an expiry. Factory bytes are consumed before stage two.
-export function qUpgradeReady(report:BootReport|null,net:NetworkStatus|null,pin:string|null|undefined,expires:number,now:number):boolean {
-  return !!pin && report?.expectedModel===Q_MODEL && report.expectedBuildId===pin && report.actualBuildId===pin &&
+// The verified pair shares an expiry. Factory bytes are consumed before stage two.
+export function qUpgradeReady(report:BootReport|null,net:NetworkStatus|null,build:string|null|undefined,expires:number,now:number):boolean {
+  return !!build && report?.expectedModel===Q_MODEL && report.expectedBuildId===build && report.actualBuildId===build &&
     canPrepareSysupgrade(report,net) && Number.isSafeInteger(expires) && Number.isSafeInteger(now) && expires-now>=150;
 }
 export type LocalFactoryMetadata = {buildId:string; sha256:string; sysupgradeSha256:string};

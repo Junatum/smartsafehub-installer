@@ -59,54 +59,56 @@ pub fn verify_failsafe(source: Ipv4Addr) -> Result<(),String> {
 // Only fixed entry points; the read-only probe never calls recovery_entry.
 fn run_ssh(source: Ipv4Addr, minimum: Option<u32>) -> Result<Vec<u8>,String> {
     let dir=crate::ssh_client::Workspace::new()?;
-    run_fixed(&dir,source,minimum,None,None)
+    run_fixed(&dir,source,minimum,None,"")
 }
 
 pub struct QSession {
     dir:crate::ssh_client::Workspace,
     peer:String,
-    build:Option<&'static str>,
+    build:String,
     boot:String,
 }
 
 const Q_CHECK:&str=include_str!("recovery/q-check.sh");
 const Q_WRITE:&str=include_str!("recovery/q-prepare.sh");
-enum QStep<'a> { Compact, Expanded, Automatic(&'a str), Recheck, Apply(&'a str) }
+enum QStep<'a> { Inspect, Automatic(&'a str), Recheck, Apply(&'a str) }
 
 impl QSession {
-    pub fn inspect(s:&crate::network::FailsafeSession,expected:Option<&str>,build:Option<&'static str>)->Result<Self,String>{
+    pub fn inspect(s:&crate::network::FailsafeSession,expected:&str,build:&str)->Result<Self,String>{
         let dir=crate::ssh_client::Workspace::new()?;
-        let step=if expected.is_some(){QStep::Expanded}else{QStep::Compact};
-        let out=run_fixed(&dir,s.source,None,Some(step),build).map_err(|_|"AX3000Q Failsafe 인증에 실패했습니다. WPS 진입, LAN1 및 저장공간 구성을 확인하세요.")?;
+        let out=run_fixed(&dir,s.source,None,Some(QStep::Inspect),build).map_err(|_|"AX3000Q Failsafe 인증에 실패했습니다. WPS 진입, LAN1 및 저장공간 구성을 확인하세요.")?;
         let boot=std::str::from_utf8(&out).ok().and_then(|v|v.strip_suffix('\n')).filter(|v|valid_mac(v))
             .ok_or("AX3000Q 부트로더 주소 확인 실패")?.to_owned();
-        if expected.is_some_and(|v|v!=boot){return Err("점검한 공유기와 다른 기기입니다.".into());}
+        if expected!=boot{return Err("점검한 공유기와 다른 기기입니다.".into());}
         s.verify()?;
-        Ok(Self{dir,peer:s.peer_mac.clone(),boot,build})
+        Ok(Self{dir,peer:s.peer_mac.clone(),boot,build:build.into()})
     }
-    pub fn auto_check(s:&crate::network::FailsafeSession,expected:&str,id:&str,build:&'static str)->Result<Self,String>{
+    pub fn auto_check(s:&crate::network::FailsafeSession,expected:&str,id:&str,build:&str)->Result<Self,String>{
         let dir=crate::ssh_client::Workspace::new()?;
-        let out=run_fixed(&dir,s.source,None,Some(QStep::Automatic(id)),Some(build))?;
+        let out=run_fixed(&dir,s.source,None,Some(QStep::Automatic(id)),build)?;
         if out!=format!("{expected}\n").as_bytes(){return Err(unknown());}
         s.verify()?;
-        Ok(Self{dir,peer:s.peer_mac.clone(),build:Some(build),boot:expected.into()})
+        Ok(Self{dir,peer:s.peer_mac.clone(),build:build.into(),boot:expected.into()})
     }
     pub fn recheck(&self,s:&crate::network::FailsafeSession)->Result<(),String>{
         if !self.peer.eq_ignore_ascii_case(&s.peer_mac){return Err("Failsafe 연결 대상 변경".into());}
         s.verify()?;
-        let out=run_fixed(&self.dir,s.source,None,Some(QStep::Recheck),self.build)?;
+        let out=run_fixed(&self.dir,s.source,None,Some(QStep::Recheck),&self.build)?;
         if out!=format!("{}\n",self.boot).as_bytes(){return Err("Failsafe 재검증 실패".into());}
         s.verify()
     }
     pub fn apply(self,s:&crate::network::FailsafeSession,size:usize)->Result<Prepared,String>{
-        let out=run_fixed(&self.dir,s.source,Some(required_pebs(size)),Some(QStep::Apply(&self.boot)),self.build)?;
+        let out=run_fixed(&self.dir,s.source,Some(required_pebs(size)),Some(QStep::Apply(&self.boot)),&self.build)?;
         let p=parse_oem_prepared(&out,required_pebs(size))?;
         if p.available_pebs!=502 || p.released_pebs!=767 || p.boot_mac!=self.boot{return Err(unknown());}
         Ok(p)
     }
 }
 
-fn run_fixed(dir:&crate::ssh_client::Workspace,source:Ipv4Addr,minimum:Option<u32>,q:Option<QStep<'_>>,build:Option<&'static str>)->Result<Vec<u8>,String>{
+fn run_fixed(dir:&crate::ssh_client::Workspace,source:Ipv4Addr,minimum:Option<u32>,q:Option<QStep<'_>>,build:&str)->Result<Vec<u8>,String>{
+    // The build is written into the inspection script, so only its exact form is allowed.
+    if q.is_some() && !installer_engine::ax3000q::valid_build(build) {return Err(unknown());}
+    let build=build.to_owned();
     let octets=source.octets();
     if octets[..3] != [192,168,1] || !(2..=254).contains(&octets[3]) { return Err("Failsafe용 PC 주소를 확인하세요.".into()); }
     let strict=if matches!(&q,Some(QStep::Apply(_)|QStep::Recheck)){"StrictHostKeyChecking=yes"}else{"StrictHostKeyChecking=accept-new"};
@@ -121,9 +123,8 @@ fn run_fixed(dir:&crate::ssh_client::Workspace,source:Ipv4Addr,minimum:Option<u3
     let write_q=matches!(&q,Some(QStep::Apply(_)));
     let (script,entry):(&'static str,&'static [u8])=match q {
         None=>(SCRIPT,entry),
-        Some(QStep::Automatic(_))=>(Q_CHECK,b"\nq_check expanded && [ \"$build\" = \"$registered_build\" ] && [ \"$(cat /tmp/q-session)\" = \"$1\" ] && echo \"$boot\"\n"),
-        Some(QStep::Compact)=>(Q_CHECK,b"\nq_check compact && echo \"$boot\"\n"),
-        Some(QStep::Expanded|QStep::Recheck)=>(Q_CHECK,b"\nq_check expanded && echo \"$boot\"\n"),
+        Some(QStep::Automatic(_))=>(Q_CHECK,b"\nq_check && [ \"$(cat /tmp/q-session)\" = \"$1\" ] && echo \"$boot\"\n"),
+        Some(QStep::Inspect|QStep::Recheck)=>(Q_CHECK,b"\nq_check && echo \"$boot\"\n"),
         Some(QStep::Apply(_))=>(Q_CHECK,b"\nq_prepare \"$1\"\n"),
     };
     // Fixed local client binary, no user ssh config, passwords, agent, private keys,
@@ -149,9 +150,7 @@ fn run_fixed(dir:&crate::ssh_client::Workspace,source:Ipv4Addr,minimum:Option<u3
     let mut input=child.stdin.take().ok_or_else(unknown)?;
     let writer=std::thread::spawn(move || {
         if script==Q_CHECK {
-            if let Some((channel,(id,_,_)))=build.and_then(installer_engine::boot::q_release){
-                writeln!(input,"registered_build={id}\nq_channel={channel}")?;
-            }
+            writeln!(input,"expected_build={build}")?;
         }
         input.write_all(script.replace("\r\n","\n").as_bytes())?;
         if write_q { input.write_all(Q_WRITE.replace("\r\n","\n").as_bytes())?; }

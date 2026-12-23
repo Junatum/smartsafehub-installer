@@ -59,6 +59,17 @@ test('multiple approved platforms and public source repository override',async t
  assert.deepEqual(m.artifacts.map(x=>[x.os,x.arch,x.supported_devices]),[['windows','x86_64',['iptime-ax3000sm']],['macos','aarch64',['iptime-ax3000sm']]]);
 });
 
+test('AX3000Q is listed only on platforms with their own approval',async t=>{
+ const {directory,options}=await staging(t);
+ await writeFile(join(directory,filename),'win');
+ await writeFile(join(directory,'smartsafehub-installer-macos-x64.dmg'),'mac');
+ const approved=['windows-x64','macos-x64'];
+ for(const approvedQ of [['macos-arm64'],['windows-x64','windows-x64'],'windows-x64'])
+  await assert.rejects(createManifest({...options,approved,approvedQ}),/matching platform/);
+ const m=JSON.parse(await readFile(await createManifest({...options,approved,approvedQ:['windows-x64']}),'utf8'));
+ assert.deepEqual(m.artifacts.map(x=>x.supported_devices),[['iptime-ax3000sm','iptime-ax3000q'],['iptime-ax3000sm']]);
+});
+
 test('reject missing approval, invalid commit, repository, platform and missing/empty file',async t=>{
  const {directory,options}=await staging(t);
  for(const change of [{confirm:false},{sourceCommit:'main'},{sourceRepository:'../bad'},{approved:[]},{approved:['windows-x64','windows-x64']},{approved:['unknown']}])await assert.rejects(createManifest({...options,...change}));
