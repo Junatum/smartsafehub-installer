@@ -1,0 +1,7 @@
+# OpenWrt shell input must retain Unix line endings on Windows checkouts.
+*.sh text eol=lf
+scripts/ax3000q/35_q_once text eol=lf
+scripts/ax3000q/q-control text eol=lf
+engine/src/q*.txt text eol=lf
+engine/src/q6.pin text eol=lf
+*.signed binary

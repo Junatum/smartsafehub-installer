@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
-import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
+import {createHash,generateKeyPairSync,verify} from 'node:crypto';
+import {mkdtempSync,writeFileSync,rmSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {approvedRows,verifyCandidate} from '../scripts/ax3000q/register.mjs';
@@ -36,4 +36,25 @@ for(const [channel,branch] of [['beta','develop'],['stable','production']]){
 test('Q release requires matching platform approval',async()=>{
  await assert.rejects(createManifest({directory:'.',sourceCommit:'a'.repeat(40),confirm:true,
  approved:['macos-arm64'],approvedQ:['windows-x64']}),/matching platform/);
+});
+
+import {signedCatalog, publicHex} from '../scripts/ax3000q/catalog.mjs';
+test('signed catalogs require a matching operator key and unique approved builds',()=>{
+ const {privateKey,publicKey}=generateKeyPairSync('ed25519');
+ const row=['beta','20261225T010101Z-aaaaaaaaaaaa','a'.repeat(64),'b'.repeat(64)].join(' ');
+ const key=publicHex(publicKey);
+ const data=signedCatalog(privateKey,key,[row]);
+ assert.equal(data.subarray(64).toString(),'SmartSafeHub/ax3000q_v1/catalog/1\n'+row+'\n');
+ assert.ok(verify(null,data.subarray(64),publicKey,data.subarray(0,64)));
+ assert.throws(()=>signedCatalog(privateKey,'disabled',[row]));
+ assert.throws(()=>signedCatalog(privateKey,key,[row,row]));
+ assert.throws(()=>signedCatalog(privateKey,key,[row.replace('20261225T010101Z-aaaaaaaaaaaa','20261223T105411Z-252b729f6060')]));
+});
+
+test('the verified macOS pair is present on a clean Windows checkout',()=>{
+ const rows=approvedRows(readFileSync(new URL('../engine/src/q-verified.txt',import.meta.url),'utf8'));
+ const pin=rows.find(r=>r.id==='20261223T105411Z-252b729f6060');
+ assert.equal(pin.channel,'beta');
+ assert.equal(pin.f,'37ff43c184841edb850ea0bd79424c1139bfa1764a27b859a91f8679e53dfc78');
+ assert.equal(pin.u,'45db7b10b43171bc71b9ddb72f25c5b27e1cdc258eb7213e8f2733e04e5ffabf');
 });

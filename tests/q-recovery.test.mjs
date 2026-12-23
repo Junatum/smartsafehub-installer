@@ -90,12 +90,12 @@ test('Q native consent, pinned recheck and one-shot guard precede apply',()=>{
 test('Q6 storage checks reject an unpaired build and accept the exact paired ROM',unix,t=>{
  const q6='20261223T000000Z-252b729f6060',f=fixture(t);
  assert.notEqual(f.run('q_check expanded',q6).status,0);
- assert.equal(f.run('q6_id='+q6+'; q_check expanded',q6).status,0);
+ assert.equal(f.run('registered_build='+q6+'; q_check expanded',q6).status,0);
  assert.equal(f.writes(),'');
 });
 test('Q stable failsafe binds channel and registered ROM before writing',unix,t=>{
  const f=fixture(t,false), id='20261224T010203Z-abcdef123456';
- const cmd='q6_id='+id+'; q_channel=stable; q_check expanded';
+ const cmd='registered_build='+id+'; q_channel=stable; q_check expanded';
  assert.equal(f.run(cmd,id,'stable').status,0);
  assert.notEqual(f.run(cmd,id,'beta').status,0);
  assert.notEqual(f.run(cmd,id.replace('24T','25T'),'stable').status,0);

@@ -41,10 +41,10 @@ q_identity() {
     [ "$(jsonfilter -i "$meta" -e '@.channel')" = "${q_channel:-beta}" ] &&
     [ "$(jsonfilter -i "$meta" -e '@.region')" = KR ] || return 1
     build="$(jsonfilter -i "$meta" -e '@.build_id')" || return 1
-    [ -z "${q6_id:-}" ] || [ "$build" = "$q6_id" ] || return 1
+    [ -z "${registered_build:-}" ] || [ "$build" = "$registered_build" ] || return 1
     case "$build" in
         20261222T084748Z-252b729f6060) ;;
-        20261222T135926Z-252b729f6060|"${q6_id:-disabled}")
+        20261222T135926Z-252b729f6060|"${registered_build:-disabled}")
             [ "$build" != disabled ] || return 1
             hash="$(sha256sum /www/cgi-bin/smartsafehub-install-status)" || return 1
             [ "${hash%% *}" = a24581ef3f1371682dc4a5001f0be308642067f30271ded69d8181efefd9c934 ] || return 1 ;;
@@ -70,7 +70,7 @@ q_check() {
     umask 077
     q_identity && [ -x /usr/sbin/ubirmvol ] && [ -x /usr/sbin/ubimkvol ] || return 1
     if [ "$1" = expanded ]; then
-        { [ "$build" = 20261222T135926Z-252b729f6060 ] || [ "$build" = "${q6_id:-disabled}" ]; } &&
+        { [ "$build" = 20261222T135926Z-252b729f6060 ] || [ "$build" = "${registered_build:-disabled}" ]; } &&
         q_layout ' 0:kernel:36 1:rootfs:52 2:rootfs_data:767' 0 && q_mounts 2 || return 1
     else
         case "$1" in compact) ;; *) return 1 ;; esac

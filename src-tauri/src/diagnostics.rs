@@ -5,8 +5,8 @@ use tauri::Manager;
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all="snake_case")]
 enum Code {
-    QAutoStart,QAutoReady,QAutoFailed,QDhcpRequired,#[serde(rename="q_before_767_free_0")] QBefore767Free0,#[serde(rename="q_after_265_free_502")] QAfter265Free502,QUpgradeStart,QUpgradeScheduled,QUpgradeVerified,QUpgradeFailed,QOutcomeUnknown,QCheckCompact,QCheckExpanded,QCheckFailed,FirmwareStart,FirmwareReady,FirmwareFailed,AdapterFound,AdapterMissing,AdapterFailed,
-    NetworkApply,NetworkApplied,NetworkFailed,WinFirewallReady,WinFirewallClean,WinFirewallPrepareFailed,WinFirewallCleanupFailed,WinNetworkAdmin,WinNetworkPending,WinNetworkBaseline,WinNetworkBaselineInterfaceCount,WinNetworkBaselineDhcpMode,WinNetworkBaselineSavedAddress,WinNetworkBaselineSavedRoute,WinNetworkBaselineActiveAddress,WinNetworkBaselineActiveRoute,WinNetworkBaselineStaticIncomplete,WinNetworkBaselineStaticAddress,WinNetworkBaselineStaticRoute,WinNetworkAddressInUse,WinNetworkSubnetConflict,WinNetworkAdapter,WinNetworkSnapshotInterface,WinNetworkSnapshotAddress,WinNetworkSnapshotRoute,WinNetworkSnapshotDns,WinNetworkNetsh,WinNetworkAlias,WinNetworkVerify,WinNetworkPersistent,WinNetworkConfigChanged,WinNetworkOther,WinNetworkRollback,WinNetworkStart,WinNetworkExit,WinNetworkResponse,RestoreStart,Restored,RestoreFailed,
+    QAutoStart,QAutoReady,QAutoFailed,QDhcpRequired,#[serde(rename="q_before_767_free_0")] QBefore767Free0,#[serde(rename="q_after_265_free_502")] QAfter265Free502,QUpgradeStart,QUpgradeScheduled,QUpgradeVerified,QUpgradeFailed,QOutcomeUnknown,QCheckCompact,QCheckExpanded,QCheckFailed,QOemPresent,FirmwareStart,FirmwareReady,FirmwareFailed,AdapterFound,AdapterMissing,AdapterFailed,
+    NetworkApply,NetworkApplied,NetworkFailed,WinFirewallReady,WinFirewallClean,WinFirewallPrepareFailed,WinFirewallCleanupFailed,WinNetworkBootAddress,WinNetworkBootRoute,WinNetworkBootArp,WinNetworkBootNeighbor,WinNetworkAdmin,WinNetworkPending,WinNetworkBaseline,WinNetworkBaselineInterfaceCount,WinNetworkBaselineDhcpMode,WinNetworkBaselineSavedAddress,WinNetworkBaselineSavedRoute,WinNetworkBaselineActiveAddress,WinNetworkBaselineActiveRoute,WinNetworkBaselineStaticIncomplete,WinNetworkBaselineStaticAddress,WinNetworkBaselineStaticRoute,WinNetworkAddressInUse,WinNetworkSubnetConflict,WinNetworkAdapter,WinNetworkSnapshotInterface,WinNetworkSnapshotAddress,WinNetworkSnapshotRoute,WinNetworkSnapshotDns,WinNetworkNetsh,WinNetworkAlias,WinNetworkVerify,WinNetworkPersistent,WinNetworkConfigChanged,WinNetworkOther,WinNetworkRollback,WinNetworkStart,WinNetworkExit,WinNetworkResponse,RestoreStart,Restored,RestoreFailed,
     ResetIdle,ResetWaitOff,ResetWaitOn,ResetBuffer,ResetCountdown,ResetDone,ResetTimeout,ResetLedConfirmed,
     ProbeStart,ProbeFound,ProbeNoResponse,ProbeFailed,TransferStart,TransferAcked,TransferFailed,
     RecoveryRevalidateStart,TransferIoStart,TransferSocketReady,TransferNotStarted,RecoveryRevalidateFailed,TransferPrepareFailed,TransferIoFailed,TransferOutcomeUnknown,
@@ -26,7 +26,7 @@ enum Mode { Install, Restore, Simulation }
 pub struct Report { mode:Mode, model:Option<String>, events:Vec<Event>, #[serde(default,skip_serializing_if="Option::is_none")] tftp:Option<installer_engine::tftp::TransferStats> }
 impl Report {
     fn valid(&self)->bool {
-        self.model.as_deref().map_or(true,|m|installer_engine::devices::find(m).is_some() || crate::q_lab(m)) && self.events.len()<=256 && self.events.iter().all(|e|e.elapsed_ms<=86_400_000) && self.tftp.as_ref().map_or(true,|t|!matches!(self.mode,Mode::Simulation) && t.valid())
+        self.model.as_deref().map_or(true,|m|installer_engine::devices::find(m).is_some() || crate::supports_q(m)) && self.events.len()<=256 && self.events.iter().all(|e|e.elapsed_ms<=86_400_000) && self.tftp.as_ref().map_or(true,|t|!matches!(self.mode,Mode::Simulation) && t.valid())
     }
 }
 pub fn save(app:tauri::AppHandle, report:Report)->Result<String,String>{

@@ -125,13 +125,16 @@ function Snapshot($i) {
 function Saved-DhcpCompatible($s,$expected) {
     return ($expected -in @('Enabled','Disabled') -and $s.persistentDhcp -is [string] -and $s.persistentDhcp -in @('', $expected))
 }
-function Check-Baseline($s) {
+function Check-Baseline($s,$model) {
     if ($s.dhcp -ne 'Enabled' -or !(Saved-DhcpCompatible $s 'Enabled')) { throw 'BASELINE_DHCP_MODE' }
     if (@($s.persistentAddresses).Count -ne 0) { throw 'BASELINE_SAVED_ADDRESS' }
     if ($s.persistentRouteCount -ne 0) { throw 'BASELINE_SAVED_ROUTE' }
     if (@($s.addresses | Where-Object { $_.origin -notin @('Dhcp','WellKnown') }).Count -ne 0) { throw 'BASELINE_ACTIVE_ADDRESS' }
     if (!(Dhcp-RoutesCompatible $s)) { throw 'BASELINE_ACTIVE_ROUTE' }
-    if (@($s.addresses | Where-Object ip -eq $ip).Count -ne 0) { throw 'ADDRESS_IN_USE' }
+    $same = @($s.addresses | Where-Object ip -eq $ip)
+    if ($same.Count -and !($model -eq 'iptime-ax3000q' -and $ip -eq '192.168.1.100' -and
+        $same.Count -eq 1 -and $same[0].origin -eq 'Dhcp' -and $same[0].state -eq 'Preferred' -and
+        !$same[0].skip -and $same[0].prefix -eq 24)) { throw 'ADDRESS_IN_USE' }
 }
 # Static connections are never replaced: add only one ActiveStore address, and
 # remove only that exact address on recovery. Preserve existing routing and DNS.
@@ -197,7 +200,7 @@ function Read-Journal {
     if ($j.ip -eq '192.168.0.100' -and $j.model -notin @('iptime-ax3000sm','iptime-ax3000se','iptime-ax3000q')) { throw 'BAD_JOURNAL' }
     if ($j.ip -eq '192.168.1.100' -and $j.model -notin @('iptime-ax3000sm','iptime-ax3000q')) { throw 'BAD_JOURNAL' }
     $script:ip = [string]$j.ip
-    if ($j.schema -eq 1) { Check-Baseline $j.original }
+    if ($j.schema -eq 1) { Check-Baseline $j.original $j.model }
     elseif ($j.schema -eq 2 -and $j.mode -eq 'static-alias') { Check-StaticBaseline $j.original }
     else { throw 'BAD_JOURNAL' }
     return $j
@@ -260,8 +263,19 @@ function Apply {
     if ($i -ne [uint32]$env:SSHUB_INDEX -or [string]$a.Status -ne 'Up') { throw 'ADAPTER_CHANGED' }
     $s = Snapshot $i
     $static = $s.dhcp -eq 'Disabled'
-    if ($static) { Check-StaticBaseline $s } else { Check-Baseline $s }
-    if (@(Read-NetworkRows 'address' 'ActiveStore' | Where-Object { $_.IPAddress -eq $ip }).Count -ne 0) { throw 'ADDRESS_IN_USE' }
+    if ($static) { Check-StaticBaseline $s } else { Check-Baseline $s $env:SSHUB_MODEL }
+    $owners = @(Read-NetworkRows 'address' 'ActiveStore' | Where-Object { $_.IPAddress -eq $ip })
+    # The controller requires .100. Only the selected NIC's own preferred
+    # DHCP lease may transition to the same temporary ActiveStore address.
+    if ($owners.Count -or @($s.addresses | Where-Object ip -eq $ip).Count) {
+        $ownLease = !$static -and $ip -eq '192.168.1.100' -and $env:SSHUB_MODEL -eq 'iptime-ax3000q' -and
+            $owners.Count -eq 1 -and $owners[0].InterfaceIndex -eq $i -and
+            (Network-Enum $owners[0].PrefixOrigin 'origin') -eq 'Dhcp' -and
+            (Network-Enum $owners[0].AddressState 'state') -eq 'Preferred' -and
+            !$owners[0].SkipAsSource -and $owners[0].PrefixLength -eq 24 -and
+            @($s.addresses | Where-Object { $_.ip -eq $ip -and $_.origin -eq 'Dhcp' -and $_.state -eq 'Preferred' -and !$_.skip -and $_.prefix -eq 24 }).Count -eq 1
+        if (!$ownLease) { throw 'ADDRESS_IN_USE' }
+    }
     Check-Overlap $i
     $original = $s
     if ($static) {
@@ -341,13 +355,26 @@ function Pending-Adapter {
     if (@($s.routes | Where-Object { $_.destination -eq ($peerIp -replace '\.1$','.0/24') -and $_.nextHop -eq '0.0.0.0' -and $_.protocol -eq 'Local' }).Count -ne 1) { throw 'CONFIG_CHANGED' }
     return $i
 }
+function Wait-Peer($i,$mac) {
+    # SendARP can finish before the neighbor table reflects its result.
+    for ($attempt=0; $attempt -lt 6; $attempt++) {
+        if ($attempt) { Start-Sleep -Milliseconds 150 }
+        $n = @(Get-NetNeighbor -InterfaceIndex $i -AddressFamily IPv4 -IPAddress $peerIp -ErrorAction SilentlyContinue)
+        if ($n.Count -gt 1) { return $false }
+        if (!$n.Count) { continue }
+        $ll = ([string]$n[0].LinkLayerAddress).Replace(':','-')
+        if ($ll -and $ll -ne '00-00-00-00-00-00' -and $ll -ne $mac) { return $false }
+        if ($n[0].State -eq 'Reachable' -and $ll -eq $mac) { break }
+    }
+    if ($attempt -ge 6) { return $false }
+    return $true
+}
 function Probe {
     $i = Pending-Adapter
     $mac = Get-PeerMac $i
     if (!$mac) { return $null }
     if ($mac -notmatch '^([0-9A-F]{2}-){5}[0-9A-F]{2}$' -or $mac -eq '00-00-00-00-00-00' -or $mac -eq $env:SSHUB_MAC -or ([Convert]::ToInt32($mac.Substring(0,2),16) -band 1)) { throw 'BAD_PEER' }
-    $n = @(Get-NetNeighbor -InterfaceIndex $i -AddressFamily IPv4 -IPAddress $peerIp -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Reachable' -and $_.LinkLayerAddress -eq $mac })
-    if ($n.Count -eq 1) { return $mac }
+    if (Wait-Peer $i $mac) { return $mac }
     return $null
 }
 # Read-only check after network restoration. No DHCP renewal, new aliases or route changes.
@@ -362,19 +389,26 @@ function Boot-Candidate([bool]$stock = $false) {
     # Check-Overlap uses the current /24. Never probe through another interface.
     $script:ip = "$subnet.2"
     Check-Overlap $i
-    $found = @(Find-NetRoute -RemoteIPAddress $peerIp -ErrorAction Stop)
-    $source = @($found | Where-Object { $_.IPAddress -and $_.InterfaceIndex -eq $i })
-    $route = @($found | Where-Object { $_.DestinationPrefix -and $_.InterfaceIndex -eq $i })
-    if ($source.Count -ne 1 -or $route.Count -ne 1 -or $route[0].DestinationPrefix -ne "$subnet.0/24" -or $route[0].NextHop -ne '0.0.0.0' -or (Network-Enum $route[0].Protocol 'protocol') -ne 'Local') { return $null }
+    # A read-only route check needs only the currently active IPv4 addresses.
+    $script:bootIssue = 'BOOT_ADDRESS'
+    $active = @(Read-NetworkRows 'address' 'ActiveStore' | Where-Object { $_.InterfaceIndex -eq $i } | ForEach-Object { Address-Record $_ } |
+        Where-Object { $_.prefix -eq 24 -and $_.state -eq 'Preferred' -and !$_.skip -and $_.ip.StartsWith("$subnet.") -and $_.ip -notin @("$subnet.0","$subnet.1","$subnet.255") })
+    if (!$active.Count) { return $null }
+    $script:bootIssue = 'BOOT_ROUTE'
+    try { $found = @(Find-NetRoute -RemoteIPAddress $peerIp -ErrorAction Stop) } catch { return $null }
+    $source = @($found | Where-Object { $_.IPAddress })
+    $route = @($found | Where-Object { $_.DestinationPrefix })
+    if ($source.Count -ne 1 -or $route.Count -ne 1 -or $source[0].InterfaceIndex -ne $i -or $route[0].InterfaceIndex -ne $i -or
+        $route[0].DestinationPrefix -ne "$subnet.0/24" -or $route[0].NextHop -ne '0.0.0.0' -or (Network-Enum $route[0].Protocol 'protocol') -ne 'Local') { return $null }
     $src = [string]$source[0].IPAddress
-    if ($src -notmatch ('^' + [regex]::Escape($subnet) + '\.[0-9]{1,3}$') -or $src -in @("$subnet.0","$subnet.1","$subnet.255")) { return $null }
-    $s = Snapshot $i
-    if (@($s.addresses | Where-Object { $_.ip -eq $src -and $_.prefix -eq 24 -and $_.state -eq 'Preferred' }).Count -ne 1) { return $null }
+    if (@($active | Where-Object { $_.ip -eq $src }).Count -ne 1) { return $null }
     $script:ip = $src
+    $script:bootIssue = 'BOOT_ARP'
     $mac = Get-PeerMac $i
     if (!$mac -or $mac -notmatch '^([0-9A-F]{2}-){5}[0-9A-F]{2}$' -or $mac -eq $env:SSHUB_MAC) { return $null }
-    $n = @(Get-NetNeighbor -InterfaceIndex $i -AddressFamily IPv4 -IPAddress $peerIp -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Reachable' -and $_.LinkLayerAddress -eq $mac })
-    if ($n.Count -ne 1) { return $null }
+    $script:bootIssue = 'BOOT_NEIGHBOR'
+    if (!(Wait-Peer $i $mac)) { return $null }
+    $script:bootIssue = $null
     $script:bootSource = $src
     return $mac
 }
@@ -387,6 +421,11 @@ try {
         'restore' { Restore }
         'probe' { $peerMac = Probe }
         'boot' { $peerMac = Boot-Candidate }
+        'q_check' {
+            if ($env:SSHUB_MODEL -ne 'iptime-ax3000q') { throw 'BAD_MODEL' }
+            $peerMac = Boot-Candidate
+            if (!$peerMac) { throw $script:bootIssue }
+        }
         'stock_boot' { if ($env:SSHUB_MODEL -notin @('iptime-ax3000sm','iptime-ax3000q')) { throw 'BAD_MODEL' }; $peerMac = Boot-Candidate $true }
         'stock_handoff' {
             if ($env:SSHUB_MODEL -notin @('iptime-ax3000sm','iptime-ax3000q')) { throw 'BAD_MODEL' }

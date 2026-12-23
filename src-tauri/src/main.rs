@@ -18,10 +18,28 @@ use tauri::Emitter;
 use serde::Serialize;
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct DeviceDto { q_stable:bool, q_builds:Vec<&'static str>, q_build:Option<&'static str>, transfer_supported: bool, code: &'static str, model: &'static str, profile: &'static str, recovery_verified: bool }
+struct DeviceDto {
+    q_stable: bool,
+    q_builds: Vec<&'static str>,
+    transfer_supported: bool,
+    code: &'static str,
+    model: &'static str,
+    profile: &'static str,
+    recovery_verified: bool,
+}
 #[tauri::command]
 fn list_devices() -> Vec<DeviceDto> {
-    installer_engine::devices::DEVICES.iter().chain(std::iter::once(&installer_engine::devices::Q_DEVICE).filter(|d| q_lab(d.code))).map(|d| DeviceDto { q_stable:d.code==installer_engine::devices::Q && installer_engine::boot::q_catalog().iter().any(|(ch,_)|*ch=="stable"), q_builds:installer_engine::boot::q_catalog().into_iter().map(|(_,p)|p.0).collect(), q_build:installer_engine::boot::q_pin().map(|p|p.0), transfer_supported: transfer_enabled(d.code), code:d.code, model:d.model, profile:d.profile, recovery_verified:d.recovery_verified }).collect()
+    use installer_engine::{boot::q_catalog, devices::{DEVICES, Q_DEVICE}};
+    let catalog = q_catalog();
+    DEVICES.iter().chain(std::iter::once(&Q_DEVICE).filter(|d| supports_q(d.code)))
+        .map(|d| DeviceDto {
+            q_stable: supports_q(d.code) && catalog.iter().any(|(ch,_)| *ch=="stable"),
+            q_builds: if supports_q(d.code) {
+                catalog.iter().map(|(_,pin)| pin.0).collect()
+            } else { Vec::new() },
+            transfer_supported: transfer_enabled(d.code),
+            code:d.code, model:d.model, profile:d.profile, recovery_verified:d.recovery_verified,
+        }).collect()
 }
 #[tauri::command]
 async fn list_adapters() -> Result<Vec<platform::Adapter>, String> {
@@ -108,7 +126,7 @@ async fn stock_prepare(window: tauri::WebviewWindow, code: String, confirmed: bo
 }
 #[tauri::command]
 async fn stock_verify_failsafe(request: network::Request, isolated: bool) -> Result<(),String> {
-    if isolated && q_lab(&request.model) {
+    if isolated && supports_q(&request.model) {
         return tauri::async_runtime::spawn_blocking(move || network::with_failsafe(&request,|s|firmware::inspect_q(&request,s)))
             .await.map_err(|_|"Failsafe 점검 중단".to_string())?;
     }
@@ -149,7 +167,7 @@ async fn failsafe_window_hint(isolated: bool) -> Result<bool,String> {
 }
 #[tauri::command]
 async fn stock_prepare_recovery(window:tauri::WebviewWindow, request: network::Request, confirmed: bool) -> Result<oem_recovery::Prepared,String> {
-    if confirmed && q_lab(&request.model) {
+    if confirmed && supports_q(&request.model) {
         use tauri_plugin_dialog::{DialogExt,MessageDialogButtons,MessageDialogKind};
         return tauri::async_runtime::spawn_blocking(move || network::with_failsafe(&request,|s|{
             firmware::reclaim_q(&request,s,||window.dialog()
@@ -164,21 +182,44 @@ async fn stock_prepare_recovery(window:tauri::WebviewWindow, request: network::R
 }
 #[tauri::command]
 fn firmware_clear() -> Result<(), String> { boot::clear()?; firmware::clear() }
-fn stock_model(code:&str)->bool { code==oem_recovery::MODEL || q_lab(code) }
+fn stock_model(code:&str)->bool { code==oem_recovery::MODEL || supports_q(code) }
 
 #[tauri::command]
-async fn stock_prepare_q(request:network::Request,confirmed:bool)->Result<(Option<oem_recovery::Prepared>,bool),String>{
-    if !confirmed || !q_lab(&request.model) || !request.valid(){return Err("AX3000Q 지원 환경과 동의를 확인하세요.".into());}
+async fn stock_prepare_q(request:network::Request,confirmed:bool,temporary:bool)->Result<(Option<oem_recovery::Prepared>,bool),String>{
+    if !confirmed || !supports_q(&request.model) || !request.valid(){return Err("AX3000Q 지원 환경과 동의를 확인하세요.".into());}
     #[cfg(target_os="macos")]
     if crate::unix_network::address_mode(&request)=="manual"{
         return Err("[Q_DHCP] Mac 유선 IPv4를 DHCP 사용으로 변경한 뒤 읽기 전용 점검을 다시 실행하세요.".into());
     }
-    tauri::async_runtime::spawn_blocking(move || network::with_boot_route(&request,|route|firmware::prepare_q(&request,route)))
-        .await.map_err(|_|"읽기 전용 점검 중단".to_string())??
+    tauri::async_runtime::spawn_blocking(move || {
+        // OEM firmware has no identity CGI and lives on 192.168.0.1. Report it
+        // before the temporary address, instead of as an ARP failure.
+        if network::q_oem_present(&request)? {
+            return Err("[Q_OEM] 이미 제조사 펌웨어가 설치되어 있습니다.".into());
+        }
+        if temporary {
+            #[cfg(windows)]
+            return network::with_failsafe(&request, |session| {
+                // Same journal, temporary address and peer validation as SM.
+                // Only the Q identity CGI is queried. No SSH or reboot here.
+                let peer = installer_engine::boot::parse_mac(&session.peer_mac)
+                    .ok_or("선택한 공유기의 LAN 주소를 확인하지 못했습니다.")?;
+                let route = network::BootRoute { source: session.source, peer };
+                firmware::prepare_q(&request, &mut || {
+                    session.verify()?;
+                    Ok(route)
+                }, || session.restore())
+            });
+            #[cfg(not(windows))]
+            return Err("Windows에서만 사용할 수 있는 점검입니다.".into());
+        }
+        network::with_boot_route_q(&request,|route|firmware::prepare_q(&request,route,||Ok(())))?
+    })
+        .await.map_err(|_|"읽기 전용 점검 중단".to_string())?
 }
 #[tauri::command]
 async fn q_resume(request:network::Request,confirmed:bool)->Result<boot::Report,String>{
-    if !confirmed || !q_lab(&request.model) || !request.valid(){return Err("AX3000Q LAN1 직결을 확인하세요.".into());}
+    if !confirmed || !supports_q(&request.model) || !request.valid(){return Err("AX3000Q LAN1 직결을 확인하세요.".into());}
     #[cfg(target_os="macos")]
     if crate::unix_network::address_mode(&request)=="manual"{
         return Err("Mac 유선 IPv4를 DHCP 사용으로 변경하세요.".into());
@@ -190,7 +231,7 @@ async fn q_resume(request:network::Request,confirmed:bool)->Result<boot::Report,
 async fn q_action(window:tauri::WebviewWindow,request:network::Request,password:String,isolated:bool,upgrade:bool)->Result<(),String>{
     use tauri_plugin_dialog::{DialogExt,MessageDialogButtons,MessageDialogKind};
     let secret=recovery_pilot::Password::new(password)?;
-    if !q_lab(&request.model)||!isolated||!request.valid(){return Err("AX3000Q LAN1 직결을 확인하세요.".into());}
+    if !supports_q(&request.model)||!isolated||!request.valid(){return Err("AX3000Q LAN1 직결을 확인하세요.".into());}
     tauri::async_runtime::spawn_blocking(move||{
         let (label,message)=if upgrade {
             ("Sysupgrade 설치","검증된 같은 빌드의 추가 펌웨어를 설치합니다. 설정 보존을 요청하지만 데이터가 사라질 수 있습니다. 백업과 전원 연결을 확인하세요.")
@@ -208,11 +249,11 @@ async fn q_action(window:tauri::WebviewWindow,request:network::Request,password:
         })
     }).await.map_err(|_|"[Q_UNKNOWN] 응답 중단. 전원을 유지하고 상태를 확인하세요.".to_string())?
 }
-fn q_lab(code: &str) -> bool {
+fn supports_q(code: &str) -> bool {
     cfg!(any(target_os="macos", target_os="windows")) && code == installer_engine::devices::Q
 }
 fn transfer_enabled(code: &str) -> bool {
-    if code == installer_engine::devices::Q { return q_lab(code); }
+    if code == installer_engine::devices::Q { return supports_q(code); }
     cfg!(any(target_os = "windows", target_os = "macos", target_os = "linux")) && installer_engine::recovery::transfer_allowed(code)
 }
 #[derive(Debug, Serialize)]
@@ -415,6 +456,15 @@ fn main() {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     let _instance = network::instance_lock().expect("Another installer is running or the recovery directory is inaccessible");
     tauri::Builder::default()
+        .setup(|app| {
+            use tauri::Manager;
+            if let Ok(dir) = app.path().app_config_dir() {
+                if let Err(message) = installer_engine::ax3000q::load_extension(&dir.join("ax3000q.signed")) {
+                    eprintln!("{message}. Using embedded releases only.");
+                }
+            }
+            Ok(())
+        })
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, stock_boot_open, boot_recheck, sysupgrade_export, diagnostics_save, local_factory_prepare, local_manifest_prepare, recovery_pilot_test, stock_prepare_auto, openssh_notices, recovery_link, stock_prepare_q, q_resume, q_action, close_installer])
         .on_window_event(|window, event| {

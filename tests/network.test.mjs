@@ -45,7 +45,7 @@ test('static alias is active-only and never overwrites the original IP, DHCP, DN
  const restore=p.slice(p.indexOf('function Restore-Static'),p.indexOf('function Write-Journal'));
  assert.ok(restore.indexOf('Static-Unchanged')<restore.indexOf('Remove-TestAddress $i'));
  assert.match(restore,/RESTORE_VERIFY_FAILED/);
- assert.match(p,/if \(\$j.schema -eq 1\) \{ Check-Baseline \$j.original \}/);
+ assert.match(p,/if \(\$j.schema -eq 1\) \{ Check-Baseline \$j.original \$j.model \}/);
  assert.match(p,/elseif \(\$j.schema -eq 2 -and \$j.mode -eq 'static-alias'\)/);
 });
 test('release requests UAC from Windows before startup; debug and other platforms retain default manifest',()=>{
@@ -168,4 +168,17 @@ test('Windows PowerShell fixtures isolate interface queries and reproduce the Re
  for(const route of ['255.255.255.255/32','224.0.0.0/4','192.168.0.255/32','192.168.0.2/32','192.168.0.0/24','0.0.0.0/0'])assert.ok(ps.includes(route),route);
  assert.match(ps,/\[TimeSpan\]::FromHours\(2\)/);
  assert.match(ps,/actual Realtek finite default and five local routes survive snapshot/);
+});
+
+test('AX3000Q preserves only fixed read-only failure codes and rechecks the same peer',()=>{
+ for(const reason of ['address','route','arp','neighbor']){
+  const code='win_network_boot_'+reason;
+  assert.deepEqual(windowsNetworkFailure('['+code+'] private detail'),[code]);
+ }
+ const fw=read('src-tauri/src/firmware.rs').split('pub fn prepare_q(')[1].split('fn receipt_matches')[0];
+ assert.match(fw,/let first=route\(\)\?/);
+ assert.match(fw,/route\(\)\?!=first/);
+ const ps=['adapters','network'].map(name=>read('src-tauri/src/windows/'+name+'.ps1')).join('\n')
+   .split(/\r?\n/).filter(l=>!l.trimStart().startsWith('#')).join('\n');
+ assert.ok(ps.length+ps.split('"').length<32000);
 });

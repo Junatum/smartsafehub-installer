@@ -225,6 +225,9 @@ function script:Snapshot($i) {
         return @{dhcp='Disabled';persistentDhcp=$savedDhcp;addresses=$addresses;persistentAddresses=@($saved | ForEach-Object {$_.ip});persistentAddressRecords=$saved;routes=$routes;persistentRoutes=$savedRoutes;persistentRouteCount=$savedRoutes.Count;dns=@($dns)}
     }
     $addresses=@(); $routes=@()
+    if ($script:mode -eq 'dhcp' -and $script:qLeaseIndex) {
+        $addresses=@(@{ip=$ip;prefix=24;origin='Dhcp';state='Preferred';skip=$false})
+    }
     if ($script:mode -eq 'static') { $addresses=@(@{ip=$ip;prefix=24;origin='Manual';state='Preferred'}); if ($script:probeRoute) { $routes=@(@{destination=($peerIp -replace '\.1$','.0/24');nextHop='0.0.0.0';protocol='Local';metric=256}) } }
     if ($script:mode -eq 'custom') { $addresses=@(@{ip='10.0.0.2';prefix=24;origin='Manual';state='Preferred'}) }
     if ($script:mode -eq 'dhcp' -and $script:netMgmtLease) {
@@ -238,16 +241,28 @@ function script:Snapshot($i) {
     return @{dhcp=$dhcp;persistentDhcp=$savedDhcp;addresses=$addresses;persistentAddresses=@($savedRecords | ForEach-Object {$_.ip});persistentAddressRecords=$savedRecords;routes=$routes;persistentRouteCount=0;dns=@('1.1.1.1')}
 }
 function script:Get-NetRoute { [CmdletBinding()]param($AddressFamily,$PolicyStore) if ($script:conflict) { [pscustomobject]@{InterfaceIndex=8;NextHop='0.0.0.0';DestinationPrefix=$script:conflictPrefix} } }
-function script:Get-NetIPAddress { [CmdletBinding()]param($AddressFamily,$PolicyStore) }
+function script:Get-NetIPAddress {
+    [CmdletBinding()]param($AddressFamily,$PolicyStore)
+    if ($script:mode -eq 'dhcp' -and $script:qLeaseIndex) {
+        [pscustomobject]@{InterfaceIndex=$script:qLeaseIndex;IPAddress=$ip;PrefixLength=24;AddressState=4;SkipAsSource=$false;PrefixOrigin=3}
+    }
+    if ($script:mode -eq 'boot') {
+        Assert ($PolicyStore -eq 'ActiveStore') 'boot needs active addresses only'
+        [pscustomobject]@{InterfaceIndex=4;IPAddress=$script:sourceIp;PrefixLength=24;AddressState=4;SkipAsSource=$script:skipBoot;PrefixOrigin=3}
+    }
+}
 function script:Find-NetRoute {
     $index=if ($script:wrongBootNic) {8} else {4}
     $prefix=if ($script:wrongBootRoute) {'0.0.0.0/0'} else {'192.168.1.0/24'}
-    [pscustomobject]@{IPAddress='192.168.1.20';InterfaceIndex=$index}
+    [pscustomobject]@{IPAddress=$script:sourceIp;InterfaceIndex=$index}
     [pscustomobject]@{DestinationPrefix=$prefix;InterfaceIndex=$index;NextHop='0.0.0.0';Protocol='Local'}
 }
 function script:Start-Sleep { param($Milliseconds) }
 function script:Get-PeerMac($i) { Assert ($i -eq 4) 'ARP selected interface'; if ($script:peerAvailable) { '02-22-33-44-55-66' } }
-function script:Get-NetNeighbor { if ($script:peerReachable) { [pscustomobject]@{State='Reachable';LinkLayerAddress='02-22-33-44-55-66'} } }
+function script:Get-NetNeighbor {
+    if ($script:delay -gt 0) { $script:delay--; return }
+    if ($script:changedPeer) { return [pscustomobject]@{State='Reachable';LinkLayerAddress='02-22-33-44-55-88'} }
+    if ($script:peerReachable) { [pscustomobject]@{State='Reachable';LinkLayerAddress='02-22-33-44-55-66'} } }
 function script:Set-Address($i,$mode,$store) {
     Assert (Test-Path -LiteralPath $journal) 'write-ahead journal exists'
     Assert ($i -eq 4) 'only target interface'
@@ -347,9 +362,20 @@ $Error.Clear()
     $script:conflictPrefix='192.168.1.0/24'; Assert ((Probe) -eq '02-22-33-44-55-66') 'unrelated boot subnet does not block recovery'; $script:conflict=$false
     $script:probeRoute=$false; Assert-Throws {Probe} 'CONFIG_CHANGED'; Restore
     Reset-Case; $script:ip='192.168.1.2'; Apply; $legacy=Read-Journal; $legacy.PSObject.Properties.Remove('model'); Remove-Item -LiteralPath $journal; Write-Journal $legacy; $script:ip='192.168.0.100'; Restore; Assert (!(Test-Path $journal) -and $script:mode -eq 'dhcp') 'legacy address journal restored'
+    $script:sourceIp='192.168.1.20'
     Reset-Case; $script:mode='boot'; $script:peerAvailable=$true; $script:peerReachable=$true
     Assert ((Boot-Candidate) -eq '02-22-33-44-55-66' -and $script:bootSource -eq '192.168.1.20' -and $script:writes -eq 0) 'boot route and MAC verified without mutation'
-    $script:wrongBootNic=$true; Assert ($null -eq (Boot-Candidate)) 'boot rejects other NIC'; $script:wrongBootNic=$false
+    $script:admin=$false; Assert-Throws { Boot-Candidate } 'ADMIN_REQUIRED'; $script:admin=$true
+    $script:sourceIp='192.168.1.100'; $script:delay=3
+    Assert ((Boot-Candidate) -eq '02-22-33-44-55-66' -and $script:bootSource -eq '192.168.1.100') 'delayed neighbor on .100'
+    $script:changedPeer=$true
+    Assert ($null -eq (Boot-Candidate) -and $script:bootIssue -eq 'BOOT_NEIGHBOR') 'reject changed peer'
+    $script:changedPeer=$false; $script:skipBoot=$true
+    Assert ($null -eq (Boot-Candidate) -and $script:bootIssue -eq 'BOOT_ADDRESS') 'reject skipped address'
+    $script:skipBoot=$false; $script:sourceIp='169.254.1.100'
+    Assert ($null -eq (Boot-Candidate) -and $script:bootIssue -eq 'BOOT_ADDRESS') 'reject self-assigned IP'
+    $script:sourceIp='192.168.1.20'
+    $script:wrongBootNic=$true; Assert ($null -eq (Boot-Candidate) -and $script:bootIssue -eq 'BOOT_ROUTE') 'boot rejects other NIC'; $script:wrongBootNic=$false
     $script:wrongBootRoute=$true; Assert ($null -eq (Boot-Candidate)) 'boot rejects default route'; $script:wrongBootRoute=$false
     # Boot uses 192.168.1.0/24, not the recovery subnet 192.168.0.0/24.
     $script:conflict=$true; $script:conflictPrefix='192.168.1.0/24'; Assert-Throws {Boot-Candidate} 'SUBNET_CONFLICT'
@@ -357,7 +383,7 @@ $Error.Clear()
     $script:conflictPrefix='192.168.0.0/16'; Assert-Throws {Boot-Candidate} 'SUBNET_CONFLICT'
     $script:conflictPrefix='192.168.0.0/24'; Assert ((Boot-Candidate) -eq '02-22-33-44-55-66') 'unrelated recovery subnet does not block boot'; $script:conflict=$false
     Assert ($script:writes -eq 0) 'boot overlap checks do not change IP'
-    $script:peerAvailable=$false; Assert ($null -eq (Boot-Candidate)) 'boot without ARP response'; $script:peerAvailable=$true
+    $script:peerAvailable=$false; Assert ($null -eq (Boot-Candidate) -and $script:bootIssue -eq 'BOOT_ARP') 'boot without ARP response'; $script:peerAvailable=$true
     $script:peerReachable=$false; Assert ($null -eq (Boot-Candidate)) 'boot without reachable neighbor'
     Reset-Case; Apply; Assert-Throws {Boot-Candidate} 'PENDING_RESTORE'; Restore
     # Post-ACK stock handoff is local validation only: no live peer is required.
@@ -386,6 +412,17 @@ $Error.Clear()
         Restore; Assert ($script:mode -eq $initial -and !$script:alias -and $script:writes -eq 4 -and !(Test-Path $journal)) 'restore original configuration after boot check'
     }
     }
+    $env:SSHUB_MODEL='iptime-ax3000q'
+    Reset-Case; $script:ip='192.168.1.100'; $script:peerIp='192.168.1.1'
+    $script:qLeaseIndex=8; Assert-Throws { Apply } 'ADDRESS_IN_USE'
+    Assert ($script:writes -eq 0 -and !(Test-Path $journal)) 'other adapter rejected'
+    $script:qLeaseIndex=4; Apply; $script:probeRoute=$true; $script:peerAvailable=$true; $script:peerReachable=$true; $script:delay=2
+    Assert ((Probe) -eq '02-22-33-44-55-66') 'Q delayed peer'
+    $script:changedPeer=$true; Assert ($null -eq (Probe)) 'no target change'; $script:changedPeer=$false
+    Restore; Assert ($script:mode -eq 'dhcp' -and $script:writes -eq 2 -and !(Test-Path $journal)) 'Q lease restored'
+    $script:qLeaseIndex=$null
+    Reset-Case; $script:mode='fixed'; $script:existingTarget=$true; $script:ip='192.168.1.100'; $script:peerIp='192.168.1.1'
+    Assert-Throws {Apply} 'ADDRESS_IN_USE'
     Write-Output 'Windows network mocked transaction and discovery tests passed.'
 } catch {
     # These are exclusively synthetic fixtures. Surface the original error and

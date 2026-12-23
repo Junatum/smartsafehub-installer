@@ -24,7 +24,7 @@ impl Request {
     pub(crate) fn valid(&self) -> bool {
         let guid = self.guid.as_bytes();
         let mac = self.mac.as_bytes();
-        self.index > 0 && (installer_engine::devices::find(&self.model).is_some() || crate::q_lab(&self.model)) &&
+        self.index > 0 && (installer_engine::devices::find(&self.model).is_some() || crate::supports_q(&self.model)) &&
             guid.len() == 36 && guid.iter().enumerate().all(|(i,b)| if [8,13,18,23].contains(&i) { *b == b'-' } else { b.is_ascii_hexdigit() }) &&
             mac.len() == 17 && mac.iter().enumerate().all(|(i,b)| if i % 3 == 2 { *b == b'-' } else { b.is_ascii_hexdigit() })
     }
@@ -177,6 +177,9 @@ fn verify_failsafe_attempts(source:std::net::Ipv4Addr,expected_mac:&str,attempts
 }
 fn failsafe_target(req:&Request, op:&str)->Result<(std::net::Ipv4Addr,String),String> {
     let s=backend(op,Some(req))?;
+    if cfg!(windows) && req.model==installer_engine::devices::Q && s.pending && s.supported && s.elevated && s.peer_mac.is_none() && s.boot_source.is_none() {
+        return Err("[win_network_boot_arp] LAN1에서 192.168.1.1의 응답을 확인하지 못했습니다. 공유기와 케이블 연결을 확인하세요.".into());
+    }
     if !s.pending || !s.supported || !s.elevated || s.boot_source.as_deref()!=Some("192.168.1.100") {
         return Err("선택한 유선 어댑터에서 Failsafe 주소를 확인하지 못했습니다. 연결과 LED 상태를 확인하세요.".into());
     }
@@ -381,6 +384,19 @@ pub fn with_boot_route<T>(req:&Request,check:impl FnOnce(&mut dyn FnMut()->Resul
     if CLOSING.load(Ordering::SeqCst){return Err("프로그램 종료 중입니다.".into());}
     Ok(check(&mut ||boot_route(req)))
 }
+// Keep the fixed Windows error category for the read-only Q preflight.
+// Both observations share the normal operation lock and must match.
+pub fn with_boot_route_q<T>(req:&Request, check:impl FnOnce(&mut dyn FnMut()->Result<BootRoute,String>)->T)->Result<T,String>{
+    let _guard=OPERATION.try_lock().map_err(|_|"다른 네트워크 작업이 진행 중입니다.".to_string())?;
+    if CLOSING.load(Ordering::SeqCst){return Err("프로그램 종료 중입니다.".into());}
+    Ok(check(&mut ||{
+        #[cfg(windows)]
+        let status=backend("q_check",Some(req))?;
+        #[cfg(not(windows))]
+        let status=backend("boot",Some(req))?;
+        checked_boot_route(&status).map_err(|_|"선택한 LAN1 연결과 공유기 주소를 확인할 수 없습니다.".to_string())
+    }))
+}
 /// Keep the same adapter/route/peer checks across the entire read-only probe.
 pub fn with_boot_source<T>(req: &Request, mac: &str, check: impl FnOnce(&mut dyn FnMut()->Result<std::net::Ipv4Addr,&'static str>)->T) -> Result<T,String> {
     let _guard=OPERATION.try_lock().map_err(|_| "다른 네트워크 작업이 진행 중입니다.".to_string())?;
@@ -422,6 +438,15 @@ fn stock_page(req:&Request)->Result<bool,String>{
     let seen=installer_engine::boot::probe_stock_page(first.0);
     Ok(seen && stock_route(req)?==Some(first))
 }
+// Read-only observation before the AX3000Q restore check. No journal, address or
+// firewall change; any uncertainty is false so the normal check still decides.
+pub fn q_oem_present(req:&Request)->Result<bool,String>{
+    let _guard=OPERATION.try_lock().map_err(|_|"다른 네트워크 작업이 진행 중입니다.")?;
+    if CLOSING.load(Ordering::SeqCst){return Err("프로그램 종료 중입니다.".into());}
+    if !req.valid()||!crate::supports_q(&req.model)||backend("status",None)?.pending{return Ok(false);}
+    let Ok(Some(first))=stock_route(req) else{return Ok(false);};
+    Ok(installer_engine::boot::probe_oem_q(first.0) && stock_route(req).is_ok_and(|again|again==Some(first)))
+}
 pub fn check_stock_browser_target(req:&Request)->Result<bool,String>{
     let _guard=OPERATION.try_lock().map_err(|_|"다른 네트워크 작업이 진행 중입니다.")?;
     if CLOSING.load(Ordering::SeqCst)||!crate::stock_model(&req.model){return Ok(false);}
@@ -457,7 +482,10 @@ fn backend(op: &str, req: Option<&Request>) -> Result<Status,String> {
     let root = std::env::var_os("SystemRoot").ok_or("Windows 경로 오류")?;
     let exe = PathBuf::from(root.as_os_str()).join("System32/WindowsPowerShell/v1.0/powershell.exe");
     let mut cmd = Command::new(exe);
-    cmd.args(["-NoLogo","-NoProfile","-NonInteractive","-Command",concat!(include_str!("windows/adapters.ps1"), "\n", include_str!("windows/network.ps1"))]).env("PSModulePath", PathBuf::from(root.as_os_str()).join("System32/WindowsPowerShell/v1.0/Modules")).creation_flags(0x08000000)
+    // Leave room for Windows argument quoting and the executable path.
+    let script = concat!(include_str!("windows/adapters.ps1"), "\n", include_str!("windows/network.ps1"))
+        .lines().filter(|line| !line.trim_start().starts_with('#')).collect::<Vec<_>>().join("\n");
+    cmd.args(["-NoLogo","-NoProfile","-NonInteractive","-Command",script.as_str()]).env("PSModulePath", PathBuf::from(root.as_os_str()).join("System32/WindowsPowerShell/v1.0/Modules")).creation_flags(0x08000000)
         .env("SSHUB_OPERATION",op).env_remove("SSHUB_MODEL").env_remove("SSHUB_INDEX").env_remove("SSHUB_GUID").env_remove("SSHUB_MAC");
     if let Some(r) = req { cmd.env("SSHUB_MODEL",&r.model).env("SSHUB_INDEX",r.index.to_string()).env("SSHUB_GUID",&r.guid).env("SSHUB_MAC",&r.mac); }
     let out = cmd.output().map_err(|_| "[win_network_start] Windows 네트워크 작업을 시작할 수 없습니다.".to_string())?;
@@ -481,6 +509,10 @@ fn decode(bytes: &[u8]) -> Result<Status,String> {
             v.get("cause").and_then(|x|x.as_str()).unwrap_or(code)
         } else { code };
         let category = match reason {
+            "BOOT_ADDRESS" => "win_network_boot_address",
+            "BOOT_ROUTE" => "win_network_boot_route",
+            "BOOT_ARP" => "win_network_boot_arp",
+            "BOOT_NEIGHBOR" => "win_network_boot_neighbor",
             "ADMIN_REQUIRED" => "win_network_admin",
             "PENDING_REQUIRED"|"PENDING_RESTORE" => "win_network_pending",
             "UNSUPPORTED_CONFIG" => "win_network_baseline",
@@ -508,7 +540,11 @@ fn decode(bytes: &[u8]) -> Result<Status,String> {
             _ => "win_network_other",
         };
         let message = match code {
-            "ADMIN_REQUIRED" => "배포용 EXE를 다시 실행하고 Windows 관리자 권한 요청을 승인해 주세요.",
+            "BOOT_ADDRESS" => "선택한 유선 어댑터에 사용 가능한 192.168.1.x/24 주소가 없습니다. IPv4를 자동(DHCP)으로 설정하고 주소를 받은 뒤 다시 점검하세요.",
+            "BOOT_ROUTE" => "192.168.1.1로 가는 직접 경로가 선택한 어댑터와 일치하지 않습니다. Wi-Fi와 VPN을 끄고 LAN1에 연결된 어댑터를 다시 선택하세요.",
+            "BOOT_ARP" => "192.168.1.1에서 ARP 응답을 확인하지 못했습니다. 공유기 정상 부팅과 LAN1 연결을 확인하세요.",
+            "BOOT_NEIGHBOR" => "Windows에서 같은 공유기의 연결 상태를 확인하지 못했습니다. 다른 연결을 해제한 뒤 다시 점검하세요.",
+            "ADMIN_REQUIRED" => "Windows 관리자 권한이 필요합니다. 개발 모드는 관리자 PowerShell에서 npm run tauri -- dev로 다시 실행하세요. 배포용 EXE는 UAC 요청을 승인하세요.",
             "PENDING_REQUIRED" => "설치용 임시 IP를 먼저 적용하세요.",
             "BAD_PEER" => "복구 대상의 네트워크 주소를 확인하지 못했습니다.",
             "PENDING_RESTORE" => "이전 네트워크 설정을 먼저 복원해 주세요.",
@@ -522,7 +558,8 @@ fn decode(bytes: &[u8]) -> Result<Status,String> {
             "BASELINE_STATIC_INCOMPLETE" => "고정 IP 설정의 일부 정보를 확인하지 못했습니다. 안전을 위해 변경하지 않았습니다.",
             "BASELINE_STATIC_ADDRESS" => "현재 고정 IP 주소와 저장된 주소가 일치하지 않습니다. 안전을 위해 변경하지 않았습니다.",
             "BASELINE_STATIC_ROUTE" => "고정 IP의 네트워크 경로가 지원 범위와 일치하지 않습니다. 안전을 위해 변경하지 않았습니다.",
-            "ADDRESS_IN_USE" | "SUBNET_CONFLICT" => "테스트 IP 또는 대역이 이미 사용 중입니다. 다른 네트워크 연결을 확인하세요.",
+            "ADDRESS_IN_USE" => "임시 IP가 이미 사용 중입니다. 다른 어댑터와 선택한 유선 어댑터의 수동 IP 설정을 확인하세요.",
+            "SUBNET_CONFLICT" => "테스트 IP 또는 대역이 이미 사용 중입니다. 다른 네트워크 연결을 확인하세요.",
             "ADAPTER_CHANGED" | "ADAPTER_MISSING" | "BAD_IDENTITY" => "유선 어댑터가 변경되었거나 연결되지 않았습니다. 같은 어댑터를 다시 연결하세요.",
             "CONFIG_CHANGED" | "BAD_JOURNAL" => "기존 설정과 복구 기록이 일치하지 않아 자동 복원을 중단했습니다. 수동 확인이 필요합니다.",
             "SNAPSHOT_INTERFACE_FAILED" | "SNAPSHOT_ADDRESS_FAILED" | "SNAPSHOT_ROUTE_FAILED" | "SNAPSHOT_DNS_FAILED" => "Windows의 기존 네트워크 설정을 읽지 못했습니다. 안전을 위해 변경을 중단했습니다.",

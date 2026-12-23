@@ -7,6 +7,7 @@ import {pathToFileURL} from 'node:url';
 
 const registry=new URL('../../engine/src/q-releases.txt',import.meta.url);
 const lab=new URL('../../engine/src/q6.pin',import.meta.url);
+const verified=readFileSync(new URL('../../engine/src/q-verified.txt',import.meta.url),'utf8').trim().split(/\r?\n/);
 const digest=/^[a-f0-9]{64}$/;
 const idPattern=/^\d{8}T\d{6}Z-[0-9a-f]{12}$/;
 const reserved=['20261222T135926Z-252b729f6060','20261222T084748Z-252b729f6060','20261223T025138Z-252b729f6060'];
@@ -17,6 +18,8 @@ export function approvedRows(text,legacy='disabled'){
   for(const line of text.split(/\r?\n/)){
     if(!line||line.startsWith('#'))continue;
     const [channel,id,f,u,...extra]=line.split(' ');
+    const builtin=verified.find(row=>row.split(' ')[1]===id);
+    if(builtin)assert.equal(line,builtin,'Conflicting built-in release');
     assert(['stable','beta'].includes(channel)&&idPattern.test(id)&&!ids.has(id),'Unexpected channel or duplicate build');
     assert(digest.test(f)&&digest.test(u)&&f!==u&&!extra.length,'Invalid digest pair');
     ids.add(id);
@@ -75,12 +78,14 @@ export function verifyCandidate(directory){
   return line;
 }
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
-  assert.equal(process.argv.length,3,'node scripts/ax3000q/register.mjs <trusted-build-directory>');
-  const row=verifyCandidate(process.argv[2]);
+  const checkOnly=process.argv[2]==='--check';
+  assert.equal(process.argv.length,checkOnly?4:3,'node scripts/ax3000q/register.mjs [--check] <trusted-build-directory>');
+  const row=verifyCandidate(process.argv.at(-1));
   const old=readFileSync(registry,'utf8');
-  const text=old.split(/\r?\n/).includes(row)?old:old.trimEnd()+'\n'+row+'\n';
+  const text=verified.includes(row)||old.split(/\r?\n/).includes(row)?old:old.trimEnd()+'\n'+row+'\n';
   approvedRows(text,readFileSync(lab,'utf8'));
-  if(text!==old){
+  if(checkOnly)assert(text===old,'Build is not in the embedded catalog');
+  if(!checkOnly&&text!==old){
     const tmp=new URL('q-releases.txt.'+process.pid,registry);
     writeFileSync(tmp,text,{flag:'wx'});
     renameSync(tmp,registry);

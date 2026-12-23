@@ -1,4 +1,4 @@
-export type Device = {qStable?:boolean;qBuilds?:string[];qBuild?:string|null;code:string; model:string; profile:string; recoveryVerified:boolean; transferSupported?:boolean};
+export type Device = {qStable?:boolean;qBuilds?:string[];code:string; model:string; profile:string; recoveryVerified:boolean; transferSupported?:boolean};
 export type Adapter = {index:number; name:string; description:string; status:string; mac:string; guid:string};
 export const demoDevices: Device[] = [
   {code:'iptime-ax3000sm',model:'ipTIME AX3000SM',profile:'iptime_ax3000sm',recoveryVerified:false},
@@ -12,6 +12,23 @@ export function publicDevices(devices: readonly Device[]): Device[] {
     (d.code===Q_MODEL&&d.qStable===true&&d.profile==='iptime_ax3000q'&&d.transferSupported===true));
 }
 export const Q_MODEL = 'iptime-ax3000q';
+// Local test installs: every local model in development, only registered AX3000Q
+// builds in the Windows production app. The native picker still pins both hashes.
+export function localInstallDevices(catalog:readonly Device[],dev:boolean,platform:string):Device[] {
+  const all=localDevices(catalog);
+  if(dev)return all;
+  return platform==='windows'?all.filter(d=>d.code===Q_MODEL&&!!d.qBuilds?.length):[];
+}
+// Which install task can currently take an AX3000Q: Hub Stable first, then the
+// local test manifest. null means this build has no way to install it.
+export function qInstallTask(catalog:readonly Device[],local:boolean):'stable'|'local'|null {
+  if(publicDevices(catalog).some(d=>d.code===Q_MODEL))return 'stable';
+  return local&&localDevices(catalog).some(d=>d.code===Q_MODEL)?'local':null;
+}
+// Fixed native category, issued before any PC network change or router command.
+export function oemAlreadyInstalled(error:unknown):boolean {
+  return typeof error==='string'&&error.startsWith('[Q_OEM] ');
+}
 export function requiresIdentity(code:string):boolean {
   return code==='iptime-ax3000sm' || code===Q_MODEL;
 }

@@ -40,7 +40,8 @@ test('discovery is ARP candidate only; validates journal, adapter, source and ro
  assert.ok(probe.indexOf('Check-Overlap $i')<probe.indexOf('Get-PeerMac $i'));
  assert.match(probe,/function Probe \{\s*\$i = Pending-Adapter\s*\$mac = Get-PeerMac \$i/);
  assert.match(probe,/\$j\.model -ne \$env:SSHUB_MODEL/);assert.match(probe,/\$_.state -eq 'Preferred'/);
- assert.match(probe,/Get-NetNeighbor -InterfaceIndex \$i/);assert.match(probe,/\$_.State -eq 'Reachable'/);
+ assert.match(probe,/Get-NetNeighbor -InterfaceIndex \$i/);assert.match(probe,/\$n\[0\].State -eq 'Reachable' -and \$ll -eq \$mac/);
+ assert.match(probe,/if \(Wait-Peer \$i \$mac\) \{ return \$mac \}/);
  assert.match(p,/\$j.ip -notin @\('192.168.1.2','192.168.0.100','192.168.1.100'\)/);
  assert.match(p,/State -eq 'Permanent'\)\.Count -ne 0/);
  assert.doesNotMatch(probe,/Set-Address|Write-Journal|tftp|upload/i);

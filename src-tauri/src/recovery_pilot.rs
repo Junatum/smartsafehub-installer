@@ -519,7 +519,7 @@ rom_hash="$(sha256sum /rom/usr/libexec/q-control)"
 pub fn q_request(s:&FailsafeSession,password:&Password,approved_build:&str,boot:&str,lan:&str,
     image:Option<Vec<u8>>,before_send:impl FnOnce()->Result<(),String>)->Result<String,String>{
     use installer_engine::boot::{parse_mac,probe_peer_identity,q_key,q_pin_for};
-    let pin=q_pin_for(approved_build).ok_or("자동 전환을 지원하는 Q6 빌드가 필요합니다.")?;
+    let pin=q_pin_for(approved_build).ok_or("자동 전환을 지원하는 AX3000Q 펌웨어를 확인하세요.")?;
     let (build,_,digest)=pin;
     let expected=parse_mac(boot).ok_or("부트 주소 오류")?;
     let peer=parse_mac(lan).ok_or("LAN 주소 오류")?;
@@ -527,13 +527,13 @@ pub fn q_request(s:&FailsafeSession,password:&Password,approved_build:&str,boot:
         s.verify()?;
         if parse_mac(&s.peer_mac)!=Some(peer){return Err("LAN 대상 변경".into());}
         let identity=probe_peer_identity(s.source,installer_engine::devices::Q,build,expected,peer);
-        let a=identity.allocation.ok_or("Q6 기기 정보 불일치")?;
+        let a=identity.allocation.ok_or("AX3000Q 기기 정보 불일치")?;
         if if image.is_some(){(a.overlay_lebs,a.available_lebs,a.overlay_total_kib)!=(265,502,28440)}
             else{(a.overlay_lebs,a.available_lebs)!=(767,0)} {return Err("저장공간 변경".into());}
         s.verify()
     };
     verify()?;
-    let key=q_key(s.source).map_err(|_|"Q6 보안 연결을 확인하지 못했습니다. LAN1과 관리자 비밀번호 설정을 확인하세요. 요청을 전송하지 않았습니다.")?;
+    let key=q_key(s.source).map_err(|_|"AX3000Q 보안 연결을 확인하지 못했습니다. LAN1과 관리자 비밀번호 설정을 확인하세요. 요청을 전송하지 않았습니다.")?;
     if !valid_key(&key){return Err("호스트 키 오류".into());}
     let dir=WorkDir::new()?;
     fs::write(dir.path().join("known_hosts"),format!("192.168.1.1 ssh-ed25519 {key}\n")).map_err(|_|"호스트 확인 준비 실패")?;

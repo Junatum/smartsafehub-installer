@@ -36,6 +36,40 @@ pub fn probe_stock_page(source:Ipv4Addr)->bool {
         .connect_timeout(Duration::from_secs(2)).timeout(Duration::from_secs(3)).build() else{return false;};
     client.get("http://192.168.0.1/").send().is_ok_and(|r|r.status().is_success()||r.status().is_redirection()||r.status()==reqwest::StatusCode::UNAUTHORIZED||r.status()==reqwest::StatusCode::FORBIDDEN)
 }
+// The OEM web server answers unknown paths with its UI shell. This exact request was
+// observed on AX3000Q 16.01.8; its root page does not carry the product marker.
+const OEM_SHELL_URL: &str = "http://192.168.0.1/cgi-bin/smartsafehub-install-identity?schema=6";
+fn oem_q_shell(body:&[u8])->bool {
+    if body.len()>MAX_HTML {return false;}
+    let Ok(html)=std::str::from_utf8(body) else{return false;};
+    html.contains("<title>ipTIME Router</title>") && html.split_once("window.env").is_some_and(|(_,rest)|{
+        let env:String=rest.split('}').next().unwrap_or("").chars().filter(|c|!c.is_whitespace()).collect();
+        env.strip_prefix("={").is_some_and(|v|v.split(',').any(|v|v=="PRODUCT:\"ax3000q\""))
+    })
+}
+/// Advisory only: tells the operator that restoring is unnecessary. Never an
+/// authorization, firmware version or integrity claim. Unknown pages are false.
+pub fn probe_oem_q(source:Ipv4Addr)->bool {
+    if source.octets()[..3]!=[192,168,0]||matches!(source.octets()[3],0|1|255){return false;}
+    let Ok(client)=Client::builder().no_proxy().redirect(Policy::none()).local_address(std::net::IpAddr::V4(source))
+        .connect_timeout(Duration::from_secs(2)).timeout(Duration::from_secs(3)).build() else{return false;};
+    let Ok(response)=client.get(OEM_SHELL_URL).header("Accept-Encoding","identity").send() else{return false;};
+    // The status for this fallback page is not documented, so only the body counts.
+    if response.status().is_redirection(){return false;}
+    let mut body=Vec::new();
+    response.take(MAX_HTML as u64+1).read_to_end(&mut body).is_ok() && oem_q_shell(&body)
+}
+#[test]
+fn oem_shell_requires_the_exact_product() {
+    let page="<title>ipTIME Router</title><script>\n  window.env = {\n    PRODUCT: \"ax3000q\"\n  };\n</script>";
+    assert!(oem_q_shell(page.as_bytes()));
+    for bad in [page.replace("ax3000q","ax3000sm"),page.replace("ax3000q","ax3000q2"),page.replace("ipTIME Router","Router"),
+        page.replace("window.env","window.cfg"),page.replace("PRODUCT","OTHER_PRODUCT"),String::new()] {
+        assert!(!oem_q_shell(bad.as_bytes()),"{bad}");
+    }
+    assert!(!oem_q_shell(format!("{page}{}"," ".repeat(MAX_HTML)).as_bytes()));
+    for ip in [[192,168,1,2],[192,168,0,1],[192,168,0,0],[192,168,0,255]] {assert!(!probe_oem_q(ip.into()));}
+}
 fn merge_evidence(first: Evidence, second: Evidence) -> Evidence {
     for evidence in [Evidence::SmartSafeHubShell, Evidence::Redirect, Evidence::OtherPage] {
         if first == evidence || second == evidence { return evidence; }
@@ -138,55 +172,29 @@ fn peer_identity(body:&[u8], model:&str, build_id:&str, expected:Mac, peer:Mac)-
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum QRestore { Compact(Mac), Expanded(Mac), Automatic(Mac,&'static str) }
-// Compiled from the trusted offline build output. Never populated by IPC.
-pub fn q_pin()->Option<(&'static str,&'static str,&'static str)> {
-    parse_q_pin(include_str!("q6.pin"))
-}
-pub type QPin = (&'static str,&'static str,&'static str);
-pub fn q_catalog()->Vec<(&'static str,QPin)> {
-    let mut entries=Vec::new();
-    if let Some(p)=q_pin(){entries.push(("beta",p));}
-    for row in include_str!("q-releases.txt").lines().filter(|l|!l.trim().is_empty()&&!l.starts_with('#')){
-        let Some((ch @ ("beta"|"stable"),data))=row.split_once(' ') else{return vec![]};
-        let Some(pin)=parse_q_pin(data) else{return vec![]};
-        if entries.iter().any(|(_,p)|p.0==pin.0){return vec![];}
-        entries.push((ch,pin));
-    }
-    entries
-}
-pub fn q_release(id:&str)->Option<(&'static str,QPin)> {
-    q_catalog().into_iter().find(|(_,p)|p.0==id)
-}
-pub fn q_pin_for(id:&str)->Option<QPin>{q_release(id).map(|(_,pin)|pin)}
-
-fn parse_q_pin(line:&str)->Option<(&str,&str,&str)>{
-    let mut parts=line.split_whitespace();
-    let (id,f,u)=(parts.next()?,parts.next()?,parts.next()?);
-    if matches!(id,"20261222T135926Z-252b729f6060"|"20261222T084748Z-252b729f6060") || parts.next().is_some() || id.len()!=29 || id.as_bytes()[16]!=b'-' || !id.bytes().skip(17).all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase()) ||
-        !id.bytes().enumerate().take(16).all(|(i,c)|match i {8=>c==b'T',15=>c==b'Z',_=>c.is_ascii_digit()}) ||
-        f==u || ![f,u].iter().all(|s|s.len()==64 && s.bytes().all(|v|v.is_ascii_hexdigit())) {return None;}
-    Some((id,f,u))
-}
-pub fn q_pair(f:&crate::firmware::FirmwareInfo,u:&crate::firmware::FirmwareInfo)->bool{
+pub use crate::ax3000q::{q_catalog, q_pin_for, q_release};
+#[cfg(test)]
+use crate::ax3000q::parse_q_pin;
+pub fn q_pair(f:&crate::firmware::FirmwareInfo,u:&crate::firmware::FirmwareInfo)->bool {
     f.device_code==crate::devices::Q && u.device_code==f.device_code && u.build_id==f.build_id &&
-    ((f.build_id=="20261222T135926Z-252b729f6060" && u.sha256=="463564362540d81276c8186ab6c956f4c4479bce5f83ac88deb1df8ff3f84e09") ||
-      q_pin_for(&f.build_id)==Some((&f.build_id,&f.sha256,&u.sha256)))
+    crate::ax3000q::companion_matches(&f.build_id,&f.sha256,&u.sha256)
 }
 fn q_restore_identity(body:&[u8],peer:Mac)->Option<QRestore>{
     if body.len()>MAX_IDENTITY {return None;}
     let info:PeerIdentity=serde_json::from_slice(body).ok()?;
     let boot=parse_mac(&info.bootloader_mac)?;
-    let r5=match info.build_id.as_str(){
-        "20261222T084748Z-252b729f6060"=>false,
-        "20261222T135926Z-252b729f6060"=>true,
-        id if q_pin_for(id).is_some()=>true,
+    let automatic=q_pin_for(&info.build_id);
+    let expanded_allowed=match info.build_id.as_str(){
+        crate::ax3000q::COMPACT_ONLY=>false,
+        crate::ax3000q::MANUAL=>true,
+        _ if automatic.is_some()=>true,
         _=>return None,
     };
     let a=peer_identity(body,crate::devices::Q,&info.build_id,boot,peer).allocation?;
     match (a.overlay_lebs,a.available_lebs,a.overlay_total_kib){
         (265,502,28440)=>Some(QRestore::Compact(boot)),
-        (767,0,65536..=95108) if q_pin_for(&info.build_id).is_some()=>Some(QRestore::Automatic(boot,q_pin_for(&info.build_id)?.0)),
-        (767,0,65536..=95108) if r5=>Some(QRestore::Expanded(boot)),
+        (767,0,65536..=95108) if automatic.is_some()=>Some(QRestore::Automatic(boot,automatic?.0)),
+        (767,0,65536..=95108) if expanded_allowed=>Some(QRestore::Expanded(boot)),
         _=>None,
     }
 }

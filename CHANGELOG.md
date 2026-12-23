@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.0.35
+
+### 개선
+
+- Include the field-tested AX3000Q r6 pair and support optional signed offline additions.
+- Keep older recovery paths and normalize OpenWrt scripts on Windows.
+- Remove obsolete local image generation and pinning tools.
+- Show AX3000Q as pending in the installation list while no approved Stable pair exists, instead of leaving it out.
+- Open local test installation of registered AX3000Q builds in the Windows production app for hardware qualification. AX3000SM local installation stays development-only.
+- Detect AX3000Q manufacturer firmware before the restore check and offer the matching installation task instead of an ARP error.
+
+### 테스트
+
+- Check conflicting builds, signature validation, recovery identity and storage transitions.
+- Record the operator's successful Windows hardware test of AX3000Q installation, manufacturer restore, persistence after reboot and factory reset.
+- Cover Beta-only catalogs, the manufacturer page marker and checks made before temporary addressing.
+
 ## 1.0.34
 
 ### 추가

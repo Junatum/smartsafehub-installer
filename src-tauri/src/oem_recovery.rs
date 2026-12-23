@@ -121,7 +121,7 @@ fn run_fixed(dir:&crate::ssh_client::Workspace,source:Ipv4Addr,minimum:Option<u3
     let write_q=matches!(&q,Some(QStep::Apply(_)));
     let (script,entry):(&'static str,&'static [u8])=match q {
         None=>(SCRIPT,entry),
-        Some(QStep::Automatic(_))=>(Q_CHECK,b"\nq_check expanded && [ \"$build\" = \"$q6_id\" ] && [ \"$(cat /tmp/q-session)\" = \"$1\" ] && echo \"$boot\"\n"),
+        Some(QStep::Automatic(_))=>(Q_CHECK,b"\nq_check expanded && [ \"$build\" = \"$registered_build\" ] && [ \"$(cat /tmp/q-session)\" = \"$1\" ] && echo \"$boot\"\n"),
         Some(QStep::Compact)=>(Q_CHECK,b"\nq_check compact && echo \"$boot\"\n"),
         Some(QStep::Expanded|QStep::Recheck)=>(Q_CHECK,b"\nq_check expanded && echo \"$boot\"\n"),
         Some(QStep::Apply(_))=>(Q_CHECK,b"\nq_prepare \"$1\"\n"),
@@ -150,11 +150,11 @@ fn run_fixed(dir:&crate::ssh_client::Workspace,source:Ipv4Addr,minimum:Option<u3
     let writer=std::thread::spawn(move || {
         if script==Q_CHECK {
             if let Some((channel,(id,_,_)))=build.and_then(installer_engine::boot::q_release){
-                writeln!(input,"q6_id={id}\nq_channel={channel}")?;
+                writeln!(input,"registered_build={id}\nq_channel={channel}")?;
             }
         }
-        input.write_all(script.as_bytes())?;
-        if write_q { input.write_all(Q_WRITE.as_bytes())?; }
+        input.write_all(script.replace("\r\n","\n").as_bytes())?;
+        if write_q { input.write_all(Q_WRITE.replace("\r\n","\n").as_bytes())?; }
         input.write_all(entry)
     });
     let deadline=if minimum.is_some() {DEADLINE} else {Duration::from_secs(20)};

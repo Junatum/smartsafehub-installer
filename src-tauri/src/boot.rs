@@ -271,7 +271,7 @@ fn compact_q(report:&Report)->bool {
 pub fn stage_two_report(optimization_approved:bool)->Result<Report,String>{
     let report=recheck()?;
     if optimization_approved && compact_q(&report) &&
-        (report.expected_build_id=="20261222T135926Z-252b729f6060" || boot::q_pin_for(&report.expected_build_id).is_some()) {
+        (report.expected_build_id==installer_engine::ax3000q::MANUAL || boot::q_pin_for(&report.expected_build_id).is_some()) {
         return Ok(report);
     }
     if report.expected_model!="iptime-ax3000sm" || !report.network_restored || !matches!(report.observation,"shell_ready"|"identity_ready") || report.identity!="match" || (report.storage!="factory_pending" && !(optimization_approved && report.storage=="persistent" && report.overlay_metadata=="matches" && report.allocation.is_some_and(|a|a.optimization_available()))) {
