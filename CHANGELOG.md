@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.37
+
+### 개선
+
+- List AX3000SM and AX3000Q together for approved Windows and macOS artifacts on the Stable channel.
+- Reject malformed AX3000Q build IDs before downloading either image.
+
+### 테스트
+
+- Verify both models and reject conflicting platform approvals from legacy release commands.
+
 ## 1.0.36
 
 ### 추가

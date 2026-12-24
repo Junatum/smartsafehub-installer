@@ -35,7 +35,7 @@ test('release version metadata and macOS packaging overlay agree',async()=>{
  assert.equal(icon.toString('ascii',0,4),'icns');assert.equal(icon.readUInt32BE(4),icon.length);
 });
 
-test('candidate includes only approved platforms and AX3000SM with exact file hashes',async t=>{
+test('candidate includes only approved platforms and both supported routers with exact file hashes',async t=>{
  const {root,directory,options}=await staging(t);
  const data=Buffer.from('fixture Windows bytes');
  const mac=Buffer.from('fixture macOS bytes');
@@ -43,9 +43,9 @@ test('candidate includes only approved platforms and AX3000SM with exact file ha
  await writeFile(join(directory,'smartsafehub-installer-macos-arm64.dmg'),mac);
  const path=await createManifest(options);
  const m=JSON.parse(await readFile(path,'utf8'));
- assert.equal(m.schema,1);assert.equal(m.version,version);assert.equal(m.enabled,true);
+ assert.equal(m.channel,'stable');assert.equal(m.schema,1);assert.equal(m.version,version);assert.equal(m.enabled,true);
  assert.equal(m.source_url,`https://github.com/Junatum/smartsafehub-installer/tree/${sourceCommit}`);
- assert.deepEqual(m.artifacts,[{os:'windows',arch:'x86_64',filename,requirements:'Windows 10/11 (x64), WebView2',size:data.length,sha256:createHash('sha256').update(data).digest('hex'),supported_devices:['iptime-ax3000sm']}]);
+ assert.deepEqual(m.artifacts,[{os:'windows',arch:'x86_64',filename,requirements:'Windows 10/11 (x64), WebView2',size:data.length,sha256:createHash('sha256').update(data).digest('hex'),supported_devices:['iptime-ax3000sm','iptime-ax3000q']}]);
  await assert.rejects(readFile(join(root,'latest.json')),{code:'ENOENT'});
  await assert.rejects(createManifest(options),{code:'EEXIST'});
 });
@@ -56,18 +56,18 @@ test('multiple approved platforms and public source repository override',async t
  await writeFile(join(directory,'smartsafehub-installer-macos-arm64.dmg'),'mac');
  const m=JSON.parse(await readFile(await createManifest({...options,approved:['windows-x64','macos-arm64'],sourceRepository:'Owner/public-installer'}),'utf8'));
  assert.equal(m.source_url,`https://github.com/Owner/public-installer/tree/${sourceCommit}`);
- assert.deepEqual(m.artifacts.map(x=>[x.os,x.arch,x.supported_devices]),[['windows','x86_64',['iptime-ax3000sm']],['macos','aarch64',['iptime-ax3000sm']]]);
+ assert.deepEqual(m.artifacts.map(x=>[x.os,x.arch,x.supported_devices]),[['windows','x86_64',['iptime-ax3000sm','iptime-ax3000q']],['macos','aarch64',['iptime-ax3000sm','iptime-ax3000q']]]);
 });
 
-test('AX3000Q is listed only on platforms with their own approval',async t=>{
+test('legacy Q flags must cover the same platforms as the joint approval',async t=>{
  const {directory,options}=await staging(t);
  await writeFile(join(directory,filename),'win');
  await writeFile(join(directory,'smartsafehub-installer-macos-x64.dmg'),'mac');
  const approved=['windows-x64','macos-x64'];
- for(const approvedQ of [['macos-arm64'],['windows-x64','windows-x64'],'windows-x64'])
-  await assert.rejects(createManifest({...options,approved,approvedQ}),/matching platform/);
- const m=JSON.parse(await readFile(await createManifest({...options,approved,approvedQ:['windows-x64']}),'utf8'));
- assert.deepEqual(m.artifacts.map(x=>x.supported_devices),[['iptime-ax3000sm','iptime-ax3000q'],['iptime-ax3000sm']]);
+ for(const approvedQ of [[],['windows-x64'],['macos-arm64'],['windows-x64','windows-x64'],'windows-x64'])
+  await assert.rejects(createManifest({...options,approved,approvedQ}),/match all approved/);
+ const m=JSON.parse(await readFile(await createManifest({...options,approved,approvedQ:approved.slice().reverse()}),'utf8'));
+ assert.deepEqual(m.artifacts.map(x=>x.supported_devices),[['iptime-ax3000sm','iptime-ax3000q'],['iptime-ax3000sm','iptime-ax3000q']]);
 });
 
 test('reject missing approval, invalid commit, repository, platform and missing/empty file',async t=>{

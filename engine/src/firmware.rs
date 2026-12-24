@@ -206,6 +206,9 @@ fn pair_for(code:&str,mut fetch: impl FnMut(Fetch,usize)->Result<Vec<u8>,Error>,
     let f=verify_kind(&serde_json::to_vec(&pair.factory).map_err(|_|Error::Format)?,code,t,"factory")?;
     let s=verify_kind(&serde_json::to_vec(&pair.sysupgrade).map_err(|_|Error::Format)?,code,t,"sysupgrade")?;
     if f.build_id!=s.build_id || f.version!=s.version || f.sha256==s.sha256 {return Err(Error::Policy);}
+    if code == crate::devices::Q && !crate::ax3000q::valid_build(&f.build_id) {
+        return Err(Error::Policy);
+    }
     let fb=fetch(Fetch::Download(download_url(&f)?),f.size_bytes)?;
     let sb=fetch(Fetch::Download(download_url(&s)?),s.size_bytes)?;
     if fb.len()!=f.size_bytes || sb.len()!=s.size_bytes {return Err(Error::Size);}
@@ -305,7 +308,13 @@ mod tests {
         let info=factory.info();assert_eq!(companion.bytes_for(&info.sha256,&info.build_id).unwrap(),bytes);
         assert!(companion.bytes_for("wrong",&info.build_id).is_err());
         assert!(companion.bytes_for(&info.sha256,"wrong").is_err());
-        let q = String::from_utf8(raw.clone()).unwrap().replace("ax3000sm", "ax3000q").into_bytes();
+        let q = String::from_utf8(raw.clone()).unwrap().replace("ax3000sm", "ax3000q");
+        let rejected = pair_for(crate::devices::Q, |request, _| {
+            assert!(matches!(request, Fetch::ResolvePair(_)), "invalid build reached download");
+            Ok(q.as_bytes().to_vec())
+        }, || Ok(NOW));
+        assert!(matches!(rejected, Err(Error::Policy)));
+        let q = q.replace("build-1", "20261223T105411Z-aaaaaaaaaaaa").into_bytes();
         let mut responses = [q, IMAGE.to_vec(), bytes.to_vec()].into_iter();
         let (qf, qs) = pair_for(crate::devices::Q, |_,_| Ok(responses.next().unwrap()), || Ok(NOW)).unwrap();
         assert_eq!(qf.info().device_code, crate::devices::Q);

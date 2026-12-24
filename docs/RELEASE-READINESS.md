@@ -1,9 +1,9 @@
 # Official binary release readiness
 
-For 1.0.36, the public compatibility scope is AX3000SM, and AX3000Q on Windows and macOS. See [release instructions](RELEASE.md) for the packaging and publishing procedure. This checklist remains a release gate; CI still does not publish or upload binaries. Historical test notes below describe earlier development, not additional confirmed public support.
+For 1.0.37, the public compatibility scope is AX3000SM, and AX3000Q on Windows and macOS. See [release instructions](RELEASE.md) for the packaging and publishing procedure. This checklist remains a release gate; CI still does not publish or upload binaries. Historical test notes below describe earlier development, not additional confirmed public support.
 
 - [ ] Verify all advertised router recovery profiles physically (including unsuccessful transfer and network restoration) on the supported OS/architecture combinations; keep `recovery_verified=false` until validation.
-- [ ] Publish a Stable AX3000Q release on the Hub and complete one installation and restoration of that exact release with the final signed Installer on each platform passed to `--approve-q`.
+- [ ] Publish a Stable AX3000Q release on the Hub and complete one installation and restoration of that exact release with the final signed Installer on each platform passed to `--approve` for both models.
 - [ ] Run Full CI for the exact release commit and review results.
 - [ ] Complete dependency and asset audit and preserve the corresponding source, required notices and scripts for the exact binaries.
 - [ ] Confirm the Hub download API controls and verify firmware integrity policy. HTTPS and SHA-256 are not an independent publisher signature; evaluate a separately trusted signed manifest before production.
