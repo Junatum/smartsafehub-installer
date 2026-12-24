@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.38
+
+### 개선
+
+- Use shared recovery commands and model-bound key discovery for AX3000Q with LuCI 1.0.0-r8 firmware.
+
+### 테스트
+
+- Check Failsafe and storage expansion request and response formats.
+
 ## 1.0.37
 
 ### 개선

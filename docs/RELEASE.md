@@ -1,4 +1,4 @@
-# Public Installer release — 1.0.37
+# Public Installer release — 1.0.38
 
 This procedure packages the existing installation and restoration implementation. The maintainer reports that AX3000SM and AX3000Q installation and OEM restoration have been tested. Publish only the OS/architecture and hardware revisions actually approved for this release. The Hub manifest advertises **ipTIME AX3000SM and AX3000Q** on every approved platform, including OEM restoration. The public UI catalog permits AX3000SM and, on Windows and macOS, AX3000Q; AX3000SE is shown as preparation in progress and cannot be selected. The native catalog, transfer logic, developer paths, embedded Windows OpenSSH, network cleanup, safety gates and recovery verification flags remain unchanged. After AX3000SE hardware validation, review and update the public allowlist in `src/model.ts` and the Hub manifest generator (per approved platform) before publishing a new release.
 
@@ -45,7 +45,7 @@ The explicit DMG overlay enables packaging without changing the default no-bundl
 
 ## 3. Create the candidate manifest
 
-Stage final signed/notarized files outside the checkout in a real directory named `1.0.37`. Use only approved platforms and these exact filenames:
+Stage final signed/notarized files outside the checkout in a real directory named `1.0.38`. Use only approved platforms and these exact filenames:
 
 | Platform | `--approve` | File |
 | --- | --- | --- |
@@ -57,7 +57,7 @@ After all checks, run from the exact source checkout (example for Windows x64 an
 
 ```sh
 npm run release:manifest -- \
-  --release-dir /path/to/releases/1.0.37 \
+  --release-dir /path/to/releases/1.0.38 \
   --source-commit <40-character-public-source-commit> \
   --approve windows-x64 --approve macos-arm64 \
   --confirm-release-gates \
@@ -70,14 +70,14 @@ Each `--approve` covers installation and restoration for both models on that pla
 
 ## 4. Storage / Hub publication
 
-With the existing manifest-based Hub patches deployed, copy the approved files and `manifest.json` into a new directory on Storage VM at `/srv/smartsafehub/installer/releases/1.0.37/` (or the configured root). Do not overwrite an existing version. Ensure web and gateway readers have read-only access. Follow Hub `docs/installer-release.md` for NFS mounts, container mapping and Nginx internal alias if using `X-Accel-Redirect`.
+With the existing manifest-based Hub patches deployed, copy the approved files and `manifest.json` into a new directory on Storage VM at `/srv/smartsafehub/installer/releases/1.0.38/` (or the configured root). Do not overwrite an existing version. Ensure web and gateway readers have read-only access. Follow Hub `docs/installer-release.md` for NFS mounts, container mapping and Nginx internal alias if using `X-Accel-Redirect`.
 
 Run on a trusted writable storage/pipeline environment with the deployed Hub source (from its root):
 
 ```sh
 python3 scripts/publish_installer.py \
   --root /srv/smartsafehub/installer \
-  --manifest /srv/smartsafehub/installer/releases/1.0.37/manifest.json
+  --manifest /srv/smartsafehub/installer/releases/1.0.38/manifest.json
 ```
 
 Hub verifies path, size and SHA-256 and atomically replaces `latest.json`. No database or migration is required. Configure the storage mount and download route before publication. Hub reads the public state from `latest.json`. Configure the Web VM as follows.

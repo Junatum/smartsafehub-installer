@@ -123,7 +123,7 @@ fn run_fixed(dir:&crate::ssh_client::Workspace,source:Ipv4Addr,minimum:Option<u3
     let write_q=matches!(&q,Some(QStep::Apply(_)));
     let (script,entry):(&'static str,&'static [u8])=match q {
         None=>(SCRIPT,entry),
-        Some(QStep::Automatic(_))=>(Q_CHECK,b"\nq_check && [ \"$(cat /tmp/q-session)\" = \"$1\" ] && echo \"$boot\"\n"),
+        Some(QStep::Automatic(_))=>(Q_CHECK,b"\nq_check && [ \"$(cat /tmp/smartsafehub/failsafe-session)\" = \"$1\" ] && echo \"$boot\"\n"),
         Some(QStep::Inspect|QStep::Recheck)=>(Q_CHECK,b"\nq_check && echo \"$boot\"\n"),
         Some(QStep::Apply(_))=>(Q_CHECK,b"\nq_prepare \"$1\"\n"),
     };

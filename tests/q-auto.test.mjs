@@ -57,8 +57,12 @@ test('Q resume checks the prepared image pair and never transfers firmware',()=>
 
 test('Q sends only a validated build and digest to the fixed ROM controller',()=>{
  const native=read('src-tauri/src/recovery_pilot.rs').split('pub fn q_request(')[1];
- assert.ok(native.indexOf('valid_build(build)')<native.indexOf('q-control upgrade {build} {digest} {}'));
- assert.ok(native.indexOf('digest.len()!=64')<native.indexOf('q-control upgrade'));
+ assert.ok(native.includes("/rom/usr/libexec/smartsafehub-recovery arm-failsafe {build} {id}"));
+ assert.ok(native.includes("RECOVERY_FAILSAFE_ARMED session={id}"));
+ assert.ok(native.includes("RECOVERY_EXPAND_SCHEDULED sha256={digest}"));
+ assert.doesNotMatch(native,/q-control/);
+ assert.ok(native.indexOf('valid_build(build)')<native.indexOf('smartsafehub-recovery expand {build} {digest} {}'));
+ assert.ok(native.indexOf('digest.len()!=64')<native.indexOf('smartsafehub-recovery expand'));
  assert.match(native,/probe_peer_identity[\s\S]*q_key\(s\.source\)[\s\S]*verify\(\)\?;\s*before_send\(\)\?;/);
 });
 test('Q Stable install trusts the Hub pair without an embedded build list',()=>{

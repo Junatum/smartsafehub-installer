@@ -524,8 +524,8 @@ pub fn q_request(s:&FailsafeSession,password:&Password,build:&str,boot:&str,lan:
     fs::write(dir.path().join("known_hosts"),format!("192.168.1.1 ssh-ed25519 {key}\n")).map_err(|_|"호스트 확인 준비 실패")?;
     let id=random_hex()?;
     let (command,expected_reply)=match &image {
-        Some((bytes,digest))=>(format!("/rom/usr/libexec/q-control upgrade {build} {digest} {}",bytes.len()),format!("Q_SCHEDULED {digest}\n")),
-        None=>(format!("/rom/usr/libexec/q-control arm {build} {id}"),format!("Q_ARMED {id}\n")),
+        Some((bytes,digest))=>(format!("/rom/usr/libexec/smartsafehub-recovery expand {build} {digest} {}",bytes.len()),format!("RECOVERY_EXPAND_SCHEDULED sha256={digest}\n")),
+        None=>(format!("/rom/usr/libexec/smartsafehub-recovery arm-failsafe {build} {id}"),format!("RECOVERY_FAILSAFE_ARMED session={id}\n")),
     };
     verify()?;
     before_send()?;

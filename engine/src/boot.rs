@@ -314,20 +314,17 @@ fn recovery_key_status(status: reqwest::StatusCode) -> Result<(), RecoveryKeyErr
     }
 }
 pub fn recovery_key(source: Ipv4Addr) -> Result<String, RecoveryKeyError> {
+    model_recovery_key(source, "iptime-ax3000sm")
+}
+pub fn q_key(source: Ipv4Addr) -> Result<String, RecoveryKeyError> {
+    model_recovery_key(source, crate::devices::Q)
+}
+fn model_recovery_key(source: Ipv4Addr, model: &str) -> Result<String, RecoveryKeyError> {
     if source != Ipv4Addr::new(192,168,1,100) { return Err(RecoveryKeyError::Source); }
     let client = Client::builder().no_proxy().redirect(Policy::none())
         .local_address(std::net::IpAddr::V4(source)).connect_timeout(Duration::from_secs(2))
         .timeout(Duration::from_secs(4)).build().map_err(|_| RecoveryKeyError::Transport)?;
-    recovery_key_http(&client, RECOVERY_KEY_URL)
-}
-fn recovery_key_http(client: &Client, url: &str) -> Result<String, RecoveryKeyError> {
-    key_http(client,url,"iptime-ax3000sm")
-}
-pub fn q_key(source:Ipv4Addr)->Result<String,RecoveryKeyError>{
-    if source!=Ipv4Addr::new(192,168,1,100){return Err(RecoveryKeyError::Source);}
-    let client=Client::builder().no_proxy().redirect(Policy::none()).local_address(std::net::IpAddr::V4(source))
-        .timeout(Duration::from_secs(4)).build().map_err(|_|RecoveryKeyError::Transport)?;
-    key_http(&client,"http://192.168.1.1/cgi-bin/q-link",crate::devices::Q)
+    key_http(&client, RECOVERY_KEY_URL, model)
 }
 fn key_http(client:&Client,url:&str,model:&str)->Result<String,RecoveryKeyError>{
     let response = client.get(url).query(&[("schema", "1")])
@@ -472,10 +469,10 @@ mod tests {
         let pin = format!("AAAAC3NzaC1lZDI1NTE5AAAAI{}", "A".repeat(43));
         let body = format!(r#"{{"schema":1,"model":"iptime-ax3000sm","publicKey":"{pin}"}}"#);
         let (url, worker) = http_fixture(vec![("/cgi-bin/probe?schema=1", 200, body)]);
-        assert_eq!(recovery_key_http(&fixture_client(), &url), Ok(pin));
+        assert_eq!(key_http(&fixture_client(), &url, "iptime-ax3000sm"), Ok(pin));
         worker.join().unwrap();
         let (url, worker) = http_fixture(vec![("/cgi-bin/probe?schema=1", 403, "{}".into())]);
-        assert_eq!(recovery_key_http(&fixture_client(), &url), Err(RecoveryKeyError::Forbidden));
+        assert_eq!(key_http(&fixture_client(), &url, "iptime-ax3000sm"), Err(RecoveryKeyError::Forbidden));
         worker.join().unwrap();
     }
     #[test] fn recovery_key_rejects_wrong_model_schema_extra_fields_and_invalid_key() {

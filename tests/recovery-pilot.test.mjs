@@ -40,6 +40,9 @@ test('automatic LAN1 key discovery is native, credential-free and before passwor
  const engine=read('engine/src/boot.rs'),native=read('src-tauri/src/recovery_pilot.rs'),main=read('src-tauri/src/main.rs'),ui=read('src/RecoveryPilot.tsx'),app=read('src/main.tsx');
  const fetch=engine.slice(engine.indexOf('pub fn recovery_key('),engine.indexOf('#[cfg(test)]',engine.indexOf('pub fn recovery_key(')));
  assert.match(fetch,/source != Ipv4Addr::new\(192,168,1,100\)/);
+ assert.ok(fetch.includes("key_http(&client, RECOVERY_KEY_URL, model)"));
+ assert.ok(fetch.includes("model_recovery_key(source, crate::devices::Q)"));
+ assert.doesNotMatch(fetch,/q-link/);
  for(const token of ['no_proxy()','redirect(Policy::none())','local_address','query(&[("schema", "1")])','MAX_RECOVERY_KEY+1'])assert.ok(fetch.includes(token),token);
  assert.doesNotMatch(fetch,/password|Authorization|Cookie|\.post\(/i);
  const mode=native.slice(native.indexOf('fn run_mode('),native.indexOf('#[cfg(test)]'));
