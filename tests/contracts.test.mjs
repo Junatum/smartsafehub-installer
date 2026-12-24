@@ -5,7 +5,7 @@ import {Q_MODEL,demoDevices} from '../src/model.ts';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 test('native app exposes bounded network commands and local assets',()=>{
  const main=read('src-tauri/src/main.rs');
- assert.match(main,/generate_handler!\[list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, stock_boot_open, boot_recheck, sysupgrade_export, diagnostics_save, local_factory_prepare, local_manifest_prepare, recovery_pilot_test, stock_prepare_auto, openssh_notices, recovery_link, stock_prepare_q, q_resume, q_action, close_installer\]/);
+ assert.match(main,/generate_handler!\[list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, stock_boot_open, boot_recheck, sysupgrade_export, diagnostics_save, local_factory_prepare, local_manifest_prepare, recovery_pilot_test, stock_prepare_auto, openssh_notices, recovery_link, stock_prepare_q, q_resume, q_action, close_installer, beta_test_enabled\]/);
  const config=JSON.parse(read('src-tauri/tauri.conf.json'));
  assert.equal(config.bundle.active,false);assert.equal(config.build.frontendDist,'../dist');assert.ok(config.app.security.csp.includes("script-src 'self'"));
  assert.deepEqual(JSON.parse(read('src-tauri/capabilities/main.json')).permissions,['core:default']);
@@ -39,4 +39,13 @@ test('설치 동의와 실제 설치/시뮬레이션 구분을 유지한다',()=
  assert.match(ui,/useState\(!native\)/);
  assert.match(ui,/checked=\{flashConfirmed\}/);
  assert.match(read('src/RecoveryGuide.tsx'),/checked=\{ready\}/);
+});
+
+test('Beta is a native launch option and both local pickers enforce it',()=>{
+ const native=read('src-tauri/src/main.rs');
+ assert.ok(native.includes('beta_requested(std::env::args_os().skip(1))'));
+ for(const name of ['local_factory_prepare','local_manifest_prepare']){
+  const body=native.split('async fn '+name+'(')[1].split('#[tauri::command]')[0];
+  assert.ok(body.includes('if !cfg!(debug_assertions) && !beta_test_enabled()'));
+ }
 });

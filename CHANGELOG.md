@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.38-beta-test
+
+### 개선
+
+- Expose the local AX3000Q and AX3000SM firmware picker when launched with `--beta-test`. Keep Stable builds unchanged.
+
+### 테스트
+
+- Check the Beta label, native picker restrictions and normal startup.
+
 ## 1.0.38
 
 ### 개선

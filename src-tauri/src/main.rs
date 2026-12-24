@@ -45,6 +45,25 @@ async fn recovery_link(index:u32,guid:String,mac:String)->&'static str {
 }
 #[tauri::command]
 fn platform_info() -> &'static str { std::env::consts::OS }
+fn beta_requested(args: impl Iterator<Item = std::ffi::OsString>) -> bool {
+    args.eq([std::ffi::OsString::from("--beta-test")])
+}
+
+#[tauri::command]
+fn beta_test_enabled() -> bool {
+    beta_requested(std::env::args_os().skip(1))
+}
+
+#[cfg(test)]
+#[test]
+fn only_the_explicit_beta_switch_enables_local_release_installation() {
+    let check = |values: &[&str]| beta_requested(values.iter().copied().map(std::ffi::OsString::from));
+    assert!(check(&["--beta-test"]));
+    assert!(!check(&[]));
+    assert!(!check(&["--beta-test=false"]));
+    assert!(!check(&["--beta-test", "extra"]));
+}
+
 #[tauri::command]
 fn openssh_notices() -> String { ssh_client::notices() }
 #[tauri::command]
@@ -67,6 +86,9 @@ async fn firmware_prepare(code: String, confirmed: bool) -> Result<installer_eng
 // Developer Factory picker: independent expected build metadata, never arbitrary paths or URLs.
 #[tauri::command]
 async fn local_factory_prepare(window: tauri::WebviewWindow, code: String, build_id: String, sha256: String, sysupgrade_sha256: String, confirmed: bool) -> Result<Option<installer_engine::firmware::FirmwareInfo>,String> {
+    if !cfg!(debug_assertions) && !beta_test_enabled() {
+        return Err("시험 펌웨어는 --beta-test 옵션으로 실행하세요.".into());
+    }
     use tauri_plugin_dialog::DialogExt;
     if !transfer_enabled(&code) { return Err("지원하지 않는 설치 환경입니다.".into()); }
     tauri::async_runtime::spawn_blocking(move || {
@@ -85,6 +107,9 @@ async fn local_factory_prepare(window: tauri::WebviewWindow, code: String, build
 // Native-only manifest selection; renderer cannot supply a path or URL.
 #[tauri::command]
 async fn local_manifest_prepare(window:tauri::WebviewWindow,code:String,confirmed:bool)->Result<Option<installer_engine::firmware::FirmwareInfo>,String>{
+    if !cfg!(debug_assertions) && !beta_test_enabled() {
+        return Err("시험 펌웨어는 --beta-test 옵션으로 실행하세요.".into());
+    }
     use tauri_plugin_dialog::DialogExt;
     if !transfer_enabled(&code){return Err("지원하지 않는 설치 환경입니다.".into());}
     tauri::async_runtime::spawn_blocking(move || {
@@ -450,7 +475,7 @@ fn main() {
     let _instance = network::instance_lock().expect("Another installer is running or the recovery directory is inaccessible");
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, stock_boot_open, boot_recheck, sysupgrade_export, diagnostics_save, local_factory_prepare, local_manifest_prepare, recovery_pilot_test, stock_prepare_auto, openssh_notices, recovery_link, stock_prepare_q, q_resume, q_action, close_installer])
+        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, stock_boot_open, boot_recheck, sysupgrade_export, diagnostics_save, local_factory_prepare, local_manifest_prepare, recovery_pilot_test, stock_prepare_auto, openssh_notices, recovery_link, stock_prepare_q, q_resume, q_action, close_installer, beta_test_enabled])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
