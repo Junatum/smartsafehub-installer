@@ -39,20 +39,11 @@ test('Q stage two survives Factory consumption but requires a valid pair and com
  assert.doesNotMatch(ui,/QAction upgrade disabled=\{[^}]*firmwareReady/);
  assert.doesNotMatch(ui.split('async function runQ(')[1].split('if(upgrade?')[0],/firmwareReady/);
 });
-test('Q resume checks the prepared image pair and never transfers firmware',()=>{
- const ui=read('src/main.tsx').split('async function resumeQ()')[1].split('async function runQ')[0];
- assert.match(ui,/'q_resume'/);
- assert.doesNotMatch(ui,/recovery_transfer|network_apply|q_action/);
- const native=read('src-tauri/src/firmware.rs').split('pub fn resume_q(')[1].split('pub fn q_upgrade')[0];
- assert.match(native,/InstallImage::Local/);
- assert.match(native,/InstallImage::Hub/);
- assert.match(native,/valid_build\(&info.build_id\)/);
- assert.match(native,/companion.bytes_for/);
- const check=read('src-tauri/src/boot.rs').split('pub fn resume_q(')[1].split('pub fn complete')[0];
- assert.match(check,/QRestore::Compact/);
- assert.match(check,/compact_q\(&report\)/);
- assert.match(check,/pinned_route\(\)!=Ok\(first\)/);
- assert.doesNotMatch(check+native,/q_request|tftp|with_failsafe|StockReceipt/);
+test('Q second step runs only in the session that installed Factory',()=>{
+ const ui=read('src/main.tsx');
+ assert.doesNotMatch(ui,/resumeQ|q_resume|이어서 진행|'resumed'/);
+ for(const file of ['main','firmware','boot'])assert.doesNotMatch(read(`src-tauri/src/${file}.rs`),/q_resume|resume_q/);
+ assert.match(ui,/사용 시간이 지났거나[^<]*최적화 없이 완료/);
 });
 
 test('Q sends only a validated build and digest to the fixed ROM controller',()=>{

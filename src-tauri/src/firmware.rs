@@ -532,29 +532,6 @@ fn remaining(expiry:u64)->u64{
         .map(|t|expiry.saturating_sub(t.as_secs())).unwrap_or(0)
 }
 
-// Reopen a verified local or Hub pair without transmitting the Factory image.
-pub fn resume_q(req:&crate::network::Request,route:&mut dyn FnMut()->Result<crate::network::BootRoute,&'static str>)->Result<crate::boot::Report,String>{
-    let mut cache=CACHE.try_lock().map_err(|_|"설치 작업 진행 중")?;
-    let slot=COMPANION.try_lock().map_err(|_|"2단계 파일 작업 진행 중")?;
-    let Some(factory)=cache.as_ref() else{return Err("설치 파일을 다시 준비하세요.".into());};
-    let local=matches!(factory,InstallImage::Local(_));
-    match factory{
-        InstallImage::Local(image)=>image.bytes_for(&req.model),
-        InstallImage::Hub(image)=>image.bytes_for(&req.model),
-    }.map_err(|e|e.message())?;
-    let info=factory.info();
-    let companion=slot.as_ref().ok_or("설치 파일을 다시 준비하세요.")?;
-    let sys=companion.info();
-    if sys.device_code!=req.model || !installer_engine::ax3000q::valid_build(&info.build_id){
-        return Err("AX3000Q 설치 파일의 모델과 빌드 번호를 확인하세요.".into());
-    }
-    companion.bytes_for(&info.sha256,&info.build_id).map_err(|e|e.message())?;
-    if remaining(sys.expires_at)<150{return Err("이전 화면에서 설치 파일을 다시 준비하세요.".into());}
-    let report=crate::boot::resume_q(req,local,&info,route)?;
-    *cache=None;
-    Ok(report)
-}
-
 pub fn q_upgrade(req:&crate::network::Request,s:&crate::network::FailsafeSession,
     password:&crate::recovery_pilot::Password,report:&crate::boot::Report)->Result<(),String>{
     let _cache=CACHE.try_lock().map_err(|_|"설치 작업 진행 중")?;

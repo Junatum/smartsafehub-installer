@@ -54,7 +54,7 @@ test('existing OEM firmware is reported before any temporary address and offers 
  for(const e of ['[win_network_boot_arp] x','x [Q_OEM] y','',null,{message:'[Q_OEM] '}])assert.equal(oemAlreadyInstalled(e),false);
  assert.equal(addDiagnostic([],'q_oem_present',1).length,1);
  const read=name=>readFileSync(new URL('../'+name,import.meta.url),'utf8');
- const main=read('src-tauri/src/main.rs'),command=main.slice(main.indexOf('async fn stock_prepare_q'),main.indexOf('async fn q_resume'));
+ const main=read('src-tauri/src/main.rs'),command=main.slice(main.indexOf('async fn stock_prepare_q'),main.indexOf('async fn q_action'));
  const seen=command.indexOf('network::q_oem_present(&request)?');
  assert.ok(seen>0&&seen<command.indexOf('if temporary')&&seen<command.indexOf('with_failsafe'));
  assert.match(command,/Err\("\[Q_OEM\] /);

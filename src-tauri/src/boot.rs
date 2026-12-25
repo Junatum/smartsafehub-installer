@@ -51,30 +51,6 @@ fn initial_report(request:&Request,mac:&str,info:&installer_engine::firmware::Fi
     Report { expected_version:info.version.clone(), expected_build_id:info.build_id.clone(), actual_build_id:None, expected_model:request.model.clone(), expected_sha256:info.sha256.clone(), peer_mac:mac.into(), recovery_mac:mac.into(), network_restored:false, observation:"restore_failed", identity:"unavailable",storage:"unknown", detail:String::new(), route_check:"boot_route_not_checked", identity_check:"boot_http_not_checked", allocation:None, overlay_metadata:"unknown", shell_check:"boot_shell_not_checked" }
 }
 
-// Read-only reacquisition on an isolated LAN. Never create an OEM receipt.
-pub fn resume_q(request:&Request,local:bool,info:&installer_engine::firmware::FirmwareInfo,
-    route:&mut dyn FnMut()->Result<network::BootRoute,&'static str>)->Result<Report,String>{
-    let first=route().map_err(|_|"DHCP와 LAN1 직결 상태를 확인하세요.")?;
-    let boot::QRestore::Compact(addr)=boot::probe_q_restore(first.source,first.peer)? else{
-        return Err("이미 확장된 저장공간입니다. 추가 설치를 진행하지 않습니다.".into());
-    };
-    let mac=boot::format_mac(addr);
-    let mut report=initial_report(request,&mac,info);
-    let mut previous=None;
-    let mut pinned_route=||route().and_then(|r|if r==first{Ok(r)}else{Err("boot_route_changed")});
-    for attempt in 0..2 {
-        if attempt==1 {std::thread::sleep(Duration::from_secs(1));}
-        let sample=observe_ax(&request.model,&info.build_id,&mac,&mut pinned_route,boot::probe_peer_identity,boot::probe);
-        if apply_sample(&mut report,sample,&mut previous){break;}
-    }
-    report.network_restored=true;
-    if !compact_q(&report) || report.actual_build_id.as_deref()!=Some(info.build_id.as_str()) || pinned_route()!=Ok(first){
-        return Err("선택한 빌드와 공유기 정보, LAN1 연결 또는 저장공간이 일치하지 않습니다.".into());
-    }
-    remember(request,&mac,&report,local);
-    Ok(report)
-}
-
 pub fn complete(session: &RecoverySession<'_>, request: &Request, mac: &str,
     info: &installer_engine::firmware::FirmwareInfo, local_factory: bool,
     progress: impl Fn(&'static str, u64)) -> Report {

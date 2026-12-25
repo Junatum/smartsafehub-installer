@@ -12,6 +12,10 @@
 - Use shared recovery commands and model-bound key discovery for AX3000Q with LuCI 1.0.0-r8 firmware.
 - Explain local network access in the macOS app and distinguish network and identity failures in recovery diagnostics.
 
+### Removed
+
+- Remove the option to continue AX3000Q step 2 in a later session. Finish both steps in one session.
+
 ### Tests
 
 - Check delayed network readiness, rejection of unsafe changes and redacted diagnostics.

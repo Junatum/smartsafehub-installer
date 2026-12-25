@@ -236,16 +236,6 @@ async fn stock_prepare_q(request:network::Request,confirmed:bool,temporary:bool)
         .await.map_err(|_|"읽기 전용 점검 중단".to_string())?
 }
 #[tauri::command]
-async fn q_resume(request:network::Request,confirmed:bool)->Result<boot::Report,String>{
-    if !confirmed || !supports_q(&request.model) || !request.valid(){return Err("AX3000Q LAN1 직결을 확인하세요.".into());}
-    #[cfg(target_os="macos")]
-    if crate::unix_network::address_mode(&request)=="manual"{
-        return Err("Mac 유선 IPv4를 DHCP 사용으로 변경하세요.".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || network::with_boot_route(&request,|route|firmware::resume_q(&request,route)))
-        .await.map_err(|_|"2단계 점검 중단".to_string())??
-}
-#[tauri::command]
 async fn q_action(window:tauri::WebviewWindow,request:network::Request,password:String,isolated:bool,upgrade:bool)->Result<(),String>{
     use tauri_plugin_dialog::{DialogExt,MessageDialogButtons,MessageDialogKind};
     let secret=recovery_pilot::Password::new(password)?;
@@ -487,7 +477,7 @@ fn main() {
     let _instance = network::instance_lock().expect("Another installer is running or the recovery directory is inaccessible");
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, stock_boot_open, boot_recheck, sysupgrade_export, diagnostics_save, local_factory_prepare, local_manifest_prepare, recovery_pilot_test, stock_prepare_auto, openssh_notices, recovery_link, stock_prepare_q, q_resume, q_action, close_installer, beta_test_enabled])
+        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, stock_boot_open, boot_recheck, sysupgrade_export, diagnostics_save, local_factory_prepare, local_manifest_prepare, recovery_pilot_test, stock_prepare_auto, openssh_notices, recovery_link, stock_prepare_q, q_action, close_installer, beta_test_enabled])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]

@@ -126,7 +126,7 @@ export function canCloseCompleted(s:Wizard,a:ActionState):boolean {
   return s.step===5 && !a.demo && canSwitchMode(a);
 }
 export function canOpenRouterWebsite(s:Wizard, report:BootReport|null, net:NetworkStatus|null, a:ActionState, transferState:string):boolean {
-  return canSwitchMode(a) && !a.demo && (s.step===4 || s.step===5) && (transferState==='acked'||transferState==='resumed') && !!report && report.expectedModel===s.device && net?.pending===false;
+  return canSwitchMode(a) && !a.demo && (s.step===4 || s.step===5) && transferState==='acked' && !!report && report.expectedModel===s.device && net?.pending===false;
 }
 export function canPrepareFirmware(s:Wizard,a:ActionState,preparing:boolean):boolean {
   return s.step===1 && canSwitchMode(a) && !a.demo && s.consent && !!s.device && !preparing;
