@@ -71,3 +71,26 @@ test('Q Stable install trusts the Hub pair without an embedded build list',()=>{
  for(const file of ['engine/src/ax3000q.rs','engine/src/boot.rs','src-tauri/src/main.rs','src-tauri/src/firmware.rs','src-tauri/src/recovery_pilot.rs','src-tauri/src/oem_recovery.rs'])
   assert.doesNotMatch(read(file),/q_catalog|q_release|q_pin_for|load_extension|20261223T/,file);
 });
+
+test('macOS app explains LAN access and Q diagnostics retain only safe categories',async()=>{
+ const {qFailureCode}=await import('../src/diagnostics.ts');
+ assert.match(read('src-tauri/Info.plist'),/<key>NSLocalNetworkUsageDescription<\/key>\s*<string>[^<]+<\/string>/);
+ for(const [message,code] of [
+  ['[Q_NETWORK] private','q_network_failed'],
+  ['[Q_VERIFY] private','q_verify_failed'],
+  ['[Q_NET:probe_local_network_denied] private','probe_local_network_denied'],
+  ['[Q_VERIFY] [Q_IDENTITY:boot_http_timeout] private','boot_http_timeout'],
+  ['[Q_VERIFY] [RECOVERY_KEY_FORBIDDEN] private','pilot_key_forbidden'],
+  ['[Q_NET:private] secret',null],['[Q_UNKNOWN] private',null]
+ ]){
+  assert.equal(qFailureCode(message),code);
+  if(code)assert.ok(diagnosticCodes.includes(code));
+ }
+});
+test('Q transport retries stay before the single reboot or expansion command',()=>{
+ const body=read('src-tauri/src/recovery_pilot.rs').split('pub fn q_request(')[1];
+ assert.equal(body.match(/ssh_payload\(/g)?.length,1);
+ assert.ok(body.lastIndexOf('q_key(s.source)')<body.indexOf('before_send()?'));
+ assert.ok(body.indexOf('before_send()?')<body.indexOf('ssh_payload('));
+ assert.match(body,/\[Q_UNKNOWN\]/);
+});

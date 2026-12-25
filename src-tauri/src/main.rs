@@ -261,9 +261,21 @@ async fn q_action(window:tauri::WebviewWindow,request:network::Request,password:
             return Err("사용자가 취소했습니다.".into());
         }
         let report=if upgrade{Some(boot::stage_two_report(true)?)}else{None};
-        network::with_failsafe(&request,|s|match report.as_ref(){
-            Some(report)=>firmware::q_upgrade(&request,s,&secret,report),
-            None=>firmware::q_auto(&request,s,&secret),
+        let mut started=false;
+        network::with_failsafe(&request,|s|{
+            started=true;
+            match report.as_ref(){
+                Some(report)=>firmware::q_upgrade(&request,s,&secret,report),
+                None=>firmware::q_auto(&request,s,&secret),
+            }
+        }).map_err(|message|{
+            if !cfg!(target_os="macos") || message.contains("[Q_UNKNOWN]") || message.contains("[Q_DHCP]"){return message;}
+            #[cfg(target_os="macos")]
+            if let Some(code)=unix_network::diagnostic_code(&message){
+                return format!("[Q_NET:{code}] {message}");
+            }
+            let stage=if started {"Q_VERIFY"} else {"Q_NETWORK"};
+            format!("[{stage}] {message}")
         })
     }).await.map_err(|_|"[Q_UNKNOWN] 응답 중단. 전원을 유지하고 상태를 확인하세요.".to_string())?
 }

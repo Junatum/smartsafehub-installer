@@ -176,7 +176,16 @@ fn verify_failsafe_attempts(source:std::net::Ipv4Addr,expected_mac:&str,attempts
     Err("선택한 유선 어댑터에서 Failsafe 대상 MAC을 다시 확인하지 못했습니다 (ARP 응답 없음).".into())
 }
 fn failsafe_target(req:&Request, op:&str)->Result<(std::net::Ipv4Addr,String),String> {
-    let s=backend(op,Some(req))?;
+    let mut s=backend(op,Some(req))?;
+    // The fresh probe already invalidated the cache. Never repeat its privileged
+    // operation. Wait only for a missing neighbor in the same active journal.
+    if cfg!(target_os="macos") && req.model==installer_engine::devices::Q && op=="failsafe_probe" {
+        for _ in 0..2 {
+            if !s.pending || !s.supported || !s.elevated || s.peer_mac.is_some() || s.boot_source.is_some(){break;}
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            s=backend("failsafe_verify",Some(req))?;
+        }
+    }
     if cfg!(windows) && req.model==installer_engine::devices::Q && s.pending && s.supported && s.elevated && s.peer_mac.is_none() && s.boot_source.is_none() {
         return Err("[win_network_boot_arp] LAN1에서 192.168.1.1의 응답을 확인하지 못했습니다. 공유기와 케이블 연결을 확인하세요.".into());
     }

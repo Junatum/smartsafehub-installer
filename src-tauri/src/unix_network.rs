@@ -330,6 +330,34 @@ fn validate_mac_service(j:&Journal,expected:&MacDhcp)->Result<String,String>{
 fn temporary_manual(info:&str,local:Ipv4Addr)->bool{
     mac_config_mode(info)=="manual" && info.lines().any(|l|l.trim()==format!("IP address: {}",manual_ip(local))) && info.lines().any(|l|l.trim()=="Subnet mask: 255.255.255.0") && info.lines().any(|l|matches!(l.trim(),"Router:"|"Router: 0.0.0.0"|"Router: none"|"Router: (null)"))
 }
+// configd can still report the previous state after networksetup exits.
+// Only poll reads. Do not repeat a privileged command or accept another service.
+#[cfg(any(target_os="macos",test))]
+fn wait_for_mac_state(mut check:impl FnMut()->Result<bool,String>,mut pause:impl FnMut(),timeout:&str)->Result<(),String>{
+    for attempt in 0..20 {
+        if check()? {return Ok(());}
+        if attempt<19 {pause();}
+    }
+    Err(timeout.into())
+}
+
+#[cfg(target_os="macos")]
+fn check_q_route(j:&Journal)->Result<(),String>{
+    wait_for_mac_state(||{
+        let all=nics()?;
+        let n=selected(&all,&j.request)?;
+        if n.name!=j.name || all.iter().any(|other|other.name!=n.name &&
+            other.addresses.iter().any(|a|overlaps(a,FAILSAFE_LOCAL))) {
+            return Err(err("임시 IP 또는 어댑터 충돌"));
+        }
+        if !local_alias_for(n,FAILSAFE_LOCAL)? {return Ok(false);}
+        match route_ok(n,FAILSAFE_LOCAL,BOOT) {
+            Err(e) if e==crate::network::FAILSAFE_ROUTE_MISSING || e==crate::network::FAILSAFE_ROUTE_GATEWAY=>Ok(false),
+            result=>result,
+        }
+    },||std::thread::sleep(std::time::Duration::from_millis(250)),crate::network::FAILSAFE_ROUTE_MISSING)
+}
+
 #[cfg(target_os="macos")]
 fn switch_dhcp(j:&Journal,restore:bool)->Result<(),String>{
     let Some(service)=&j.dhcp else{return Ok(())};
@@ -353,7 +381,14 @@ fn switch_dhcp(j:&Journal,restore:bool)->Result<(),String>{
     } else {
         if !plain_dhcp(&info){return Err(err("기존 DHCP 설정이 변경되었습니다."));}
         privileged("/usr/sbin/networksetup",&["-setmanual",&service.name,&manual_ip(j.local()).to_string(),"255.255.255.0","0.0.0.0"])?;
-        if !temporary_manual(&validate_mac_service(j,service)?,j.local()){return Err(err("임시 고정 IP 설정을 확인하지 못했습니다."));}
+        if j.failsafe && j.request.model==installer_engine::devices::Q {
+            wait_for_mac_state(||{
+                let info=validate_mac_service(j,service)?;
+                if temporary_manual(&info,j.local()){return Ok(true);}
+                if plain_dhcp(&info){return Ok(false);}
+                Err(err("임시 고정 IP 설정이 변경되었습니다."))
+            },||std::thread::sleep(std::time::Duration::from_millis(250)),"임시 고정 IP 설정을 확인하지 못했습니다.")?;
+        } else if !temporary_manual(&validate_mac_service(j,service)?,j.local()){return Err(err("임시 고정 IP 설정을 확인하지 못했습니다."));}
         // configd applies the service asynchronously.
         for _ in 0..20 {let all=nics()?;let n=selected(&all,&j.request)?;if n.addresses.iter().any(|a|a.ip==manual_ip(j.local())&&a.prefix==PREFIX){return Ok(());}std::thread::sleep(std::time::Duration::from_millis(250));}
         Err(err("임시 고정 IP가 활성화되지 않았습니다."))
@@ -699,7 +734,10 @@ pub fn backend(op:&str,req:Option<&Request>)->Result<Status,String>{
                 }
                 Ok(())
             })();
-            let changed=start.and_then(|_|alias(&n.name,true,local)).and_then(|_|{let all=nics()?;let n=selected(&all,r)?;if !local_alias_for(n,local)?||all.iter().filter(|x|x.name!=n.name).any(|x|x.addresses.iter().any(|a|overlaps(a,local)))||!route_ok(n,local,remote)?{return Err(err("임시 IP 또는 경로 검증 실패"));}Ok(())});
+            let changed=start.and_then(|_|alias(&n.name,true,local)).and_then(|_|{
+                #[cfg(target_os="macos")]
+                if failsafe && r.model==installer_engine::devices::Q {return check_q_route(&j);}
+                let all=nics()?;let n=selected(&all,r)?;if !local_alias_for(n,local)?||all.iter().filter(|x|x.name!=n.name).any(|x|x.addresses.iter().any(|a|overlaps(a,local)))||!route_ok(n,local,remote)?{return Err(err("임시 IP 또는 경로 검증 실패"));}Ok(())});
             if let Err(e)=changed{if restore().is_err(){return Err(format!("{e} 복구 기록을 유지했습니다. 기존 설정 복원을 실행하세요."));}return Err(e);}s.pending=true;
         },
         "probe"|"probe_wait"|"failsafe_probe"|"failsafe_verify"=>{
@@ -820,6 +858,16 @@ mod tests {
         assert!(recovery_alias_missing(&all[0],&all,&j,&request).is_err());
         j.name="en5".into();j.original.push(Address{ip:LOCAL,prefix:24});
         assert!(recovery_alias_missing(&all[0],&all,&j,&request).is_err());
+    }
+    #[test] fn mac_q_settles_only_pending_reads(){
+        let mut waiting=0;
+        let mut observations=[Ok(false),Ok(false),Ok(true)].into_iter();
+        assert!(wait_for_mac_state(||observations.next().unwrap(),||waiting+=1,"timeout").is_ok());
+        assert_eq!(waiting,2);
+        assert_eq!(wait_for_mac_state(||Err("changed".into()),||panic!(),"timeout"),Err("changed".into()));
+        let mut pauses=0;
+        assert_eq!(wait_for_mac_state(||Ok(false),||pauses+=1,"timeout"),Err("timeout".into()));
+        assert_eq!(pauses,19);
     }
     #[test] fn mac_failsafe_route_distinguishes_direct_gap_and_unsafe_paths(){
         use crate::network::{FAILSAFE_ROUTE_MISSING,FAILSAFE_ROUTE_GATEWAY};

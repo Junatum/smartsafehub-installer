@@ -511,14 +511,25 @@ pub fn q_request(s:&FailsafeSession,password:&Password,build:&str,boot:&str,lan:
     let verify=||->Result<(),String>{
         s.verify()?;
         if parse_mac(&s.peer_mac)!=Some(peer){return Err("LAN 대상 변경".into());}
-        let identity=probe_peer_identity(s.source,installer_engine::devices::Q,build,expected,peer);
-        let a=identity.allocation.ok_or("AX3000Q 기기 정보 불일치")?;
+        let read=||probe_peer_identity(s.source,installer_engine::devices::Q,build,expected,peer);
+        let mut identity=read();
+        // Only repeat read-only probes on the same verified wired route.
+        if cfg!(target_os="macos") && matches!(identity.diagnostic,"boot_http_timeout"|"boot_http_connect") {
+            s.verify()?;
+            identity=read();
+        }
+        let a=identity.allocation.ok_or_else(||format!("[Q_IDENTITY:{}] 공유기 응답과 설치된 빌드를 확인하세요. 재부팅 요청을 보내지 않았습니다.",identity.diagnostic))?;
         if if image.is_some(){(a.overlay_lebs,a.available_lebs,a.overlay_total_kib)!=(265,502,28440)}
             else{(a.overlay_lebs,a.available_lebs)!=(767,0)} {return Err("저장공간 변경".into());}
         s.verify()
     };
     verify()?;
-    let key=q_key(s.source).map_err(|_|"AX3000Q 보안 연결을 확인하지 못했습니다. LAN1과 관리자 비밀번호 설정을 확인하세요. 요청을 전송하지 않았습니다.")?;
+    let mut key=q_key(s.source);
+    if cfg!(target_os="macos") && key==Err(installer_engine::boot::RecoveryKeyError::Transport) {
+        s.verify()?;
+        key=q_key(s.source);
+    }
+    let key=key.map_err(|e|format!("[{}] AX3000Q 보안 연결을 확인하지 못했습니다. LAN1과 관리자 비밀번호 설정을 확인하세요. 요청을 전송하지 않았습니다.", e.code()))?;
     if !valid_key(&key){return Err("호스트 키 오류".into());}
     let dir=WorkDir::new()?;
     fs::write(dir.path().join("known_hosts"),format!("192.168.1.1 ssh-ed25519 {key}\n")).map_err(|_|"호스트 확인 준비 실패")?;
@@ -531,6 +542,9 @@ pub fn q_request(s:&FailsafeSession,password:&Password,build:&str,boot:&str,lan:
     before_send()?;
     let unknown="[Q_UNKNOWN] 요청 결과를 확인할 수 없습니다. 전원을 유지하고 재시도 없이 부팅 상태를 확인하세요.";
     let reply=ssh_payload(&dir,&command,Some(password),image.map(|(bytes,_)|bytes)).map_err(|_|unknown)?;
-    if !reply.exact(&expected_reply){return Err(unknown.into());}
+    if !reply.exact(&expected_reply){
+        // Never infer that a failed or truncated SSH exchange is safe to repeat.
+        return Err(format!("{unknown} {}",reply.safe_error()));
+    }
     Ok(id)
 }

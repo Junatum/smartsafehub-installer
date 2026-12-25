@@ -14,7 +14,7 @@ import a3004t from './assets/iptime-a3004t.webp';
 import ax3000t from './assets/xiaomi-ax3000t.webp';
 import mt300nv2 from './assets/gl-mt300n-v2.webp';
 import './style.css';
-import { addDiagnostic, windowsNetworkFailure, decodeTransferFailure, decodeProbeFailure, parseTftpSummary, recoveryKeyFailure, recoveryInspectFailure, canResetRecoveryKeyFailure, bootDiagnosticCodes } from './diagnostics.ts';
+import { qFailureCode, addDiagnostic, windowsNetworkFailure, decodeTransferFailure, decodeProbeFailure, parseTftpSummary, recoveryKeyFailure, recoveryInspectFailure, canResetRecoveryKeyFailure, bootDiagnosticCodes } from './diagnostics.ts';
 import type { DiagnosticCode, DiagnosticEvent, TftpSummary } from './diagnostics.ts';
 import { RecoveryGuide } from './RecoveryGuide.tsx';
 import { FailsafeGuide } from './FailsafeGuide.tsx';
@@ -283,6 +283,8 @@ function App(){
      record('q_outcome_unknown');setQMessage('설치 완료를 확인하지 못했습니다. 전원을 유지하고 웹사이트 다시 확인만 진행하세요.');
    }catch(e){
      const message=String(e);setQMessage(message);
+     const detail=qFailureCode(message);
+     if(detail)record(detail);else recordPilotFailure(message);
      if(message.includes('[Q_DHCP]'))record('q_dhcp_required');
      if(message.includes('[Q_UNKNOWN]')){
        record('q_outcome_unknown');

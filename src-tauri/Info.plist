@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>LAN1에 직접 연결한 공유기를 확인하고 펌웨어 설치와 제조사 펌웨어 복원을 진행하려면 로컬 네트워크 접근이 필요합니다.</string>
+</dict>
+</plist>

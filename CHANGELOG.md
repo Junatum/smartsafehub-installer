@@ -1,55 +1,53 @@
 # Changelog
 
-## 1.0.38-beta-test
-
-### 개선
-
-- Expose the local AX3000Q and AX3000SM firmware picker when launched with `--beta-test`. Keep Stable builds unchanged.
-
-### 테스트
-
-- Check the Beta label, native picker restrictions and normal startup.
-
 ## 1.0.38
 
-### 개선
+### Fixed
 
+- Wait for the AX3000Q temporary wired address, route and neighbor on macOS before requesting Failsafe. Keep reboot and firmware writes single-shot.
+
+### Improved
+
+- Expose the local AX3000Q and AX3000SM firmware picker when launched with `--beta-test`. Keep Stable builds unchanged.
 - Use shared recovery commands and model-bound key discovery for AX3000Q with LuCI 1.0.0-r8 firmware.
+- Explain local network access in the macOS app and distinguish network and identity failures in recovery diagnostics.
 
-### 테스트
+### Tests
 
+- Check delayed network readiness, rejection of unsafe changes and redacted diagnostics.
+- Check the Beta label, native picker restrictions and normal startup.
 - Check Failsafe and storage expansion request and response formats.
 
 ## 1.0.37
 
-### 개선
+### Improved
 
 - List AX3000SM and AX3000Q together for approved Windows and macOS artifacts on the Stable channel.
 - Reject malformed AX3000Q build IDs before downloading either image.
 
-### 테스트
+### Tests
 
 - Verify both models and reject conflicting platform approvals from legacy release commands.
 
 ## 1.0.36
 
-### 추가
+### Added
 
 - Install AX3000Q from the latest Hub Stable release on Windows and macOS, like AX3000SM. New firmware releases no longer need a new Installer.
 
-### 개선
+### Improved
 
 - Restore manufacturer firmware from any AX3000Q release that passes the ROM and storage checks, instead of an embedded build list.
 - Keep local test installation in development sessions only, and remove the WPS connection-only test.
 - Remove the embedded Beta pairs, signed catalog additions and build registration tools. Firmware for `20261223T025138Z-252b729f6060` and earlier needs Installer 1.0.35 for the automatic second step.
 
-### 테스트
+### Tests
 
 - Cover Hub pair trust, exact build IDs, the ROM contract check before deletion and per-platform AX3000Q approval.
 
 ## 1.0.35
 
-### 개선
+### Improved
 
 - Include the field-tested AX3000Q r6 pair and support optional signed offline additions.
 - Keep older recovery paths and normalize OpenWrt scripts on Windows.
@@ -58,7 +56,7 @@
 - Open local test installation of registered AX3000Q builds in the Windows production app for hardware qualification. AX3000SM local installation stays development-only.
 - Detect AX3000Q manufacturer firmware before the restore check and offer the matching installation task instead of an ARP error.
 
-### 테스트
+### Tests
 
 - Check conflicting builds, signature validation, recovery identity and storage transitions.
 - Record the operator's successful Windows hardware test of AX3000Q installation, manufacturer restore, persistence after reboot and factory reset.
@@ -66,65 +64,65 @@
 
 ## 1.0.34
 
-### 추가
+### Added
 
 - Verify registered AX3000Q Factory and Sysupgrade pairs and resume the second stage after restarting the Installer.
 
-### 개선
+### Improved
 
 - Bind offline recovery to the selected build and channel. Require separate AX3000Q platform approval for release metadata.
 
-### 테스트
+### Tests
 
 - Cover artifact mismatches, channel isolation and recovery identity checks.
 
 ## 1.0.33
 
-### 추가
+### Added
 - Request a single AX3000Q Failsafe boot without WPS on a paired Q6 image. Keep data deletion and OEM transfer under separate confirmations.
 - Offer an authenticated second installation step for the paired Sysupgrade image and check the expanded allocation after reboot.
 
-### 개선
+### Improved
 - Offer AX3000Q on macOS and Windows, check Mac DHCP settings and record fixed allocation milestones. Retain WPS entry for r5.
 
-### 테스트
+### Tests
 - Exercise one-shot boot requests, image validation, mismatched volumes and rollback. Physical Q6 and Windows tests remain pending.
 
 ## 1.0.32
 
-### 개선
+### Improved
 - Show the supplied AX3000Q product photo and recognize the pinned r5 test build in macOS development sessions.
 
-### 추가
+### Added
 - Guide WPS entry with a UDP hint and a temporary LAN address. Check Failsafe without writing flash.
 - Require an isolated, verified r5 session and separate native consent before reclaiming space for OEM recovery.
 
-### 테스트
+### Tests
 - Test supported layouts, mismatched identities, mounted data, failures and single-use preparation. Expanded recovery still requires hardware validation.
 
 ## 1.0.31
 
-### 추가
+### Added
 - Add a macOS development trial for two pinned AX3000Q manufacturer images.
 
-### 개선
+### Improved
 - Check the current Factory build, LAN peer and storage without erasing data. Require the same recovery MAC and adapter before a single transfer.
 
-### 테스트
+### Tests
 - Reject other images, stale metadata, unexpected layouts, peer changes and incomplete manual verification.
 
 ## 1.0.30
 
-### 추가
+### Added
 - Install local AX3000Q Factory test images from a trusted manifest in macOS development sessions.
 
-### 개선
+### Improved
 - Check the profile, build, hashes and image pair before transfer. Verify peer addresses, model, build and persistent storage after boot.
 
-### 호환성
+### Compatibility
 - Keep AX3000Q out of public installation, OEM recovery and storage optimization.
 
-### 테스트
+### Tests
 - Cover mixed models, invalid manifests, catalog isolation and blocked manual completion.
 
 ## 1.0.29
