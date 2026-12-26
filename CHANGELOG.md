@@ -8,6 +8,8 @@
 
 ### Improved
 
+- Finish AX3000Q installation without step 2 when the firmware expanded storage on the first boot. Require step 2 when it did not.
+- Restore manufacturer firmware from AX3000Q storage expanded on the first boot.
 - Expose the local AX3000Q and AX3000SM firmware picker when launched with `--beta-test`. Keep Stable builds unchanged.
 - Use shared recovery commands and model-bound key discovery for AX3000Q with LuCI 1.0.0-r8 firmware.
 - Explain local network access in the macOS app and distinguish network and identity failures in recovery diagnostics.
@@ -20,6 +22,7 @@
 
 - Check delayed network readiness, rejection of unsafe changes and redacted diagnostics.
 - Check the Beta label, native picker restrictions and normal startup.
+- Check automatic and required AX3000Q expansion and restoration for each data volume ID.
 - Check Failsafe and storage expansion request and response formats.
 
 ## 1.0.37

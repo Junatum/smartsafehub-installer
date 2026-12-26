@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {qUpgradeReady,canPrepareSysupgrade,qExpanded,Q_MODEL} from '../src/model.ts';
+import {qUpgradeReady,canPrepareSysupgrade,qExpanded,qExpansionRequired,canConfirmInstallation,installationProgress,Q_MODEL} from '../src/model.ts';
 import {diagnosticCodes} from '../src/diagnostics.ts';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 const build='20261223T123456Z-252b729f6060';
@@ -43,7 +43,24 @@ test('Q second step runs only in the session that installed Factory',()=>{
  const ui=read('src/main.tsx');
  assert.doesNotMatch(ui,/resumeQ|q_resume|이어서 진행|'resumed'/);
  for(const file of ['main','firmware','boot'])assert.doesNotMatch(read(`src-tauri/src/${file}.rs`),/q_resume|resume_q/);
- assert.match(ui,/사용 시간이 지났거나[^<]*최적화 없이 완료/);
+ assert.match(ui,/사용 시간이 지났거나[^<]*‘처음으로’를 눌러 다시 설치/);
+});
+test('Q finishes after automatic expansion and requires step two only without it',()=>{
+ const net={pending:false},boot={stage:'',remaining:0},bytes={acknowledged:1,total:1};
+ const report=(overlay_lebs,available_lebs,overlay_total_kib)=>({expectedModel:Q_MODEL,networkRestored:true,identity:'match',storage:'persistent',
+  observation:'identity_ready',overlayMetadata:'matches',allocation:{overlay_lebs,available_lebs,overlay_total_kib}});
+ const progress=r=>installationProgress(bytes,boot,'acked',r,net);
+ const expanded=report(767,0,85900),compact=report(265,502,28440);
+ assert.ok(!qExpansionRequired(expanded));
+ assert.ok(canConfirmInstallation(expanded,net,'','',false));
+ assert.equal(progress(expanded).percent,100);
+ assert.ok(qExpansionRequired(compact));
+ assert.ok(!canConfirmInstallation(compact,net,Q_MODEL,compact.expectedVersion??'',true));
+ assert.deepEqual(progress(compact),{percent:99,completed:3,current:3,label:'2단계 저장공간 확장 필요'});
+ // Optional expansion on AX3000SM is unchanged.
+ const sm={...compact,expectedModel:'iptime-ax3000sm'};
+ assert.ok(!qExpansionRequired(sm));assert.ok(canConfirmInstallation(sm,net,'','',false));assert.equal(progress(sm).percent,100);
+ assert.ok(!qExpansionRequired(null));
 });
 
 test('Q sends only a validated build and digest to the fixed ROM controller',()=>{

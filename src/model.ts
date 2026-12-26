@@ -64,11 +64,11 @@ export function storageReady(report:BootReport):boolean {
   return !requiresIdentity(report.expectedModel) || (report.storage==='persistent' && report.identity==='match' && report.networkRestored && bootVerified(report));
 }
 export function canConfirmInstallation(report:BootReport|null, net:NetworkStatus|null, model:string, version:string, confirmed:boolean):boolean {
-  return !!report && net?.pending===false && report.observation!=='stock_manual' && storageReady(report) && report.identity!=='mismatch' && ((report.identity==='match' && report.networkRestored && bootVerified(report)) || (model===report.expectedModel && version.trim()===report.expectedVersion && confirmed));
+  return !!report && !qExpansionRequired(report) && net?.pending===false && report.observation!=='stock_manual' && storageReady(report) && report.identity!=='mismatch' && ((report.identity==='match' && report.networkRestored && bootVerified(report)) || (model===report.expectedModel && version.trim()===report.expectedVersion && confirmed));
 }
 
 export function canConfirmLocalFactory(report:BootReport|null, net:NetworkStatus|null, model:string, buildId:string, confirmed:boolean):boolean {
-  return !!report && !!report.expectedBuildId && net?.pending===false && report.observation!=='stock_manual' && storageReady(report) && report.identity!=='mismatch' && ((report.identity==='match' && report.networkRestored && bootVerified(report)) || (model===report.expectedModel && buildId===report.expectedBuildId && confirmed));
+  return !!report && !qExpansionRequired(report) && !!report.expectedBuildId && net?.pending===false && report.observation!=='stock_manual' && storageReady(report) && report.identity!=='mismatch' && ((report.identity==='match' && report.networkRestored && bootVerified(report)) || (model===report.expectedModel && buildId===report.expectedBuildId && confirmed));
 }
 
 export function shouldAutoProbe(step:number,demo:boolean,active:boolean,net:NetworkStatus|null,ledConfirmed:boolean,busy:boolean,phase:string,started=false):boolean {
@@ -91,6 +91,7 @@ export function installationProgress(bytes:{acknowledged:number;total:number},bo
     if(report?.identity==='mismatch')return {percent:99,completed:3,current:3,label:'모델 또는 펌웨어 불일치'};
     if(report&&requiresIdentity(report.expectedModel)&&report.identity!=='match')return {percent:99,completed:3,current:3,label:'공유기 모델 및 펌웨어 확인 필요'};
     if(report && !storageReady(report))return {percent:99,completed:3,current:3,label:report.storage==='factory_pending'?'2단계 추가 설치 필요':'설정 저장공간 확인 필요'};
+    if(report && qExpansionRequired(report))return {percent:99,completed:3,current:3,label:'2단계 저장공간 확장 필요'};
     if(report && bootVerified(report))return {percent:100,completed:4,current:-1,label:report.identity==='match'?(storageOptimizationAvailable(report)?'설치 확인 완료 · 저장공간 최적화 선택':'자동 설치 확인 완료'):'자동 처리 완료 · 직접 확인 필요'};
     return {percent:report?.observation==='restore_failed'?90:99,completed:3,current:3,label:'웹사이트 직접 확인 필요'};
   }
@@ -162,6 +163,10 @@ export function qExpanded(report:BootReport):boolean{
   return report.expectedModel===Q_MODEL && storageReady(report) && report.overlayMetadata==='matches' &&
     !!a && a.overlay_lebs===767 && a.available_lebs===0 && Number.isInteger(a.overlay_total_kib) &&
     a.overlay_total_kib>=65536 && a.overlay_total_kib<=95108;
+}
+// Firmware expands storage on the first boot. If it did not, step two is required.
+export function qExpansionRequired(report:BootReport|null):boolean {
+  return report?.expectedModel===Q_MODEL && storageOptimizationAvailable(report);
 }
 export function storageOptimizationAvailable(report:BootReport|null):boolean {
   const a=report?.allocation;

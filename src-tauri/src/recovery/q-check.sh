@@ -32,6 +32,21 @@ q_layout() (
     done
     [ "$layout" = "$1" ]
 )
+# The Factory image keeps the data volume at ID 3 or 0 and first-boot expansion
+# does not move it. Sysupgrade uses ID 2.
+q_volumes() {
+    case "$1" in
+        0) echo " 0:rootfs_data:$2 1:kernel:36 2:rootfs:52" ;;
+        2) echo " 0:kernel:36 1:rootfs:52 2:rootfs_data:$2" ;;
+        3) echo " 1:kernel:36 2:rootfs:52 3:rootfs_data:$2" ;;
+    esac
+}
+q_expanded() {
+    for data in 0 2 3; do
+        q_layout "$(q_volumes "$data" 767)" 0 && { q_mounts "$data"; return; }
+    done
+    return 1
+}
 q_identity() {
     [ "$(id -u)" = 0 ] && [ -f /tmp/failsafe ] &&
     [ "$(cat /tmp/sysinfo/board_name)" = iptime,ax3000q ] &&
@@ -63,6 +78,6 @@ q_env() (
 q_check() {
     umask 077
     q_identity && [ -x /usr/sbin/ubirmvol ] && [ -x /usr/sbin/ubimkvol ] || return 1
-    q_layout ' 0:kernel:36 1:rootfs:52 2:rootfs_data:767' 0 && q_mounts 2 || return 1
+    q_expanded || return 1
     boot="$(q_env)" || return 1
 }

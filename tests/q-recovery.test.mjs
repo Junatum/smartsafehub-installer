@@ -11,7 +11,9 @@ const check=read('src-tauri/src/recovery/q-check.sh');
 const prepare=read('src-tauri/src/recovery/q-prepare.sh');
 const mac='02-AA-BB-CC-DD-EE';
 const id='20261224T010203Z-abcdef123456';
-function fixture(t,compact=false){
+// Data volume ID after expansion: 2 from Sysupgrade, 3 or 0 from first-boot expansion.
+const expandedIds=[2,3,0];
+function fixture(t,compact=false,data=2){
  // The Installer sends the build it read over LAN1 before this script.
  const root=mkdtempSync(join(tmpdir(),'q-restore-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
  const put=(p,v,mode=0o600)=>{const f=join(root,p);mkdirSync(dirname(f),{recursive:true});writeFileSync(f,String(v)+'\n',{mode});};
@@ -20,7 +22,7 @@ function fixture(t,compact=false){
  add(base,{mtd_num:4,eraseblock_size:126976,total_eraseblocks:880,volumes_count:3,ro_mode:0,avail_eraseblocks:compact?502:0});
  add('sys/class/mtd/mtd4',{name:'ubi',size:115343360,erasesize:131072});
  add('sys/class/mtd/mtd1',{name:'u-boot-env',size:524288,erasesize:131072});
- for(const [id,name,n] of compact?[[0,'rootfs_data',265],[1,'kernel',36],[2,'rootfs',52]]:[[0,'kernel',36],[1,'rootfs',52],[2,'rootfs_data',767]])
+ for(const [id,name,n] of compact?[[0,'rootfs_data',265],[1,'kernel',36],[2,'rootfs',52]]:data===2?[[0,'kernel',36],[1,'rootfs',52],[2,'rootfs_data',767]]:[[1,'kernel',36],[2,'rootfs',52],[data,'rootfs_data',767]])
    add(base+'_'+id,{name,reserved_ebs:n,type:'dynamic',corrupted:0,upd_marker:0});
  const mounts='1 0 254:1 / / ro - squashfs /dev/root ro\n2 1 0:1 / /tmp rw - tmpfs tmpfs rw';
  put('proc/self/mountinfo',mounts);put('proc/1/mountinfo',mounts);
@@ -29,7 +31,7 @@ function fixture(t,compact=false){
  const stub=(name,cmd)=>put('usr/sbin/'+name,'#!/bin/sh\n'+cmd,0o700);
  stub('fw_printenv','echo product_id=ax3000q; echo ethaddr=02:aa:bb:cc:dd:ee');
  stub('ubirmvol','echo "$@" >> writes; echo 767 > sys/class/ubi/ubi0/avail_eraseblocks');
- stub('ubimkvol','echo "$@" >> writes; echo 265 > sys/class/ubi/ubi0_2/reserved_ebs; echo 502 > sys/class/ubi/ubi0/avail_eraseblocks');
+ stub('ubimkvol','echo "$@" >> writes; echo 265 > sys/class/ubi/ubi0_'+data+'/reserved_ebs; echo 502 > sys/class/ubi/ubi0/avail_eraseblocks');
  // Remap all absolute paths before invoking the shell. No real UBI utilities.
  const script=(check+'\n'+prepare).replaceAll('/usr/sbin/','./usr/sbin/').replaceAll('[ -c ','[ -f ')
   .replaceAll('/dev/','./dev/').replaceAll('/tmp/','./tmp/').replaceAll('/sys/','./sys/').replaceAll('/proc/','./proc/');
@@ -58,6 +60,21 @@ test('Q inspection is read only and accepts only the expanded layout',unix,t=>{
   if(compact)assert.notEqual(f.run('q_prepare '+mac).status,0);
   assert.equal(f.writes(),'');
  }
+});
+test('Q restores storage expanded on the first boot under the same volume ID',unix,t=>{
+ for(const data of expandedIds){
+  const f=fixture(t,false,data);
+  assert.equal(f.run('q_check && echo "$boot"').stdout.trim(),mac);
+  f.put('proc/1/mountinfo',f.mounts+`\n3 1 0:2 / /mnt rw - other /dev/ubi0_${data} rw`);
+  assert.notEqual(f.run('q_prepare '+mac).status,0);assert.equal(f.writes(),'');
+  f.put('proc/1/mountinfo',f.mounts);
+  const r=f.run('q_prepare '+mac);
+  assert.match(r.stdout,/^PREPARED available_pebs=502 released_pebs=767 /,r.stderr);
+  assert.equal(f.writes(),`./dev/ubi0 -N rootfs_data\n./dev/ubi0 -n ${data} -N rootfs_data -s 33648640 -t dynamic\n`);
+ }
+ // IDs from two different layouts are refused.
+ const f=fixture(t,false,3);f.put(f.base+'_1/name','rootfs');f.put(f.base+'_2/name','kernel');
+ assert.notEqual(f.run('q_check').status,0);
 });
 test('Q refuses a different MAC, ROM, mounted PID 1, bad blocks or wrong volume before writing',unix,t=>{
  const f=fixture(t);
