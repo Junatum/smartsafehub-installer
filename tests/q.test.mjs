@@ -25,13 +25,19 @@ test('Q cannot complete via manual confirmation or a volatile overlay',()=>{
 
 import {canConfirmStock} from '../src/model.ts';
 import {readFileSync} from 'node:fs';
-test('Q stock completion always needs reset and persistence even with an SM reserve',()=>{
+test('Q stock completion skips the reset only after the data volume was recreated and always needs persistence',()=>{
  const report={observation:'stock_manual',expectedModel:Q_MODEL};
- const ready=(reset,saved,pending=false)=>canConfirmStock(report,{pending},Q_MODEL,true,reset,saved,265);
- assert.equal(ready(true,true),true);
- assert.equal(ready(false,true),false);
- assert.equal(ready(true,false),false);
- assert.equal(ready(true,true,true),false);
+ const ready=(reset,saved,reserve,pending=false)=>canConfirmStock(report,{pending},Q_MODEL,true,reset,saved,reserve);
+ for(const reset of [false,true]){
+  assert.equal(ready(reset,true,265),true);
+  assert.equal(ready(reset,false,265),false);
+  assert.equal(ready(reset,true,265,true),false);
+  // Compact storage is restored without deletion, so earlier settings can remain.
+  for(const reserve of [undefined,0,264,502])assert.equal(ready(reset,true,reserve),reset);
+ }
+ const read=name=>readFileSync(new URL('../'+name,import.meta.url),'utf8');
+ assert.match(read('src-tauri/src/firmware.rs'),/Prepared\{available_pebs:502,released_pebs:0,oem_reserved_pebs:0,boot_mac\}/);
+ assert.match(read('src/main.tsx'),/const skipStockReset=stockPrepared\?\.oemReservedPebs===265;/);
 });
 test('Q preflight is native, bound to the checked route and isolated from SM erase',()=>{
  const read=name=>readFileSync(new URL('../src-tauri/src/'+name+'.rs',import.meta.url),'utf8');

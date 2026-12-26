@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.0.39
+
+### Improved
+
+- Finish AX3000Q installation without step 2 when the firmware expanded storage on the first boot. Require step 2 when it did not.
+- Restore manufacturer firmware from AX3000Q storage expanded on the first boot.
+- Start the AX3000Q restore check automatically. On Windows, use the temporary PC address only when the current address cannot reach the router.
+- Use plain wording on installation and restoration screens, errors and approval dialogs. Keep the original details in the diagnostic file.
+- Start router preparation with the automatic method and offer the button method as a link.
+- Wait two seconds instead of one before the ten-second RESET countdown, for every supported model.
+- Remove nested panels and shorten the connection, preparation and result screens to reduce scrolling.
+- Start the temporary PC network change once after the cable consent during installation. Restoration still starts it with a button.
+- Ask before leaving an unfinished result, and keep the router website next to the step 2 password.
+- Show one ordered list of next actions when a transfer fails.
+- Enlarge the RESET drawing and place the LED confirmation before the restart button.
+- Place the AX3000SM preparation and data deletion panels side by side.
+- Show a progress indicator while AX3000Q step 2 expands storage.
+- Make the factory reset optional after AX3000Q restoration when the data volume was recreated. Keep the settings check after a reboot required.
+- Save error text and firmware identity in the diagnostic file with addresses, paths and file names hidden. Ask users to email the file to support instead of showing the details on screen.
+
+### Tests
+
+- Check automatic and required AX3000Q expansion and restoration for each data volume ID.
+- Check that native messages contain no technical terms and keep the data deletion and network restoration warnings.
+- Check that only connection failures use the temporary address during the automatic restore check.
+
 ## 1.0.38
 
 ### Fixed
@@ -8,8 +34,6 @@
 
 ### Improved
 
-- Finish AX3000Q installation without step 2 when the firmware expanded storage on the first boot. Require step 2 when it did not.
-- Restore manufacturer firmware from AX3000Q storage expanded on the first boot.
 - Expose the local AX3000Q and AX3000SM firmware picker when launched with `--beta-test`. Keep Stable builds unchanged.
 - Use shared recovery commands and model-bound key discovery for AX3000Q with LuCI 1.0.0-r8 firmware.
 - Explain local network access in the macOS app and distinguish network and identity failures in recovery diagnostics.
@@ -22,7 +46,6 @@
 
 - Check delayed network readiness, rejection of unsafe changes and redacted diagnostics.
 - Check the Beta label, native picker restrictions and normal startup.
-- Check automatic and required AX3000Q expansion and restoration for each data volume ID.
 - Check Failsafe and storage expansion request and response formats.
 
 ## 1.0.37

@@ -30,7 +30,7 @@ test('전송 완료 후에도 대기와 복원, 웹 확인에 따라 전체 진�
 test('전송 오류나 복원 실패를 설치 완료로 표시하지 않는다',()=>{
  for(const phase of ['failure_settling','failure_restoring'])assert.ok(progress(stage(phase)).percent<60);
  assert.match(progress(stage('failure_restoring'),'failed',null,restored).label,/복원 완료/);
- assert.match(progress(stage('failure_restoring'),'failed',null,pending).label,/복원 확인 필요/);
+ assert.match(progress(stage('failure_restoring'),'failed',null,pending).label,/설정 확인 필요/);
  assert.equal(progress(stage('checking'),'acked',report,null).percent,80);
 });
 test('연결 검색 실패는 임시 IP를 유지하고 전송 실패는 기존 안전 복원 경로를 유지한다',()=>{
@@ -39,8 +39,8 @@ test('연결 검색 실패는 임시 IP를 유지하고 전송 실패는 기존 
  assert.doesNotMatch(probe,/invoke[^\n]*'network_restore'/);
  assert.match(probe,/invoke<NetworkStatus>\('network_status'\)/);
  assert.match(probe,/record\('probe_no_response'\)/);assert.match(probe,/setProbeState\('failed'\)/);
- assert.match(ui,/onClick=\{retryRecovery\}>복구 연결 다시 확인/);
- assert.match(ui,/작업 중단 · PC 설정 복원/);
+ assert.match(ui,/onClick=\{retryRecovery\}>공유기 다시 찾기/);
+ assert.match(ui,/작업 중단 · PC 설정 되돌리기/);
  assert.ok(native.indexOf('boot::settle("failure_settling"')<native.indexOf('stage:"failure_restoring"'));
  assert.match(net,/on_failure_restore, \|\| session.restore\(\)\)/);
  assert.match(ui,/bootProgress.stage==='checking'\)\{setNet\(n=>n\?\{\.\.\.n,pending:false\}/);

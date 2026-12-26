@@ -98,7 +98,7 @@ test('public AX3000SM restoration uses supported feature wording while preservin
  assert.match(ui,/AX3000SM과 AX3000Q.*?의 제조사 펌웨어 복원을 지원합니다\. 제조사 펌웨어를 직접 준비해 주세요\. 잘못된 파일을 전송하면 공유기가 고장날 수 있습니다\./);
  assert.match(ui,/stock\?'제조사 펌웨어 복원 지원'/);
  assert.match(ui,/기존 설정·앱·사용자 데이터가 영구 삭제됩니다\. 진행 전에 반드시 백업하세요\./);
- assert.match(ui,/제조사 펌웨어 저장공간 준비 완료<\/strong>/);
+ assert.match(ui,/기존 데이터를 삭제하고 복원 준비를 마쳤습니다\.<\/strong>/);
  assert.match(ui,/설정 유지 확인은 필수입니다\./);
  assert.match(legal,/제조사 펌웨어 복원은 AX3000SM과 지원 환경의 AX3000Q에서 제공하며 성공을 보장하지 않습니다/);
  assert.doesNotMatch(ui+legal,/복원 시험 기능|복원 시험용|여분의 AX3000SM으로 시험|제조사 펌웨어 저장공간 준비 완료 \(시험 기능\)/);

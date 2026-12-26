@@ -21,7 +21,7 @@ export function requiresIdentity(code:string):boolean {
   return code==='iptime-ax3000sm' || code===Q_MODEL;
 }
 export const demoAdapters: Adapter[] = [{index:1,name:'이더넷 (예시)',description:'USB Gigabit Ethernet · 가상 데이터',status:'Up',mac:'00-00-00-00-00-00',guid:'00000000-0000-0000-0000-000000000000'}];
-export const steps = ['공유기 선택','설치 준비','연결 확인','복구 모드','펌웨어 전송','마침'] as const;
+export const steps = ['공유기 선택','설치 준비','케이블 연결','공유기 준비','펌웨어 설치','마침'] as const;
 export type Wizard = {step:number; device:string; consent:boolean; adapter:number|null; connected:boolean; recovery:boolean};
 export const initial = (): Wizard => ({step:0,device:'',consent:false,adapter:null,connected:false,recovery:false});
 export function canNext(s: Wizard, devices: Device[], adapters: Adapter[], demo: boolean, firmwareReady=false, simulationDone=false): boolean {
@@ -86,27 +86,27 @@ export function installationProgress(bytes:{acknowledged:number;total:number},bo
   const fraction=bytes.total>0?Math.max(0,Math.min(1,bytes.acknowledged/bytes.total)):0;
   const elapsed=1-Math.max(0,Math.min(1,boot.remaining/120));
   if(state==='acked'){
-    if(report?.observation==='stock_manual')return {percent:99,completed:2,current:2,label:'제조사 펌웨어 초기화 및 설정 유지 확인 필요'};
-    if(net?.pending!==false)return {percent:80,completed:2,current:2,label:'네트워크 복원 확인 필요'};
-    if(report?.identity==='mismatch')return {percent:99,completed:3,current:3,label:'모델 또는 펌웨어 불일치'};
+    if(report?.observation==='stock_manual')return {percent:99,completed:2,current:2,label:'제조사 펌웨어 확인 필요'};
+    if(net?.pending!==false)return {percent:80,completed:2,current:2,label:'PC 설정 확인 필요'};
+    if(report?.identity==='mismatch')return {percent:99,completed:3,current:3,label:'모델 또는 펌웨어가 다릅니다'};
     if(report&&requiresIdentity(report.expectedModel)&&report.identity!=='match')return {percent:99,completed:3,current:3,label:'공유기 모델 및 펌웨어 확인 필요'};
-    if(report && !storageReady(report))return {percent:99,completed:3,current:3,label:report.storage==='factory_pending'?'2단계 추가 설치 필요':'설정 저장공간 확인 필요'};
+    if(report && !storageReady(report))return {percent:99,completed:3,current:3,label:report.storage==='factory_pending'?'2단계 설치 필요':'저장공간 확인 필요'};
     if(report && qExpansionRequired(report))return {percent:99,completed:3,current:3,label:'2단계 저장공간 확장 필요'};
-    if(report && bootVerified(report))return {percent:100,completed:4,current:-1,label:report.identity==='match'?(storageOptimizationAvailable(report)?'설치 확인 완료 · 저장공간 최적화 선택':'자동 설치 확인 완료'):'자동 처리 완료 · 직접 확인 필요'};
-    return {percent:report?.observation==='restore_failed'?90:99,completed:3,current:3,label:'웹사이트 직접 확인 필요'};
+    if(report && bootVerified(report))return {percent:100,completed:4,current:-1,label:report.identity==='match'?'설치 확인 완료':'직접 확인 필요'};
+    return {percent:report?.observation==='restore_failed'?90:99,completed:3,current:3,label:'직접 확인 필요'};
   }
-  if(state==='failed'&&transferNotStarted)return {percent:0,completed:0,current:-1,label:net?.pending===false?'전송 전 중단 · 네트워크 복원 완료':'전송 전 중단 · 복원 확인 필요'};
-  if(state==='failed')return {percent:Math.min(59,Math.floor(fraction*60)),completed:0,current:-1,label:net?.pending===false?'전송 실패 · 네트워크 복원 완료':'전송 실패 · 복원 확인 필요'};
+  if(state==='failed'&&transferNotStarted)return {percent:0,completed:0,current:-1,label:net?.pending===false?'시작 전 중단 · PC 설정 복원 완료':'시작 전 중단 · PC 설정 확인 필요'};
+  if(state==='failed')return {percent:Math.min(59,Math.floor(fraction*60)),completed:0,current:-1,label:net?.pending===false?'설치 중단 · PC 설정 복원 완료':'설치 중단 · PC 설정 확인 필요'};
   switch(boot.stage){
-    case 'revalidating':return {percent:0,completed:0,current:0,label:'복구 대상 재확인'};
-    case 'settling':return {percent:60+Math.floor(elapsed*20),completed:1,current:1,label:'공유기 처리 대기'};
-    case 'restoring':return {percent:80,completed:2,current:2,label:'네트워크 자동 복원'};
-    case 'checking_temporary':return {percent:80+Math.min(9,Math.floor(elapsed*10)),completed:2,current:2,label:'임시 연결에서 설치 확인'};
-    case 'restoring_verified':return {percent:90,completed:3,current:3,label:'검증 후 기존 네트워크 복원'};
-    case 'checking':return {percent:90+Math.min(9,Math.floor(elapsed*10)),completed:3,current:3,label:'공유기 웹사이트 확인'};
-    case 'failure_settling':return {percent:Math.min(59,Math.floor(fraction*60)),completed:0,current:-1,label:'전송 결과 불확실 · 안전 대기'};
-    case 'failure_restoring':return {percent:Math.min(59,Math.floor(fraction*60)),completed:0,current:2,label:'전송 실패 · 네트워크 자동 복원'};
-    default:return {percent:Math.floor(fraction*60),completed:0,current:0,label:'펌웨어 전송'};
+    case 'revalidating':return {percent:0,completed:0,current:0,label:'공유기 다시 확인'};
+    case 'settling':return {percent:60+Math.floor(elapsed*20),completed:1,current:1,label:'공유기에 설치하는 중'};
+    case 'restoring':return {percent:80,completed:2,current:2,label:'PC 설정 되돌리는 중'};
+    case 'checking_temporary':return {percent:80+Math.min(9,Math.floor(elapsed*10)),completed:2,current:2,label:'설치 확인 중'};
+    case 'restoring_verified':return {percent:90,completed:3,current:3,label:'PC 설정 되돌리는 중'};
+    case 'checking':return {percent:90+Math.min(9,Math.floor(elapsed*10)),completed:3,current:3,label:'설치 확인 중'};
+    case 'failure_settling':return {percent:Math.min(59,Math.floor(fraction*60)),completed:0,current:-1,label:'결과 확인을 위해 기다리는 중'};
+    case 'failure_restoring':return {percent:Math.min(59,Math.floor(fraction*60)),completed:0,current:2,label:'설치 중단 · PC 설정 되돌리는 중'};
+    default:return {percent:Math.floor(fraction*60),completed:0,current:0,label:'펌웨어 보내는 중'};
   }
 }
 
@@ -114,7 +114,7 @@ export function simulationProgress(elapsedMs:number){
  const elapsed=Math.max(0,elapsedMs);
  const percent=Math.min(100,Math.floor(elapsed/100));
  const completed=percent>=100?4:percent>=90?3:percent>=80?2:percent>=60?1:0;
- return {percent,completed,current:completed===4?-1:completed,label:completed===4?'시뮬레이션 처리 완료':['펌웨어 전송','공유기 처리 대기','네트워크 자동 복원','공유기 웹사이트 확인'][completed]};
+ return {percent,completed,current:completed===4?-1:completed,label:completed===4?'시뮬레이션 처리 완료':['펌웨어 보내는 중','공유기에 설치하는 중','PC 설정 되돌리는 중','공유기 웹사이트 확인 중'][completed]};
 }
 
 // Action guards are used by the actual UI handlers, not just by button rendering.
@@ -197,5 +197,5 @@ export function stockFileAllowed(size:number):boolean {
   return Number.isSafeInteger(size)&&size>0&&size<=STOCK_MAX_BYTES;
 }
 export function canConfirmStock(report:BootReport|null,net:NetworkStatus|null,code:string,confirmed:boolean,reset=false,persisted=false,oemReservedPebs=0):boolean {
-  return !!report && report.observation==='stock_manual' && report.expectedModel===code && net?.pending===false && confirmed && (reset || (code==='iptime-ax3000sm' && oemReservedPebs===265)) && persisted;
+  return !!report && report.observation==='stock_manual' && report.expectedModel===code && net?.pending===false && confirmed && (reset || ((code==='iptime-ax3000sm' || code===Q_MODEL) && oemReservedPebs===265)) && persisted;
 }

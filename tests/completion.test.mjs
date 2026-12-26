@@ -43,3 +43,12 @@ test('quit uses normal guarded native window closure without new broad permissio
  assert.match(cleanup,/firewall::ensure_clean\(\)/);
  assert.deepEqual(JSON.parse(read('src-tauri/capabilities/main.json')).permissions,['core:default']);
 });
+
+test('leaving an unfinished result asks first and only the confirmation discards it',()=>{
+ const ui=read('src/main.tsx');
+ assert.match(ui,/leaveUnfinished=transferState==='acked'&&\(installProgress\.percent<100\|\|optimizationNeedsRecheck\|\|bootReport\?\.identity!=='match'\)/);
+ assert.match(ui,/if\(leaveUnfinished\)leaveDialog\.current\?\.showModal\(\);else goHome\(\);/);
+ assert.match(ui,/function goHome\(\)\{\s*if\(busy\|\|networkBlocked\)return;/);
+ assert.match(ui,/homeNext=\(transferState==='failed'&&transferNotStarted\)\|\|\(expansionRequired&&!qScheduled&&!qReady\)/);
+ assert.doesNotMatch(ui,/'저장공간 확장 필요'/);
+});

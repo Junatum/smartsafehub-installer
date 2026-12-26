@@ -403,7 +403,7 @@ pub fn with_boot_route_q<T>(req:&Request, check:impl FnOnce(&mut dyn FnMut()->Re
         let status=backend("q_check",Some(req))?;
         #[cfg(not(windows))]
         let status=backend("boot",Some(req))?;
-        checked_boot_route(&status).map_err(|_|"선택한 LAN1 연결과 공유기 주소를 확인할 수 없습니다.".to_string())
+        checked_boot_route(&status).map_err(|_|format!("{}선택한 LAN1 연결과 공유기 주소를 확인할 수 없습니다.",if cfg!(windows){"[win_network_boot_neighbor] "}else{""}))
     }))
 }
 /// Keep the same adapter/route/peer checks across the entire read-only probe.

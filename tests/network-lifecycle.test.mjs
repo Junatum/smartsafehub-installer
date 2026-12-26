@@ -29,7 +29,7 @@ test('OEM reset and persistence confirmation remain mandatory and pending networ
    assert.equal(canConfirmStock(r,{pending},r.expectedModel,observed,reset,saved),!pending&&observed&&reset&&saved);
  }
  assert.equal(installationProgress({acknowledged:1,total:1},{stage:'settling',remaining:0},'acked',r,{pending:true}).percent,99);
- const ui=read('src/main.tsx');assert.match(ui,/검증 완료 · 기존 PC 설정 복원/);assert.match(ui,/설정을 저장하고 재부팅한 뒤 변경 사항이 유지/);
+ const ui=read('src/main.tsx');assert.match(ui,/확인 완료 · PC 설정 되돌리기/);assert.match(ui,/설정을 저장하고 재부팅한 뒤 변경 사항이 유지/);
 });
 
 test('OEM volume receipt may replace reset confirmation, never persistence or network restoration',()=>{

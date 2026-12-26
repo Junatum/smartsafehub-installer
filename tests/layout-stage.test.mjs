@@ -25,8 +25,8 @@ test('guide-first connection and recovery keep the existing safety controls', ()
  assert.match(connection, /checked=\{state.connected\} disabled=\{state.adapter===null\|\|busy\|\|networkBlocked\}/);
 
  assert.match(source, /그림은 참고용이며 모델명을 확인해주세요/);
- assert.match(source, /마지막 응답 수신\. 공유기 설치·부팅 대기/);
- assert.match(style, /\.connection i::before, \.connection i::after, \.failsafe-wire::before, \.failsafe-wire::after/);
+ assert.match(source, /공유기가 펌웨어를 설치하고 다시 켜지는 중입니다/);
+ assert.match(style, /\.connection i::before, \.connection i::after \{/);
  assert.match(pilot, /guide-columns pilot-layout/);
  assert.match(pilot, /class="guide-panel"/);
  assert.match(pilot, /class="info failsafe-guide pilot-panel"/);
@@ -44,10 +44,11 @@ test('consumer wording stays simple without removing safety warnings or technica
  assert.match(source, /잘못된 펌웨어를 설치하면 공유기가 영구적으로 고장날 수 있습니다/);
  assert.match(source, /기기 고장 및 데이터 삭제 위험에 동의합니다/);
  assert.match(pilot, /별도 승인 창에서 동의하면 기존 데이터가 영구 삭제됩니다/);
- assert.match(source, /전체 작업 진행률입니다\. 실제 펌웨어 기록량은 알 수 없습니다/);
- assert.match(source, /설치와 재부팅이 끝났는지는 아직 확인되지 않았습니다/);
- assert.match(source, /응답 시간 초과: \{tftpSummary\.ackTimeouts\}/);
- assert.match(source, /추가 설치 파일\(Sysupgrade\)/);
- assert.match(source, /<summary>SHA-256<\/summary>/);
+ assert.match(source, /공유기에 실제로 얼마나 기록됐는지는 알 수 없습니다/);
+ assert.match(source, /설치와 재시작이 끝났는지는 아직 확인되지 않았습니다/);
+ assert.match(source, /추가 설치 파일 저장/);
+ // Technical details belong in the diagnostic file, not on screen.
+ assert.doesNotMatch(source, /문의할 때 필요한 정보|주소\(MAC\): \{peer\}|실제 빌드:/);
+ assert.match(source, /expanding&&<span class="working">/);
  assert.match(source, /재설치하지 말고 잠시 후 다시 확인하세요/);
 });

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {initial,canNext,next,autoAdapter,connectedAdapters,demoAdapters,demoDevices,simulationProgress,canConfirmInstallation,installationProgress} from '../src/model.ts';
-import {addDiagnostic,diagnosticCodes} from '../src/diagnostics.ts';
+import {addDiagnostic,addNote,installedSummary,diagnosticCodes} from '../src/diagnostics.ts';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 test('설치 준비는 검증된 펌웨어와 동의가 있어야 진행한다',()=>{
  const s={...initial(),step:1,device:demoDevices[0].code,consent:true};
@@ -20,7 +20,7 @@ test('연결된 유선 장치가 하나일 때만 자동 선택하고 사용자 
  assert.equal(autoAdapter([a,b]),null);assert.equal(autoAdapter([{...a,mac:''}]),null);assert.equal(autoAdapter([]),null);
  assert.deepEqual(connectedAdapters([a,{...b,status:'Disabled'}]),[a]);
  const s={...initial(),step:2,adapter:a.index};assert.equal(canNext(s,demoDevices,[a],false,true),false);
- const app=read('src/main.tsx');assert.match(app,/chooseAdapter\(s,autoAdapter\(list\)\)/);assert.match(app,/임시 네트워크 변경과 일시적인 인터넷 단절에 동의합니다/);
+ const app=read('src/main.tsx');assert.match(app,/chooseAdapter\(s,autoAdapter\(list\)\)/);assert.match(app,/PC의 네트워크 설정이 잠시 바뀌고 인터넷이 끊기는 것에 동의합니다/);
  assert.doesNotMatch(app,/checked=\{netConfirmed\}/);assert.match(app,/checked=\{flashConfirmed\}/);
 });
 test('자동 설치 결과는 정확히 일치하고 복원된 경우만 인정하며 불일치는 수동 입력으로 우회하지 않는다',()=>{
@@ -86,4 +86,17 @@ test('장비 식별 실패는 저장공간 오류와 분리하고 MAC 수동 우
  assert.equal(canConfirmInstallation(report,net,'iptime-ax3000sm','',true),false);
  assert.doesNotMatch(read('src-tauri/src/main.rs'),/boot_recheck_local_peer/);
  assert.match(read('src/main.tsx'),/overlayMetadata==='stale'/);
+});
+
+test('support details go to the diagnostic file with an email address, without MAC addresses',()=>{
+ let notes=addNote([],'  첫\n오류 ',1.7);assert.deepEqual(notes,[{elapsedMs:1,text:'첫 오류'}]);
+ assert.equal(addNote(notes,'첫 오류',5),notes);assert.equal(addNote(notes,{message:'x'},5),notes);assert.equal(addNote(notes,'',5),notes);
+ assert.equal([...addNote([],'가'.repeat(900),1)[0].text].length,400);
+ for(let i=0;i<40;i++)notes=addNote(notes,'e'+i,i);assert.equal(notes.length,20);
+ const summary=installedSummary({expectedVersion:'1.1.0',expectedBuildId:'b1',actualBuildId:'<b>x y</b>',expectedSha256:'ab',storage:'persistent',peerMac:'aa:bb:cc:dd:ee:01',recoveryMac:'aa:bb:cc:dd:ee:02'});
+ assert.deepEqual(summary,{expectedVersion:'1.1.0',expectedBuildId:'b1',actualBuildId:null,expectedSha256:'ab',storage:'persistent',sameMac:false});
+ const app=read('src/main.tsx'),problem=read('src/Problem.tsx'),plain=read('src/plain.ts');
+ assert.match(plain,/진단 정보 다운로드’로 저장한 파일을 \$\{SUPPORT_EMAIL\}/);assert.match(problem,/supportGuide/);
+ assert.match(app,/native&&!demo&&notes\.current\.length/);assert.match(app,/state\.step>0\|\|netError\|\|firmwareError/);
+ assert.doesNotMatch(app,/notes=.*password/);
 });

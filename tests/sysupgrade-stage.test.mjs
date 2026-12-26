@@ -73,6 +73,6 @@ test('firstboot storage completion uses actual capacity and keeps the consent an
  const ui=readFileSync(new URL('../src/main.tsx',import.meta.url),'utf8');
  assert.match(ui,/저장공간 자동 초기화 및 기존 데이터 삭제 가능성에도 동의합니다/);
  assert.match(ui,/전체 저장공간: \{\(bootReport\.allocation\.overlay_total_kib\/1024\)\.toFixed\(1\)\}/);
- assert.match(ui,/현재 상태로 설치를 완료할 수 있습니다/);
+ assert.match(ui,/지금 상태로 설치를 완료할 수 있습니다/);
  assert.match(ui,/optimizationAvailable&&!optimizationApproved/);
 });

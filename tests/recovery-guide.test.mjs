@@ -20,9 +20,9 @@ test('연결 해제 후 재연결이 안정적으로 관측되어야 카운트�
  s=observeLink(s,'down',2000);assert.equal(s.phase,'wait-on');
  s=observeLink(s,'up',2500);s=observeLink(s,'up',2999);assert.equal(s.phase,'wait-on');
  s=observeLink(s,'up',3000);assert.equal(s.phase,'buffer');assert.equal(s.since,3000);assert.equal(s.remaining,10);
- assert.equal(tickGuide(s,3999).phase,'buffer');
- const counting=tickGuide(s,4000);assert.equal(counting.phase,'countdown');assert.equal(counting.since,4000);assert.equal(counting.remaining,10);
- assert.equal(tickGuide(counting,13999).phase,'countdown');assert.equal(tickGuide(counting,14000).phase,'done');
+ assert.equal(tickGuide(s,4999).phase,'buffer');
+ const counting=tickGuide(s,5000);assert.equal(counting.phase,'countdown');assert.equal(counting.since,5000);assert.equal(counting.remaining,10);
+ assert.equal(tickGuide(counting,14999).phase,'countdown');assert.equal(tickGuide(counting,15000).phase,'done');
 });
 test('링크 흔들림과 조회 오류는 연속 관측 시간을 초기화한다',()=>{
  let s=startGuide(0);s=observeLink(s,'down',10);s=observeLink(s,'unknown',1000);s=observeLink(s,'down',1010);s=observeLink(s,'down',2009);assert.equal(s.phase,'wait-off');
@@ -30,7 +30,7 @@ test('링크 흔들림과 조회 오류는 연속 관측 시간을 초기화한�
 });
 test('10초가 완전히 경과하기 전 완료되지 않고 지연된 타이머도 단조 시각으로 계산한다',()=>{
  const buffer=manualGuide(100);
- assert.equal(BUFFER_MS,1000);assert.equal(HOLD_MS,10000);
+ assert.equal(BUFFER_MS,2000);assert.equal(HOLD_MS,10000);
  assert.equal(tickGuide(buffer,100),buffer);
  assert.equal(tickGuide(buffer,100+BUFFER_MS-1),buffer);
  const start=100+BUFFER_MS,s=tickGuide(buffer,start);
@@ -74,7 +74,7 @@ test('복구 안내는 임시 IP 적용 후 busy 해제 시 자동 시작하고 
 test('알림음은 기존 사용자 클릭에서 준비하며 자동 감지 자체는 오디오 권한에 의존하지 않는다',()=>{
  const ui=read('src/RecoveryGuide.tsx'),app=read('src/main.tsx');
  assert.match(app,/if\(action==='apply'\)primeRecoveryAudio\(\);\s*record/);
- assert.match(app,/if\(demo&&state.step===2\)primeRecoveryAudio\(\)/);
+ assert.match(app,/if\(state.step===2&&\(demo\|\|autoApply\)\)primeRecoveryAudio\(\)/);
  assert.match(app,/ctx\.resume\(\)\.catch\(\(\)=>\{\}\)/);
  assert.equal((app.match(/<RecoveryGuide audio=\{recoveryAudio\}/g)||[]).length,2);
  assert.match(ui,/if\(gesture\)unlockSound\(\);\s*update\(manual\?manualGuide\(performance\.now\(\)\):startGuide\(performance\.now\(\)\)\)/);
@@ -90,7 +90,7 @@ test('준비 단계의 타이머가 지연되어도 실제 10초 카운트다운
  assert.equal(tickGuide(delayed,30000).phase,'done');
 });
 test('준비 또는 카운트다운 도중 재시작하면 이전 시간과 완료 상태를 재사용하지 않는다',()=>{
- for(const g of [manualGuide(100),tickGuide(manualGuide(100),1100)]){
+ for(const g of [manualGuide(100),tickGuide(manualGuide(100),2100)]){
   const restarted=startGuide(g.since+1000);
   assert.equal(restarted.phase,'wait-off');assert.equal(restarted.remaining,10);assert.equal(restarted.stableSince,null);
   assert.equal(tickGuide(restarted,g.since+12000).phase,'wait-off');
@@ -107,16 +107,16 @@ test('준비 중에는 버튼 유지 안내를 표시하고 LED 확인과 완료
  assert.match(read('src-tauri/src/diagnostics.rs'),/ResetWaitOn,ResetBuffer,ResetCountdown/);
 });
 
-test('자동 및 수동 카운트다운은 1초 준비 시간과 10초 유지 시간을 지킨다',()=>{
+test('자동 및 수동 카운트다운은 2초 준비 시간과 10초 유지 시간을 지킨다',()=>{
  const g=manualGuide(0);
- assert.equal(tickGuide(g,999).phase,'buffer');
- const counting=tickGuide(g,1000);
+ assert.equal(tickGuide(g,1999).phase,'buffer');
+ const counting=tickGuide(g,2000);
  assert.equal(counting.remaining,10);
- assert.equal(tickGuide(counting,10999).phase,'countdown');
- assert.equal(tickGuide(counting,11000).phase,'done');
+ assert.equal(tickGuide(counting,11999).phase,'countdown');
+ assert.equal(tickGuide(counting,12000).phase,'done');
  const ui=read('src/RecoveryGuide.tsx');
- assert.equal((ui.match(/1초 후 10초 카운트다운/g)||[]).length,2);
- assert.doesNotMatch(ui,/2초 후 10초 카운트다운/);
+ assert.equal((ui.match(/2초 후 10초 카운트다운/g)||[]).length,2);
+ assert.doesNotMatch(ui,/1초 후 10초 카운트다운/);
 });
 
 
@@ -131,5 +131,10 @@ test('Windows recovery guide polls the exact NIC through a native read-only API'
  assert.match(native,/\(1,2\|7,2\)=>"down"/);
  assert.match(native,/row.PhysicalAddressLength!=6/);
  assert.match(ui,/const POLL_MS=500/);
- assert.equal(BUFFER_MS,1000);assert.equal(HOLD_MS,10000);
+ assert.equal(BUFFER_MS,2000);assert.equal(HOLD_MS,10000);
+});
+
+test('the required LED confirmation comes before restarting the guide',()=>{
+ const ui=read('src/RecoveryGuide.tsx');
+ assert.ok(ui.indexOf("{guide.phase==='done'&&<label")<ui.indexOf('<div class="guide-actions">'));
 });

@@ -56,7 +56,7 @@ test('자동 웹 확인 실패 후 재확인 안내와 최종 WAN 연결 안내�
  const ui=read('src/main.tsx');
  assert.match(ui,/invoke<BootReport>\('boot_recheck'\)/);
  assert.match(ui,/net\?\.pending!==false\|\|transferState!=='acked'/);
- assert.match(ui,/웹사이트 다시 확인/);
+ assert.match(ui,/onClick=\{\(\)=>void recheckWebsite\(\)\}>다시 확인/);
  const finish=ui.slice(ui.indexOf('{state.step===5&&'),ui.indexOf('</main>'));
  assert.match(finish,/WAN\(인터넷\) 포트/);assert.match(finish,/LAN 포트에 그대로/);
  assert.match(finish,/인터넷 연결을 직접 확인/);

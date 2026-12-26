@@ -54,8 +54,8 @@ test('transfer rechecks peer under network lock and consumes image; final ACK is
  assert.match(block,/check_session\(req\)\?/);assert.match(n,/OPERATION\.try_lock\(\)/);
  assert.match(m,/if !confirmed \|\| !transfer_enabled/);assert.match(m,/network::with_recovery/);
  assert.match(f,/cache.take\(\)/);assert.match(m,/recovery-progress/);
- assert.match(ui,/펌웨어 전송 응답을 받았습니다\. 설치와 재부팅이 끝났는지는 아직 확인되지 않았습니다\./);
- assert.match(ui,/자동 재전송하지 않습니다/);
+ assert.match(ui,/펌웨어를 모두 보냈습니다\. 설치와 재시작이 끝났는지는 아직 확인되지 않았습니다\./);
+ assert.match(ui,/자동으로 다시 보내지 않습니다/);
 });
 
 test('기본 빌드는 지원 모델의 전송을 허용하고 미지원 환경과 시뮬레이션은 실제 전송하지 않는다',()=>{

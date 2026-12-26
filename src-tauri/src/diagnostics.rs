@@ -1,4 +1,5 @@
-//! Local, opt-in export of bounded categorical events and TFTP counters. No tokens, raw errors or addresses.
+//! Local, opt-in export of bounded events, TFTP counters, firmware identity and redacted error text.
+//! Addresses, paths, file names and long tokens are hidden here, whatever the UI sends.
 use serde::{Deserialize, Serialize};
 use std::{fs::{self, OpenOptions}, io::Write, path::Path, time::{SystemTime, UNIX_EPOCH}};
 use tauri::Manager;
@@ -23,10 +24,56 @@ struct Event { code:Code, elapsed_ms:u64 }
 enum Mode { Install, Restore, Simulation }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct Report { mode:Mode, model:Option<String>, events:Vec<Event>, #[serde(default,skip_serializing_if="Option::is_none")] tftp:Option<installer_engine::tftp::TransferStats> }
+pub struct Report { mode:Mode, model:Option<String>, events:Vec<Event>, #[serde(default,skip_serializing_if="Option::is_none")] tftp:Option<installer_engine::tftp::TransferStats>, #[serde(default,skip_serializing_if="Vec::is_empty")] notes:Vec<Note>, #[serde(default,skip_serializing_if="Option::is_none")] installed:Option<Installed> }
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+struct Note { elapsed_ms:u64, text:String }
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+struct Installed { expected_version:Option<String>, expected_build_id:Option<String>, actual_build_id:Option<String>, expected_sha256:Option<String>, storage:Option<String>, same_mac:bool }
+impl Installed {
+    fn valid(&self)->bool {
+        [&self.expected_version,&self.expected_build_id,&self.actual_build_id,&self.expected_sha256,&self.storage].into_iter().flatten()
+            .all(|v|!v.is_empty() && v.len()<=128 && v.bytes().all(|b|b.is_ascii_alphanumeric()||b"._+-".contains(&b)))
+    }
+}
+// Error text is mostly fixed native wording. Replace any ASCII word that could identify a PC, router or file.
+fn redact(text:&str)->String {
+    fn hide(word:&str)->Option<&'static str> {
+        if !word.bytes().any(|b|b.is_ascii_alphanumeric()) {return None;}
+        let core=word.trim_matches(|c:char|".,:;-_".contains(c));
+        let hex=|s:&str|!s.is_empty() && s.bytes().all(|b|b.is_ascii_hexdigit());
+        let lower=core.to_ascii_lowercase();
+        if word.contains('\\') || word.starts_with('/') || word.starts_with('~') || word.contains("://") || word.matches('/').count()>1 {return Some("[경로]");}
+        if word.contains('@') {return Some("[주소]");}
+        let host=core.split('/').next().unwrap_or(core);
+        let quad=|s:&str|{let p:Vec<_>=s.split('.').collect();p.len()==4 && p.iter().all(|n|!n.is_empty() && n.len()<=3 && n.bytes().all(|b|b.is_ascii_digit()))};
+        if quad(host) || quad(host.split(':').next().unwrap_or(host)) {return Some("[주소]");}
+        for separator in [':','-'] {
+            let parts:Vec<_>=core.split(separator).collect();
+            if parts.len()==6 && parts.iter().all(|p|p.len()<=2 && hex(p)) {return Some("[주소]");}
+        }
+        if core.matches(':').count()>1 && core.split(':').all(|p|p.is_empty()||hex(p)) {return Some("[주소]");}
+        if core.len()==12 && hex(core) && core.bytes().any(|b|b.is_ascii_digit()) {return Some("[주소]");}
+        if [".bin",".img",".itb",".trx",".json",".exe",".key",".pub",".txt",".log"].iter().any(|e|lower.ends_with(e) && lower.len()>e.len()) {return Some("[파일]");}
+        if core.len()>=32 && core.bytes().any(|b|b.is_ascii_digit()) && core.bytes().all(|b|b.is_ascii_alphanumeric()||b"+/=_-".contains(&b)) {return Some("[값]");}
+        None
+    }
+    let ascii=|c:char|c.is_ascii_alphanumeric()||"._:/\\~%@+=?&#-".contains(c);
+    let (mut out,mut word)=(String::new(),String::new());
+    for c in text.chars().map(|c|if c.is_control(){' '}else{c}).chain(std::iter::once('\0')) {
+        if ascii(c) {word.push(c);continue;}
+        if !word.is_empty() {out.push_str(hide(&word).unwrap_or(&word));word.clear();}
+        if c!='\0' {out.push(c);}
+    }
+    out
+}
 impl Report {
     fn valid(&self)->bool {
         self.model.as_deref().map_or(true,|m|installer_engine::devices::find(m).is_some() || crate::supports_q(m)) && self.events.len()<=256 && self.events.iter().all(|e|e.elapsed_ms<=86_400_000) && self.tftp.as_ref().map_or(true,|t|!matches!(self.mode,Mode::Simulation) && t.valid())
+            && self.notes.len()<=20 && self.notes.iter().all(|n|n.elapsed_ms<=86_400_000 && !n.text.is_empty() && n.text.chars().count()<=400)
+            && self.installed.as_ref().map_or(true,Installed::valid)
+            && !(matches!(self.mode,Mode::Simulation) && (!self.notes.is_empty() || self.installed.is_some()))
     }
 }
 pub fn save(app:tauri::AppHandle, report:Report)->Result<String,String>{
@@ -36,8 +83,9 @@ pub fn save(app:tauri::AppHandle, report:Report)->Result<String,String>{
 }
 
 // Only the native path resolver chooses the destination. Return a basename, not a home path.
-fn save_to_download_dir(dir:&Path, report:Report, timestamp:u128)->Result<String,String>{
+fn save_to_download_dir(dir:&Path, mut report:Report, timestamp:u128)->Result<String,String>{
     if !report.valid(){return Err("진단 정보 형식이 올바르지 않습니다.".into());}
+    for note in &mut report.notes {note.text=redact(&note.text);}
     let filename=format!("smartsafehub-diagnostics-{timestamp}.json");
     let path=dir.join(&filename);
     let bytes=serde_json::to_vec_pretty(&serde_json::json!({"schema":1,"version":env!("CARGO_PKG_VERSION"),"platform":std::env::consts::OS,"report":report})).map_err(|_|"진단 직렬화 실패")?;
@@ -54,6 +102,31 @@ fn save_to_download_dir(dir:&Path, report:Report, timestamp:u128)->Result<String
 }
 #[cfg(test)] mod tests {
     use super::*;
+    #[test] fn error_text_hides_addresses_paths_and_names_but_keeps_the_cause(){
+        for (raw,shown) in [
+            ("[win_network_boot_arp] LAN1 연결을 확인하지 못했습니다.","[win_network_boot_arp] LAN1 연결을 확인하지 못했습니다."),
+            ("[Q_IDENTITY:boot_http_schema6] 16.01.8 또는 15.36.6 원본 .bin과","[Q_IDENTITY:boot_http_schema6] 16.01.8 또는 15.36.6 원본 .bin과"),
+            ("192.168.0.101은 사용 중, 10.0.0.1/24, 192.168.1.1:80.","[주소]은 사용 중, [주소], [주소]"),
+            ("MAC 70:5D:CC:01:02:03 / 70-5d-cc-01-02-03 / 705dcc010203 / fe80::1","MAC [주소] / [주소] / [주소] / [주소]"),
+            (r"C:\Users\kim\a.log 및 /Users/kim/b, https://hub.example/x?token=1","[경로] 및 [경로], [경로]"),
+            ("n704_kim.bin 파일 kim@example.com","[파일] 파일 [주소]"),
+            ("0123456789abcdef0123456789abcdef","[값]"),
+        ] {assert_eq!(redact(raw),shown,"{raw}");}
+    }
+    #[test] fn notes_and_firmware_identity_are_bounded_and_redacted_in_the_file(){
+        let base=serde_json::json!({"mode":"install","model":"iptime-ax3000q","events":[],"notes":[{"elapsedMs":5,"text":"192.168.0.7 응답 없음"}],
+            "installed":{"expectedVersion":"1.1.0","expectedBuildId":"r2-abc","actualBuildId":null,"expectedSha256":"ab12","storage":"persistent","sameMac":true}});
+        let parse=|v:&serde_json::Value|serde_json::from_value::<Report>(v.clone());
+        let dir=std::env::temp_dir().join(format!("ssh-notes-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        let name=save_to_download_dir(&dir,parse(&base).unwrap(),1).unwrap();
+        let saved=fs::read_to_string(dir.join(name)).unwrap();fs::remove_dir_all(dir).unwrap();
+        assert!(saved.contains("[주소] 응답 없음") && !saved.contains("192.168") && saved.contains("r2-abc"));
+        let mut v=base.clone();v["mode"]=serde_json::json!("simulation");assert!(!parse(&v).unwrap().valid());
+        let mut v=base.clone();v["notes"][0]["text"]=serde_json::json!("가나".repeat(201));assert!(!parse(&v).unwrap().valid());
+        let mut v=base.clone();v["notes"]=serde_json::json!(vec![serde_json::json!({"elapsedMs":1,"text":"x"});21]);assert!(!parse(&v).unwrap().valid());
+        let mut v=base.clone();v["installed"]["actualBuildId"]=serde_json::json!("192.168.0.1 /x");assert!(!parse(&v).unwrap().valid());
+        for key in ["peerMac","address","password"] {let mut v=base.clone();v["installed"][key]=serde_json::json!("x");assert!(parse(&v).is_err());}
+    }
     #[test] fn download_export_returns_filename_and_never_overwrites(){
         let temp=std::env::temp_dir().join(format!("ssh-diagnostics-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
         let dir=temp.join("Downloads with spaces");

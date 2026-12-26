@@ -29,7 +29,7 @@ test('firewall diagnostics are categorical and consent is visible',()=>{
  for(const c of ['win_firewall_ready','win_firewall_clean','win_firewall_prepare_failed','win_firewall_cleanup_failed','transfer_socket_ready']){
   assert.ok(diagnosticCodes.includes(c));assert.ok(rust.includes(c.split('_').map(x=>x[0].toUpperCase()+x.slice(1)).join('')));assert.ok(ui.includes(c));
  }
- assert.match(ui,/전송 중 이 프로그램의 복구용 통신만 방화벽에서 임시 허용/);
+ assert.match(ui,/설치하는 동안 이 프로그램의 통신만 Windows 방화벽에서 잠시 허용하고 끝나면 되돌리는 데도 동의합니다/);
 });
 
 test('Windows firewall reads complete adapter identity through the native accessor',()=>{

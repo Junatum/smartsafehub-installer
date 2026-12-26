@@ -172,7 +172,7 @@ async fn stock_prepare_auto(window: tauri::WebviewWindow, request: network::Requ
     if !isolated || request.model!=oem_recovery::MODEL || !transfer_enabled(&request.model) {return Err("AX3000SM 시험 기기와 LAN1 직결을 확인하세요.".into());}
     tauri::async_runtime::spawn_blocking(move || network::with_failsafe(&request,|session| {
         firmware::prepare_stock_auto(&request,session,&password,|stage| {let _=window.emit("pilot-progress",stage);},|inspected| {
-            Ok(window.dialog().message(format!("AX3000SM 읽기 전용 검증 완료. 자동 복구 요청 후 4분 이내에 승인과 재검증을 끝내야 합니다. OEM용 빈 볼륨 265 LEB를 준비한 뒤 확보 예정인 공간: {} LEB. 기존 설정·앱·사용자 데이터가 영구 삭제됩니다. 백업과 제조사 펌웨어를 확인했으며 삭제 후에는 정상 부팅하지 않고 RESET 복구로 직접 진행하는 데 동의합니까?",inspected.available_pebs))
+            Ok(window.dialog().message(format!("AX3000SM 확인을 마쳤습니다. 계속하면 공유기의 기존 설정·앱·사용자 데이터가 영구 삭제되며, 약 {}MB의 복원 공간을 만듭니다. 4분 안에 선택해 주세요. 삭제한 뒤에는 공유기를 그냥 켜지 말고 바로 RESET 안내를 따라야 합니다. 백업과 제조사 펌웨어를 확인했으며 삭제에 동의합니까?",inspected.available_pebs*124/1024))
                 .title("제조사 펌웨어 복원 · 데이터 영구 삭제")
                 .kind(MessageDialogKind::Warning).buttons(MessageDialogButtons::OkCancelCustom("데이터 영구 삭제".into(),"취소".into())).parent(&window).blocking_show())
         })
@@ -189,7 +189,7 @@ async fn stock_prepare_recovery(window:tauri::WebviewWindow, request: network::R
         use tauri_plugin_dialog::{DialogExt,MessageDialogButtons,MessageDialogKind};
         return tauri::async_runtime::spawn_blocking(move || network::with_failsafe(&request,|s|{
             firmware::reclaim_q(&request,s,||window.dialog()
-                .message("AX3000Q 제조사 복원입니다. 기존 설정과 앱을 영구 삭제하고 767 LEB 데이터 볼륨을 빈 265 LEB로 다시 만듭니다. 실패 시 복구 장비가 필요할 수 있습니다. 백업 및 복구 수단을 준비했습니까?")
+                .message("공유기의 기존 설정과 앱을 영구 삭제합니다. 되돌릴 수 없고, 실패하면 공유기가 켜지지 않아 복구 장비가 필요할 수 있습니다. 백업과 복구할 방법을 준비했습니까?")
                 .title("AX3000Q · 되돌릴 수 없는 삭제")
                 .kind(MessageDialogKind::Warning).buttons(MessageDialogButtons::OkCancelCustom("데이터 영구 삭제".into(),"취소".into()))
                 .parent(&window).blocking_show())
@@ -242,9 +242,9 @@ async fn q_action(window:tauri::WebviewWindow,request:network::Request,password:
     if !supports_q(&request.model)||!isolated||!request.valid(){return Err("AX3000Q LAN1 직결을 확인하세요.".into());}
     tauri::async_runtime::spawn_blocking(move||{
         let (label,message)=if upgrade {
-            ("Sysupgrade 설치","검증된 같은 빌드의 추가 펌웨어를 설치합니다. 설정 보존을 요청하지만 데이터가 사라질 수 있습니다. 백업과 전원 연결을 확인하세요.")
+            ("저장공간 넓히기","추가 설치를 시작합니다. 설정을 유지하도록 요청하지만 데이터가 사라질 수 있습니다. 백업을 확인하고, 끝날 때까지 전원을 끄지 마세요.")
         }else{
-            ("Failsafe로 재부팅","WAN과 다른 LAN을 분리하고 PC와 LAN1만 연결하세요. 다음 부팅에서만 Failsafe를 요청합니다. 격리된 연결에서만 사용하세요. 데이터는 삭제하지 않습니다.")
+            ("공유기 다시 시작","복원을 준비하기 위해 공유기를 한 번 다시 시작합니다. 다른 케이블은 모두 빼고 PC와 LAN1만 연결하세요. 데이터는 삭제하지 않습니다.")
         };
         if !window.dialog().message(message).title("AX3000Q").kind(MessageDialogKind::Warning)
             .buttons(MessageDialogButtons::OkCancelCustom(label.into(),"취소".into())).parent(&window).blocking_show(){
@@ -448,7 +448,7 @@ async fn sysupgrade_export(window:tauri::WebviewWindow,optimization_approved:Opt
             return Err("저장공간 상태가 변경되었습니다. 웹사이트를 다시 확인한 후 동의해 주세요.".into());
         }
         firmware::export_companion(&report,approved,|name|window.dialog().file().set_parent(&window)
-            .set_title("검증된 Sysupgrade 파일 저장").set_file_name(name).add_filter("Sysupgrade", &["bin"])
+            .set_title("추가 설치 파일 저장").set_file_name(name).add_filter("펌웨어 파일", &["bin"])
             .blocking_save_file().map(|file|file.into_path().map_err(|_|"로컬 파일을 선택하세요.".to_string())).transpose())
     }).await.map_err(|_|"Sysupgrade 파일 저장 작업 중단".to_string())?
 }

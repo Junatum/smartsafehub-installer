@@ -43,7 +43,7 @@ test('Q second step runs only in the session that installed Factory',()=>{
  const ui=read('src/main.tsx');
  assert.doesNotMatch(ui,/resumeQ|q_resume|이어서 진행|'resumed'/);
  for(const file of ['main','firmware','boot'])assert.doesNotMatch(read(`src-tauri/src/${file}.rs`),/q_resume|resume_q/);
- assert.match(ui,/사용 시간이 지났거나[^<]*‘처음으로’를 눌러 다시 설치/);
+ assert.match(ui,/진행할 수 있는 시간이 지났습니다[^<]*‘처음으로’를 눌러 다시 설치/);
 });
 test('Q finishes after automatic expansion and requires step two only without it',()=>{
  const net={pending:false},boot={stage:'',remaining:0},bytes={acknowledged:1,total:1};

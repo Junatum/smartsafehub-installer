@@ -1,7 +1,7 @@
 import {useRef,useState} from 'preact/hooks';
 
-type Props={upgrade:boolean;disabled:boolean;busy:boolean;run:(password:string)=>void};
-export function QAction({upgrade,disabled,busy,run}:Props){
+type Props={upgrade:boolean;disabled:boolean;busy:boolean;run:(password:string)=>void;openSite?:()=>void;siteReady?:boolean};
+export function QAction({upgrade,disabled,busy,run,openSite,siteReady=false}:Props){
  const input=useRef<HTMLInputElement>(null);
  const [isolated,setIsolated]=useState(false);
  const [filled,setFilled]=useState(false);
@@ -14,13 +14,14 @@ export function QAction({upgrade,disabled,busy,run}:Props){
    run(password);
  }
  return <section class="info q-action">
-    <strong>{upgrade?'2단계 · Sysupgrade로 저장공간 확장':'버튼 없이 Failsafe로 진입'}</strong>
-    <p>{upgrade?'공유기 웹사이트에서 관리자 비밀번호를 먼저 설정하세요. 같은 빌드의 이미지를 검증하고 설정 보존을 요청합니다. 중요한 정보는 먼저 백업하세요.':'관리자 인증 후 공유기를 한 번 재부팅하고 연결을 자동 확인합니다. WPS나 RESET을 누르지 마세요. 설정 삭제는 이후 별도로 승인합니다.'}</p>
-    <label class="check"><input type="checkbox" checked={isolated} disabled={disabled||busy} onChange={e=>setIsolated(e.currentTarget.checked)}/>WAN과 다른 LAN, Wi-Fi, VPN을 끄고 PC와 LAN1만 연결했습니다.</label>
+    {!upgrade&&<strong>공유기 자동 준비</strong>}
+    <p>{upgrade?'공유기 웹사이트에서 관리자 비밀번호를 먼저 설정하고, 아래에 같은 비밀번호를 입력하세요.':'공유기 관리자 비밀번호를 입력하면 공유기를 한 번 다시 시작해 자동으로 준비합니다. 공유기의 버튼은 누르지 마세요. 아직 데이터는 삭제하지 않습니다.'}</p>
+    {openSite&&<button class="subtle q-site" disabled={!siteReady} onClick={openSite}>공유기 웹사이트 열기 <span aria-hidden="true">↗</span></button>}
+    <label class="check"><input type="checkbox" checked={isolated} disabled={disabled||busy} onChange={e=>setIsolated(e.currentTarget.checked)}/>Wi-Fi와 VPN을 끄고 다른 케이블을 모두 뺀 뒤, PC와 공유기 LAN1만 연결했습니다.</label>
     <div class="q-submit">
      <label>공유기 관리자 비밀번호 <input ref={input} type="password" autocomplete="off" maxLength={512} disabled={disabled||busy}
       onInput={e=>setFilled(!!e.currentTarget.value)}/></label>
-     <button class="primary" disabled={disabled||busy||!isolated||!filled} onClick={submit}>{busy?'확인 중…':upgrade?'설치 전 최종 확인':'자동 Failsafe 시작'}</button>
+     <button class="primary" disabled={disabled||busy||!isolated||!filled} onClick={submit}>{busy?'진행 중…':upgrade?'저장공간 넓히기':'공유기 준비 시작'}</button>
     </div>
  </section>;
 }

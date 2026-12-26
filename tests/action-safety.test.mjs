@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {initial,demoDevices,demoAdapters,canSwitchMode,canPrepareFirmware,autoPrepareFirmware,canStartNetworkApply,canStartTransfer,shouldAutoProbe} from '../src/model.ts';
@@ -64,4 +65,17 @@ test('a recovery search cannot restart from stale idle UI state once its attempt
  assert.equal(shouldAutoProbe(3,false,true,pending,true,false,'idle',false),true);
  assert.equal(shouldAutoProbe(3,false,true,pending,true,false,'idle',true),false);
  assert.equal(shouldAutoProbe(3,false,true,pending,false,false,'idle',false),false);
+});
+
+test('the PC change starts once after the cable consent, only for the Stable installation',()=>{
+ const ui=readFileSync(new URL('../src/main.tsx',import.meta.url),'utf8');
+ assert.match(ui,/const autoApply=!stock&&!localFactory;/);
+ const effect=ui.slice(ui.indexOf('const applyStarted=useRef(false);'),ui.indexOf('async function prepareStockRecovery'));
+ assert.match(effect,/if\(state\.step!==3\)\{applyStarted\.current=false;return;\}/);
+ assert.match(effect,/if\(applyStarted\.current\|\|!native\|\|demo\|\|!autoApply\)return;\s*applyStarted\.current=true;void networkAction\('apply'\);/);
+ assert.equal(effect.match(/networkAction\(/g).length,1);
+ // The same native gate, including the checked consent, still decides whether it may run.
+ assert.match(ui,/if\(action==='apply'&&\(\(stock&&!stockPrepared\)\|\|!selected\|\|!canStartNetworkApply\(/);
+ assert.equal(canStartNetworkApply({...recovery,connected:false},demoDevices,demoAdapters,restored,action,true),false);
+ assert.match(ui,/autoApply\?' ‘다음’을 누르면 바로 시작합니다\.':''/);
 });
