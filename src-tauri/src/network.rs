@@ -473,7 +473,17 @@ pub fn close() -> Result<(),String> {
     #[cfg(windows)]
     let result={let cleanup=crate::firewall::ensure_clean();result.and(cleanup)};
     if result.is_err() { CLOSING.store(false,Ordering::SeqCst); }
+    #[cfg(target_os="macos")]
+    if result.is_ok() {crate::mac_pilot_auth::finish();}
     result
+}
+/// End the macOS task authorization when the user leaves the task. An active
+/// operation or a pending restoration keeps it.
+pub fn end_task() {
+    #[cfg(target_os="macos")]
+    if let Ok(_guard)=OPERATION.try_lock() {
+        if crate::mac_pilot_auth::recovery_active()==Ok(false) {crate::mac_pilot_auth::finish();}
+    }
 }
 
 // Holding this handle for the entire GUI lifetime prevents another instance from

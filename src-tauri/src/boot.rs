@@ -93,8 +93,8 @@ pub fn complete(session: &RecoverySession<'_>, request: &Request, mac: &str,
 pub fn complete_stock(session:&RecoverySession<'_>,request:&Request,mac:&str,
     info:&installer_engine::firmware::FirmwareInfo,progress:impl Fn(&'static str,u64))->Report {
     settle("settling",&progress);
-    // Keep the selected macOS/Windows adapter on the OEM subnet until explicit reset and
-    // persistence confirmation. Revoke the transfer session before returning to UI.
+    // Keep the selected macOS/Windows adapter on the OEM subnet until the operator
+    // confirms the manufacturer boot. Revoke the transfer session before returning to UI.
     let (restored,held)=match session.handoff_stock(){
         Ok(true)=>(Ok(()),true),
         Ok(false)=>{progress("restoring",0);(session.restore(),false)},

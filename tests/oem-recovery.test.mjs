@@ -46,7 +46,9 @@ test('OEM TFTP requires a native preparation receipt, boot MAC and direct transi
  const fw=read('src-tauri/src/firmware.rs'),main=read('src-tauri/src/main.rs'),ui=read('src/main.tsx'),shell=read('src-tauri/src/recovery/prepare.sh');
  assert.match(fw,/receipt_matches\(entry\.receipt\.as_ref\(\),req,peer\)/);assert.match(fw,/r\.peer_mac\.eq_ignore_ascii_case\(peer\)/);assert.match(fw,/if !direct_boot/);
  assert.ok(main.indexOf('firmware::take_stock(')<main.indexOf('recovery::transfer_stock('));assert.match(main,/stock_direct_boot==Some\(true\)/);
- assert.match(ui,/stock&&!stockPrepared/);assert.match(ui,/stock&&\(!stockPrepared\|\|!stockDirectBoot\)/);
+ assert.match(ui,/stock&&!stockPrepared/);assert.match(ui,/if\(!r\|\|\(stock&&!stockPrepared\)\|\|!canStartTransfer\(state,device,net,peer,flashConfirmed/);assert.match(ui,/stockDirectBoot:stock&&flashConfirmed/);
+ // One final consent covers the direct transition, the matching file and the risk.
+ assert.match(ui,/checked=\{flashConfirmed\}[\s\S]{0,700}?그냥 켜지 않고 같은 공유기를 RESET으로 바로 준비했고'\}, 공유기 하단 모델과 선택한 제조사 펌웨어 파일이 일치합니다[\s\S]{0,120}?복원 위험을 이해하고 동의합니다/);
  assert.match(shell,/\[ -f \/tmp\/failsafe \]/);assert.match(shell,/recovery_boot_mac/);assert.doesNotMatch(shell,/\bfw_setenv\b|\bubiformat\b|\bmtd erase\b/);
 });
 

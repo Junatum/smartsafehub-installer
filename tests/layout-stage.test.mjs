@@ -30,8 +30,8 @@ test('guide-first connection and recovery keep the existing safety controls', ()
  assert.match(pilot, /guide-columns pilot-layout/);
  assert.match(pilot, /class="guide-panel"/);
  assert.match(pilot, /class="info failsafe-guide pilot-panel"/);
- assert.match(pilot, /disabled=\{busy\|\|blocked\|\|restoreBlocked\|\|!isolated\|\|!hasPassword\} onClick=\{\(\)=>void start\(true\)\}/);
- assert.match(pilot, /disabled=\{busy\|\|blocked\|\|!isolated\|\|!hasPassword\} onClick=\{\(\)=>void start\(\)\}/);
+ assert.match(pilot, /disabled=\{busy\|\|blocked\|\|restoreBlocked\|\|!hasPassword\} onClick=\{\(\)=>void start\(true\)\}/);
+ assert.match(pilot, /disabled=\{busy\|\|blocked\|\|!hasPassword\} onClick=\{\(\)=>void start\(\)\}/);
  assert.match(pilot, /별도 승인 창에서 동의하면 기존 데이터가 영구 삭제됩니다/);
 });
 

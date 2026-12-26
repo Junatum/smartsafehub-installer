@@ -21,14 +21,13 @@ test('OEM file size guard matches TFTP transport limit',()=>{
 test('OEM finish requires manual boot confirmation and restored networking; cannot finish as SmartSafeHub',()=>{
  const r={observation:'stock_manual',expectedModel:code,expectedVersion:'',identity:'unavailable',networkRestored:true};
  const net={pending:false};
- assert.equal(canConfirmStock(r,net,code,true,true,true),true);
- for(const [reset,saved] of [[false,false],[false,true],[true,false]])assert.equal(canConfirmStock(r,net,code,true,reset,saved),false);
+ assert.equal(canConfirmStock(r,net,code,true,true),true);
  assert.equal(canConfirmStock(r,net,code,true),false);
- assert.equal(canConfirmStock(r,net,code,false,true,true),false);
- assert.equal(canConfirmStock(r,{pending:true},code,true,true,true),false);
- assert.equal(canConfirmStock(r,null,code,true,true,true),false);
- assert.equal(canConfirmStock(r,net,'iptime-ax3000se',true,true,true),false);
- assert.equal(canConfirmStock({...r,observation:'shell_ready'},net,code,true,true,true),false);
+ assert.equal(canConfirmStock(r,net,code,false,true),false);
+ assert.equal(canConfirmStock(r,{pending:true},code,true,true),false);
+ assert.equal(canConfirmStock(r,null,code,true,true),false);
+ assert.equal(canConfirmStock(r,net,'iptime-ax3000se',true,true),false);
+ assert.equal(canConfirmStock({...r,observation:'shell_ready'},net,code,true,true),false);
  assert.equal(canConfirmInstallation(r,net,code,'',true),false);
  assert.equal(installationProgress({acknowledged:1,total:1},{stage:'restoring',remaining:0},'acked',r,net).percent,99);
 });
@@ -99,7 +98,6 @@ test('public AX3000SM restoration uses supported feature wording while preservin
  assert.match(ui,/stock\?'제조사 펌웨어 복원 지원'/);
  assert.match(ui,/기존 설정·앱·사용자 데이터가 영구 삭제됩니다\. 진행 전에 반드시 백업하세요\./);
  assert.match(ui,/기존 데이터를 삭제하고 복원 준비를 마쳤습니다\.<\/strong>/);
- assert.match(ui,/설정 유지 확인은 필수입니다\./);
  assert.match(legal,/제조사 펌웨어 복원은 AX3000SM과 지원 환경의 AX3000Q에서 제공하며 성공을 보장하지 않습니다/);
  assert.doesNotMatch(ui+legal,/복원 시험 기능|복원 시험용|여분의 AX3000SM으로 시험|제조사 펌웨어 저장공간 준비 완료 \(시험 기능\)/);
  assert.match(ui,/시험용 Factory 설치입니다\. 여분의 공유기에서만 사용하세요\./);

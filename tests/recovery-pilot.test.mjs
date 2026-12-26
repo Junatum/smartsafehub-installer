@@ -53,7 +53,7 @@ test('automatic LAN1 key discovery is native, credential-free and before passwor
  assert.match(mode,/reply.exact\(&support\)/);
  const commands=main.slice(main.indexOf('async fn recovery_pilot_test'),main.indexOf('async fn failsafe_window_hint'));
  assert.doesNotMatch(commands,/host_key/);assert.doesNotMatch(ui,/hostKey|Base64|공개키|UART/);assert.doesNotMatch(app,/hostKey/);
- assert.match(ui,/PC와 공유기 LAN1만 직접 연결/);assert.match(app,/스위치나 허브는 사용하지 마세요/);assert.match(app,/공유기 LAN1/);
+ assert.match(app,/PC와 공유기 LAN1만 직접 연결/);assert.match(app,/스위치나 허브는 사용하지 마세요/);assert.match(app,/공유기 LAN1/);
 });
 
 test('automatic key failure categories are bounded and do not authorize a recovery receipt',async()=>{
@@ -78,7 +78,7 @@ test('automatic key failure categories are bounded and do not authorize a recove
 test('new OEM recovery cannot display or reuse stale bootloader discovery and pre-auth failure requires explicit choice',()=>{
  const app=read('src/main.tsx');
  const reset=app.slice(app.indexOf('function resetRecoveryDiscovery'),app.indexOf('async function clearFirmware'));
- for(const token of ['setGuideReady(false)','setActive(false)','probeStarted.current=false',"setPeer('')",'setFlashConfirmed(false)','setStockDirectBoot(false)',"setProbeState('idle')"])assert.ok(reset.includes(token),token);
+ for(const token of ['setGuideReady(false)','setActive(false)','probeStarted.current=false',"setPeer('')",'setFlashConfirmed(false)',"setProbeState('idle')"])assert.ok(reset.includes(token),token);
  const clear=app.slice(app.indexOf('async function clearFirmware'),app.indexOf('async function selectDevice'));
  assert.match(clear,/resetRecoveryDiscovery\(\)/);
  const restore=app.slice(app.indexOf('async function runAutoRestore'),app.indexOf('async function verifyStockFailsafe'));

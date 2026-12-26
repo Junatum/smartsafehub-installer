@@ -189,7 +189,7 @@ async fn stock_prepare_recovery(window:tauri::WebviewWindow, request: network::R
         use tauri_plugin_dialog::{DialogExt,MessageDialogButtons,MessageDialogKind};
         return tauri::async_runtime::spawn_blocking(move || network::with_failsafe(&request,|s|{
             firmware::reclaim_q(&request,s,||window.dialog()
-                .message("공유기의 기존 설정과 앱을 영구 삭제합니다. 되돌릴 수 없고, 실패하면 공유기가 켜지지 않아 복구 장비가 필요할 수 있습니다. 백업과 복구할 방법을 준비했습니까?")
+                .message("공유기의 기존 설정과 앱을 모두 삭제합니다. 삭제한 뒤에는 되돌릴 수 없으니 필요한 설정은 먼저 백업해 주세요. 중간에 전원이나 케이블이 빠지면 공유기가 켜지지 않을 수 있습니다. 끝날 때까지 그대로 두세요. 삭제할까요?")
                 .title("AX3000Q · 되돌릴 수 없는 삭제")
                 .kind(MessageDialogKind::Warning).buttons(MessageDialogButtons::OkCancelCustom("데이터 영구 삭제".into(),"취소".into()))
                 .parent(&window).blocking_show())
@@ -199,7 +199,7 @@ async fn stock_prepare_recovery(window:tauri::WebviewWindow, request: network::R
     tauri::async_runtime::spawn_blocking(move || network::with_failsafe(&request,|session|firmware::prepare_stock_recovery(&request,session))).await.map_err(|_|"복원 준비 작업 결과를 확인하지 못했습니다. 전원을 유지하고 상태를 점검하세요.".to_string())?
 }
 #[tauri::command]
-fn firmware_clear() -> Result<(), String> { boot::clear()?; firmware::clear() }
+fn firmware_clear() -> Result<(), String> { network::end_task(); boot::clear()?; firmware::clear() }
 fn stock_model(code:&str)->bool { code==oem_recovery::MODEL || supports_q(code) }
 
 #[tauri::command]
@@ -241,24 +241,25 @@ async fn q_action(window:tauri::WebviewWindow,request:network::Request,password:
     let secret=recovery_pilot::Password::new(password)?;
     if !supports_q(&request.model)||!isolated||!request.valid(){return Err("AX3000Q LAN1 직결을 확인하세요.".into());}
     tauri::async_runtime::spawn_blocking(move||{
-        let (label,message)=if upgrade {
-            ("저장공간 넓히기","추가 설치를 시작합니다. 설정을 유지하도록 요청하지만 데이터가 사라질 수 있습니다. 백업을 확인하고, 끝날 때까지 전원을 끄지 마세요.")
-        }else{
-            ("공유기 다시 시작","복원을 준비하기 위해 공유기를 한 번 다시 시작합니다. 다른 케이블은 모두 빼고 PC와 LAN1만 연결하세요. 데이터는 삭제하지 않습니다.")
-        };
-        if !window.dialog().message(message).title("AX3000Q").kind(MessageDialogKind::Warning)
-            .buttons(MessageDialogButtons::OkCancelCustom(label.into(),"취소".into())).parent(&window).blocking_show(){
+        // The restart button is the consent for the non-destructive restart. Only the
+        // storage expansion, which can lose data, asks again in a native dialog.
+        if upgrade && !window.dialog().message("추가 설치를 시작합니다. 설정을 유지하도록 요청하지만 데이터가 사라질 수 있습니다. 백업을 확인하고, 끝날 때까지 전원을 끄지 마세요.")
+            .title("AX3000Q").kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom("저장공간 넓히기".into(),"취소".into())).parent(&window).blocking_show(){
             return Err("사용자가 취소했습니다.".into());
         }
         let report=if upgrade{Some(boot::stage_two_report(true)?)}else{None};
         let mut started=false;
-        network::with_failsafe(&request,|s|{
+        let result=network::with_failsafe(&request,|s|{
             started=true;
             match report.as_ref(){
                 Some(report)=>firmware::q_upgrade(&request,s,&secret,report),
                 None=>firmware::q_auto(&request,s,&secret),
             }
-        }).map_err(|message|{
+        });
+        // Storage expansion is the last stage. Restoration continues with data deletion.
+        if upgrade {network::end_task();}
+        result.map_err(|message|{
             if !cfg!(target_os="macos") || message.contains("[Q_UNKNOWN]") || message.contains("[Q_DHCP]"){return message;}
             #[cfg(target_os="macos")]
             if let Some(code)=unix_network::diagnostic_code(&message){

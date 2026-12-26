@@ -90,10 +90,10 @@ export function RecoveryGuide({adapter,busy,ready,onReady,demo=false,windows=fal
     {!ready&&guide.phase!=='buffer'&&guide.phase!=='countdown'&&guide.phase!=='timeout'&&<RecoveryIllustration phase={guide.phase}/>}
     {guide.phase==='idle'&&<div class="guide-status"><h2>전원 연결 확인 준비 중</h2><p role="status">준비되면 자동으로 시작합니다.</p></div>}
     {guide.phase==='wait-off'&&<div class="guide-status" role="status"><h2>공유기 전원을 꺼주세요</h2><p>전원 케이블만 분리하세요. LAN은 연결해 두세요.</p></div>}
-    {guide.phase==='wait-on'&&<div class="guide-status" role="status"><h2>RESET 버튼을 누른 채 전원을 연결하세요</h2><p>계속 누르세요. 공유기가 켜지면 2초 후 10초 카운트다운을 시작합니다.</p></div>}
+    {guide.phase==='wait-on'&&<div class="guide-status" role="status"><h2>RESET 버튼을 누른 채 전원을 연결하세요</h2><p>계속 누르세요. 공유기가 켜지면 10초 카운트다운을 시작합니다.</p></div>}
     {demo&&isWatching&&<button class="primary" onClick={()=>simulatedLink(guide.phase==='wait-off'?'down':'up')}>{guide.phase==='wait-off'?'전원 분리 체험':'RESET 누른 채 전원 연결 체험'}</button>}
     {isWatching&&<p class="muted" role="status">공유기 전원: {link==='up'?'켜짐':link==='down'?'꺼짐':'확인 중'}</p>}
-    {guide.phase==='buffer'&&<div class="guide-status" role="status"><h2>RESET 버튼을 계속 누르세요</h2><p>2초 후 10초 카운트다운을 시작합니다. 아직 버튼을 놓지 마세요.</p></div>}
+    {guide.phase==='buffer'&&<div class="guide-status" role="status"><h2>RESET 버튼을 계속 누르세요</h2><p>아직 버튼을 놓지 마세요.</p></div>}
     {guide.phase==='countdown'&&<div class="guide-status"><div class="guide-count" aria-label={`${guide.remaining}초 남음`}>{String(guide.remaining).padStart(2,'0')}<small>초</small></div><progress max={10} value={10-guide.remaining} aria-label="RESET 유지 시간"/><h2>RESET 버튼을 계속 누르세요</h2><p>10초가 지나면 알림음이 울립니다. CPU LED도 확인하세요.</p></div>}
     {guide.phase==='timeout'&&<div class="guide-status" role="status"><h2>공유기 전원이 바뀐 것을 확인하지 못했습니다</h2><p>RESET을 누른 채 전원을 연결했다면 ‘카운트다운 직접 시작’을, 아니라면 ‘안내 다시 시작’을 누르세요.</p></div>}
     {guide.phase==='done'&&<div class="guide-status" role="status"><h2>버튼 유지 시간이 지났습니다</h2><p>CPU LED가 설치 준비 상태(복구 모드)일 때만 RESET을 놓으세요. 아니면 계속 누르세요.</p></div>}

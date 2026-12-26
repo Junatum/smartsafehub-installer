@@ -22,7 +22,7 @@ test('automatic preparation reuses native locked cache and one-use receipt; rend
  assert.match(a,/CACHE.try_lock/);assert.match(a,/STOCK.try_lock/);
  assert.match(a,/entry.image.bytes_for/);assert.match(a,/entry.attempted=attempted.get\(\)/);
  assert.ok(a.indexOf('session.restore()')<a.indexOf('entry.receipt=Some(StockReceipt'));
- assert.match(ui,/invoke<[^\n]+>\('stock_prepare_auto'/);assert.match(ui,/stock&&\(!stockPrepared\|\|!stockDirectBoot\)/);
+ assert.match(ui,/invoke<[^\n]+>\('stock_prepare_auto'/);assert.match(ui,/if\(!r\|\|\(stock&&!stockPrepared\)\|\|!canStartTransfer\(state,device,net,peer,flashConfirmed/);assert.match(ui,/stockDirectBoot:stock&&flashConfirmed/);
 });
 
 test('approved restore retains both network checks and exactly one destructive request',()=>{

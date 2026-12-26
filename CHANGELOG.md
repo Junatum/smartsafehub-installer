@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.0.40
+
+### Improved
+
+- Ask for the macOS administrator password once per installation or restoration. The approval is reused by later steps and ends with the task, when the app closes, or after one hour.
+- Restart the AX3000Q for manufacturer firmware restoration without a separate approval window. Permanent deletion and storage expansion keep theirs.
+- Merge repeated confirmations during restoration: the cable check, the AX3000Q deletion consent before the deletion window, and the two final checks before the transfer.
+- Hold RESET for three seconds instead of two before the ten-second countdown, without announcing the wait.
+- Explain data deletion in calmer wording and say what to avoid until it ends.
+- Finish manufacturer firmware restoration without the settings persistence check. A factory reset stays required when the data volume was not recreated.
+
+### Security
+
+- Keep the macOS approval in a small helper that accepts fixed network commands for the selected adapter only. It never stores the password and writes only inside its own root-owned directory.
+
+### Tests
+
+- Check the exact command for every helper request, reuse across all restoration steps, cancellation, expiry and cleanup.
+- Check that deletion and expansion still need a native approval.
+
 ## 1.0.39
 
 ### Improved

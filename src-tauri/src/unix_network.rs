@@ -420,12 +420,16 @@ fn check_alias_not_dhcp(n:&Nic,local:Ipv4Addr)->Result<(),String>{
     Ok(())
 }
 fn restore()->Result<(),String>{
+    // A Failsafe transaction is one stage of a longer task and keeps the task
+    // authorization. Every other restoration ends the task.
+    #[cfg(target_os="macos")]
+    let stage=crate::mac_pilot_auth::active();
     #[cfg(target_os="macos")]
     let result=restore_mac();
     #[cfg(not(target_os="macos"))]
     let result=restore_inner();
     #[cfg(target_os="macos")]
-    crate::mac_pilot_auth::end_recovery();
+    {crate::mac_pilot_auth::end_recovery();if !stage {crate::mac_pilot_auth::finish();}}
     result
 }
 // After a relaunch or a failed transaction, reuse one authorization invocation

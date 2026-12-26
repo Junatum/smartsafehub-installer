@@ -23,25 +23,25 @@ test('post-ACK alias ownership is durable and OEM handoff disables transfer',()=
  assert.match(b,/session.handoff_stock\(\)/);
  assert.match(u,/j.stock_access\|\|j.failsafe!=failsafe/);
 });
-test('OEM reset and persistence confirmation remain mandatory and pending network prevents completion',()=>{
+test('OEM reset stays mandatory without a volume receipt and pending network prevents completion',()=>{
  const r={observation:'stock_manual',expectedModel:'iptime-ax3000sm',networkRestored:false};
- for(const pending of [false,true])for(const observed of [false,true])for(const reset of [false,true])for(const saved of [false,true]){
-   assert.equal(canConfirmStock(r,{pending},r.expectedModel,observed,reset,saved),!pending&&observed&&reset&&saved);
+ for(const pending of [false,true])for(const observed of [false,true])for(const reset of [false,true]){
+   assert.equal(canConfirmStock(r,{pending},r.expectedModel,observed,reset),!pending&&observed&&reset);
  }
  assert.equal(installationProgress({acknowledged:1,total:1},{stage:'settling',remaining:0},'acked',r,{pending:true}).percent,99);
- const ui=read('src/main.tsx');assert.match(ui,/확인 완료 · PC 설정 되돌리기/);assert.match(ui,/설정을 저장하고 재부팅한 뒤 변경 사항이 유지/);
+ const ui=read('src/main.tsx');assert.match(ui,/확인 완료 · PC 설정 되돌리기/);assert.doesNotMatch(ui,/재부팅한 뒤 변경 사항이 유지|설정 유지 확인은 필수/);
+ assert.match(ui,/disabled=\{busy\|\|!observed\|\|\(!stockReset&&!skipStockReset\)\}/);
 });
 
-test('OEM volume receipt may replace reset confirmation, never persistence or network restoration',()=>{
+test('OEM volume receipt may replace reset confirmation, never the boot check or network restoration',()=>{
  const r={observation:'stock_manual',expectedModel:'iptime-ax3000sm'};
- for(const pending of [false,true])for(const observed of [false,true])for(const reset of [false,true])for(const saved of [false,true])for(const reserve of [0,264,265,266]){
-   assert.equal(canConfirmStock(r,{pending},r.expectedModel,observed,reset,saved,reserve),!pending&&observed&&(reset||reserve===265)&&saved);
+ for(const pending of [false,true])for(const observed of [false,true])for(const reset of [false,true])for(const reserve of [0,264,265,266]){
+   assert.equal(canConfirmStock(r,{pending},r.expectedModel,observed,reset,reserve),!pending&&observed&&(reset||reserve===265));
  }
  const p=read('src-tauri/src/recovery_pilot.rs'),ui=read('src/main.tsx');
  assert.match(p,/RECOVERY_RESTORE_SUPPORTED schema=2/);
  assert.equal((p.match(/parse_oem_prepared\(/g)||[]).length,2);
  assert.match(ui,/stock_oem_volume_prepared/);
- assert.match(ui,/RESET을 누르지 말고 먼저/);
 });
 
 

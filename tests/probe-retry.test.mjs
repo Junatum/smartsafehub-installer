@@ -39,7 +39,7 @@ test('failed discovery does not discard the active session or trigger a second p
  assert.doesNotMatch(probe,/network_restore|network_apply|setGuideSession/);
  assert.match(probe,/if\(!result.peerMac\)\{record\('probe_no_response'\);setProbeState\('failed'\)/);
  assert.match(probe,/if\(!status.pending\|\|!status.supported\|\|!status.elevated\)\{setActive\(false\);setGuideReady\(false\);\}/);
- assert.match(probe,/probeStarted.current=false;setPeer\(''\);setFlashConfirmed\(false\);setStockDirectBoot\(false\)/);
+ assert.match(probe,/probeStarted.current=false;setPeer\(''\);setFlashConfirmed\(false\)/);
  assert.match(app,/action==='restore'&&result.pending\)throw/);
 });
 

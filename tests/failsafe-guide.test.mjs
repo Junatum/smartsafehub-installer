@@ -16,7 +16,7 @@ test('read-only IPC restores temporary networking and cannot create a destructiv
  assert.match(body,/!isolated/);assert.match(body,/network::with_failsafe/);assert.match(body,/verify_failsafe\(session.source\)\?;\s*session.verify\(\)\?;\s*session.restore\(\)/);
  assert.doesNotMatch(body,/prepare_stock_recovery|take_stock|transfer_stock/);
  const ssh=read('src-tauri/src/oem_recovery.rs');assert.match(ssh,/run_ssh\(source,None\)/);assert.match(ssh,/stdout == b"FAILSAFE_READY\\n"/);
- const ui=read('src/main.tsx');assert.match(ui,/stockPrepError\|\|!failsafeVerified\|\|!failsafeConfirmed/);assert.match(ui,/await invoke\('stock_verify_failsafe'[\s\S]*setFailsafeVerified\(true\)/);assert.match(ui,/catch\(e\)\{setStockPrepError\(String\(e\)\);resetFailsafe\(\)/);
+ const ui=read('src/main.tsx');assert.match(ui,/stockPrepError\|\|!failsafeVerified\|\|\(!qStock&&!failsafeConfirmed\)/);assert.match(ui,/confirmed:qStock\|\|failsafeConfirmed/);assert.match(ui,/await invoke\('stock_verify_failsafe'[\s\S]*setFailsafeVerified\(true\)/);assert.match(ui,/catch\(e\)\{setStockPrepError\(String\(e\)\);resetFailsafe\(\)/);
 });
 test('UDP hint is bounded, receive-only, and never a verification receipt',()=>{
  const hint=read('src-tauri/src/failsafe_hint.rs');assert.match(hint,/4919/);assert.match(hint,/from_secs\(45\)/);assert.match(hint,/Please press button now to enter failsafe/);assert.match(hint,/192,168,1,1/);assert.doesNotMatch(hint,/send_to|prepare_stock|recovery_transfer/);
