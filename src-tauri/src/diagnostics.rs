@@ -114,7 +114,7 @@ fn save_to_download_dir(dir:&Path, mut report:Report, timestamp:u128)->Result<St
         ] {assert_eq!(redact(raw),shown,"{raw}");}
     }
     #[test] fn notes_and_firmware_identity_are_bounded_and_redacted_in_the_file(){
-        let base=serde_json::json!({"mode":"install","model":"iptime-ax3000q","events":[],"notes":[{"elapsedMs":5,"text":"192.168.0.7 응답 없음"}],
+        let base=serde_json::json!({"mode":"install","model":"iptime-ax3000sm","events":[],"notes":[{"elapsedMs":5,"text":"192.168.0.7 응답 없음"}],
             "installed":{"expectedVersion":"1.1.0","expectedBuildId":"r2-abc","actualBuildId":null,"expectedSha256":"ab12","storage":"persistent","sameMac":true}});
         let parse=|v:&serde_json::Value|serde_json::from_value::<Report>(v.clone());
         let dir=std::env::temp_dir().join(format!("ssh-notes-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
