@@ -10,7 +10,8 @@ export const demoDevices: Device[] = [
 const PUBLIC_DEVICE_CODES: ReadonlySet<string> = new Set(['iptime-ax3000sm']);
 export function publicDevices(devices: readonly Device[]): Device[] {
   return devices.filter(d=>PUBLIC_DEVICE_CODES.has(d.code)||
-    (d.code===Q_MODEL&&d.profile==='iptime_ax3000q'&&d.transferSupported===true));
+    (d.code===Q_MODEL&&d.profile==='iptime_ax3000q'&&d.transferSupported===true))
+    .sort((a,b)=>Number(b.code===Q_MODEL)-Number(a.code===Q_MODEL)); // Show AX3000Q first.
 }
 export const Q_MODEL = 'iptime-ax3000q';
 // Fixed native category, issued before any PC network change or router command.

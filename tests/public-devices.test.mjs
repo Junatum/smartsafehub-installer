@@ -7,8 +7,8 @@ test('AX3000SM and AX3000Q are selectable from both the native and simulation ca
  const nativeCatalog=demoDevices.map(d=>({...d,transferSupported:true}));
  for(const [catalog,demo] of [[nativeCatalog,false],[demoDevices,true]]){
   const offered=publicDevices(catalog);
-  assert.deepEqual(offered.map(d=>d.code),['iptime-ax3000sm','iptime-ax3000q']);
-  assert.equal(offered[0],catalog[0]); // Keep existing capability flags.
+  assert.deepEqual(offered.map(d=>d.code),['iptime-ax3000q','iptime-ax3000sm']);
+  assert.equal(offered[1],catalog[0]); // Keep existing capability flags.
   for(const code of ['iptime-ax3000se','iptime-a3004t','xiaomi-ax3000t','gl-mt300n-v2']){
    const state=chooseDevice(initial(),code);
    assert.equal(canNext(state,offered,demoAdapters,demo),false);

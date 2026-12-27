@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.0
+
+First official release for ipTIME AX3000SM and AX3000Q.
+
+### Improved
+
+- Show AX3000Q before AX3000SM when choosing a router.
+
+### Tests
+
+- Check the router order and use a model supported on Linux in the diagnostics test.
+
 ## 1.0.40
 
 ### Improved

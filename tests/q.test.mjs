@@ -4,8 +4,8 @@ import {Q_MODEL, publicDevices, demoDevices, canSelectLocalManifest,
  canSelectLocalFactory, canConfirmLocalFactory} from '../src/model.ts';
 const q={code:Q_MODEL,profile:'iptime_ax3000q',transferSupported:true};
 test('Q is selectable on supported platforms with exact profile',()=>{
- assert.deepEqual(publicDevices(demoDevices).map(d=>d.code),['iptime-ax3000sm',Q_MODEL]);
- assert.deepEqual(publicDevices([demoDevices[0],demoDevices[1],q]),[demoDevices[0],q]);
+ assert.deepEqual(publicDevices(demoDevices).map(d=>d.code),[Q_MODEL,'iptime-ax3000sm']);
+ assert.deepEqual(publicDevices([demoDevices[0],demoDevices[1],q]),[q,demoDevices[0]]);
  assert.deepEqual(publicDevices([{...q,transferSupported:undefined},{...q,transferSupported:false},{...q,profile:'iptime_ax3000sm'}]),[]);
 });
 test('Q requires a native manifest and consent',()=>{
