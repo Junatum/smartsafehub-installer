@@ -73,4 +73,20 @@ The reported 2026-11-30 AX3000SM/macOS physical restoration succeeded with a man
 
 ## AX3000SM first-boot storage pilot (1.0.16 / LuCI r12)
 
-Use a spare, backed-up device and approved Beta Factory ROM. The ROM prepares storage before mounting overlay only for a recognized OEM layout or an absent volume. If the layout is unknown or existing OpenWrt data is present, it skips automatic deletion. Do not run Sysupgrade when testing the pilot. Check schema 6 allocation and actual `df -h /overlay`, UART `SmartSafeHub firstboot storage: READY`, and persistence after reboot. A 704-LEB result is expected only for the observed geometry. A skip is not a storage expansion success; the old optional file export remains available. Test OEM restore, normal reboot and retained-settings updates separately.
+Use a spare, backed-up device and approved Beta Factory ROM. From LuCI 1.1.0-r5, the ROM prepares storage before mounting overlay when the partition layout is the expected one and the data volume is absent, empty or not in use by OpenWrt (`.fs_state` is missing or pending). OEM file names are not checked. If the layout is unknown, the volume cannot be read, or existing OpenWrt data or a `sysupgrade.tgz` settings backup is present, it skips automatic deletion. Do not run Sysupgrade when testing the pilot. Check schema 6 allocation and actual `df -h /overlay`, UART `SmartSafeHub firstboot storage: READY`, and persistence after reboot. A 704-LEB result is expected only for the observed geometry. A skip is not a storage expansion success; the old optional file export remains available. Test OEM restore, normal reboot and retained-settings updates separately.
+
+## Recorded results: Installer 1.0.40 with LuCI 1.1.0-r5 Beta firmware
+
+The maintainer ran these tests on physical routers. Results come from the exported diagnostics and the maintainer's report. The diagnostics do not record the OS version, network adapter, hardware revision or OEM firmware version.
+
+| Date | OS | Model | Tasks completed |
+| --- | --- | --- | --- |
+| 2026-12-26 | macOS | AX3000SM | OEM restoration, then installation |
+| 2026-12-26 | macOS | AX3000Q | Installation, then OEM restoration |
+| 2026-12-27 | Windows | AX3000Q | Installation, OEM restoration, then installation again |
+| 2026-12-27 | Windows | AX3000SM | OEM restoration, then installation |
+
+- Firmware builds: AX3000SM `20261226T133736Z-252b729f6060`, AX3000Q `20261226T133854Z-252b729f6060`. The installed build matched the selected build after every installation.
+- The router was found on the first RESET, the TFTP transfer completed and PC networking was restored in all nine tasks.
+- AX3000Q installations finished without step 2, and both restorations started from the expanded 767-LEB volume. For AX3000SM, the maintainer reported no problems; the diagnostics do not record its expanded capacity, and the `READY` log was not collected for these runs.
+- Not covered: Linux, AX3000SE and installation of the published Stable firmware.
