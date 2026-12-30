@@ -1,6 +1,6 @@
 # AX3000SM OEM recovery pilot
 
-This is an engineering preview, not a certified recovery procedure. Only an Installer change is required; no changes to SmartSafeHub firmware, LuCI, Hub, pipeline or U-Boot. Test on spare hardware with UART and a known recovery path available. AX3000SE OEM restore is disabled; installation is unchanged.
+This is an engineering preview, not a certified recovery procedure. Only an Installer change is required; no changes to SmartSafeHub firmware, LuCI, Hub, pipeline or U-Boot. Test on spare hardware with UART and a known recovery path available. This page describes AX3000SM. For AX3000Q and AX3000SE see [AX3000Q and AX3000SE](AX3000Q.md).
 
 ## Preconditions and workflow
 

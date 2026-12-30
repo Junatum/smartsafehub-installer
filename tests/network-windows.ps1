@@ -399,7 +399,7 @@ $Error.Clear()
     Assert ($script:writes -eq 1 -and (Test-Path $journal)) 'failed check preserves journal'
     Restore; Assert ($script:writes -eq 2 -and !(Test-Path $journal)) 'restore after OEM persistence check'
     # The .1 boot check is a distinct transaction after the .0 journal is closed.
-    foreach ($model in @("iptime-ax3000sm","iptime-ax3000q")) {
+    foreach ($model in @("iptime-ax3000sm","iptime-ax3000q","iptime-ax3000se")) {
     $env:SSHUB_MODEL=$model
     foreach ($initial in @('dhcp','fixed')) {
         Reset-Case; $script:mode=$initial; Apply; Restore
@@ -412,7 +412,8 @@ $Error.Clear()
         Restore; Assert ($script:mode -eq $initial -and !$script:alias -and $script:writes -eq 4 -and !(Test-Path $journal)) 'restore original configuration after boot check'
     }
     }
-    $env:SSHUB_MODEL='iptime-ax3000q'
+    foreach ($model in @('iptime-ax3000q','iptime-ax3000se')) {
+    $env:SSHUB_MODEL=$model
     Reset-Case; $script:ip='192.168.1.100'; $script:peerIp='192.168.1.1'
     $script:qLeaseIndex=8; Assert-Throws { Apply } 'ADDRESS_IN_USE'
     Assert ($script:writes -eq 0 -and !(Test-Path $journal)) 'other adapter rejected'
@@ -421,6 +422,7 @@ $Error.Clear()
     $script:changedPeer=$true; Assert ($null -eq (Probe)) 'no target change'; $script:changedPeer=$false
     Restore; Assert ($script:mode -eq 'dhcp' -and $script:writes -eq 2 -and !(Test-Path $journal)) 'Q lease restored'
     $script:qLeaseIndex=$null
+    }
     Reset-Case; $script:mode='fixed'; $script:existingTarget=$true; $script:ip='192.168.1.100'; $script:peerIp='192.168.1.1'
     Assert-Throws {Apply} 'ADDRESS_IN_USE'
     Write-Output 'Windows network mocked transaction and discovery tests passed.'

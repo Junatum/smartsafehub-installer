@@ -498,20 +498,20 @@ fn run_mode(session: &FailsafeSession, password: &Password, progress: impl Fn(&'
 
 // Only the authenticated Q ROM controller can request a one-shot reboot.
 // No arbitrary command, filename or payload can originate in the renderer.
-pub fn q_request(s:&FailsafeSession,password:&Password,build:&str,boot:&str,lan:&str,
+pub fn q_request(s:&FailsafeSession,password:&Password,model:&str,build:&str,boot:&str,lan:&str,
     image:Option<(Vec<u8>,&str)>,before_send:impl FnOnce()->Result<(),String>)->Result<String,String>{
     use installer_engine::boot::{parse_mac,probe_peer_identity,q_key};
     // Both values become arguments of the fixed ROM controller command below.
-    if !installer_engine::ax3000q::valid_build(build) || image.as_ref().is_some_and(|(_,digest)|
+    if !installer_engine::devices::is_q(model) || !installer_engine::ax3000q::valid_build(build) || image.as_ref().is_some_and(|(_,digest)|
         digest.len()!=64 || !digest.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))) {
-        return Err("AX3000Q 펌웨어의 빌드 정보를 확인하세요.".into());
+        return Err("펌웨어의 빌드 정보를 확인하세요.".into());
     }
     let expected=parse_mac(boot).ok_or("부트 주소 오류")?;
     let peer=parse_mac(lan).ok_or("LAN 주소 오류")?;
     let verify=||->Result<(),String>{
         s.verify()?;
         if parse_mac(&s.peer_mac)!=Some(peer){return Err("LAN 대상 변경".into());}
-        let read=||probe_peer_identity(s.source,installer_engine::devices::Q,build,expected,peer);
+        let read=||probe_peer_identity(s.source,model,build,expected,peer);
         let mut identity=read();
         // Only repeat read-only probes on the same verified wired route.
         if cfg!(target_os="macos") && matches!(identity.diagnostic,"boot_http_timeout"|"boot_http_connect") {
@@ -524,12 +524,12 @@ pub fn q_request(s:&FailsafeSession,password:&Password,build:&str,boot:&str,lan:
         s.verify()
     };
     verify()?;
-    let mut key=q_key(s.source);
+    let mut key=q_key(s.source,model);
     if cfg!(target_os="macos") && key==Err(installer_engine::boot::RecoveryKeyError::Transport) {
         s.verify()?;
-        key=q_key(s.source);
+        key=q_key(s.source,model);
     }
-    let key=key.map_err(|e|format!("[{}] AX3000Q 보안 연결을 확인하지 못했습니다. LAN1과 관리자 비밀번호 설정을 확인하세요. 요청을 전송하지 않았습니다.", e.code()))?;
+    let key=key.map_err(|e|format!("[{}] 보안 연결을 확인하지 못했습니다. LAN1과 관리자 비밀번호 설정을 확인하세요. 요청을 전송하지 않았습니다.", e.code()))?;
     if !valid_key(&key){return Err("호스트 키 오류".into());}
     let dir=WorkDir::new()?;
     fs::write(dir.path().join("known_hosts"),format!("192.168.1.1 ssh-ed25519 {key}\n")).map_err(|_|"호스트 확인 준비 실패")?;

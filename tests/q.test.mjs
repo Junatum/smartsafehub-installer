@@ -1,33 +1,41 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Q_MODEL, publicDevices, demoDevices, canSelectLocalManifest,
+import {Q_MODEL, SE_MODEL, isQ, publicDevices, demoDevices, canSelectLocalManifest,
  canSelectLocalFactory, canConfirmLocalFactory} from '../src/model.ts';
 const q={code:Q_MODEL,profile:'iptime_ax3000q',transferSupported:true};
 test('Q is selectable on supported platforms with exact profile',()=>{
- assert.deepEqual(publicDevices(demoDevices).map(d=>d.code),[Q_MODEL,'iptime-ax3000sm']);
- assert.deepEqual(publicDevices([demoDevices[0],demoDevices[1],q]),[q,demoDevices[0]]);
+ assert.deepEqual(publicDevices(demoDevices).map(d=>d.code),[Q_MODEL,'iptime-ax3000sm',SE_MODEL]);
+ const se={code:SE_MODEL,profile:'iptime_ax3000se',transferSupported:true};
+ assert.deepEqual(publicDevices([demoDevices[0],se,q]),[q,demoDevices[0],se]);
+ assert.deepEqual(publicDevices([{...se,profile:q.profile},{...q,profile:se.profile},{...se,transferSupported:false}]),[]);
+ for(const code of [Q_MODEL,SE_MODEL])assert.equal(isQ(code),true);
+ for(const code of ['iptime-ax3000sm','iptime-a3004t','',undefined])assert.equal(isQ(code),false);
  assert.deepEqual(publicDevices([{...q,transferSupported:undefined},{...q,transferSupported:false},{...q,profile:'iptime_ax3000sm'}]),[]);
 });
-test('Q requires a native manifest and consent',()=>{
- const s={step:1,device:Q_MODEL,consent:true};
+test('screens never depend on one model of the pair',()=>{
+ const app=readFileSync(new URL('../src/main.tsx',import.meta.url),'utf8');
+ assert.doesNotMatch(app,/[!=]==Q_MODEL/);
+});
+for(const model of [Q_MODEL,SE_MODEL])test(`${model} requires a native manifest and consent`,()=>{
+ const s={step:1,device:model,consent:true};
  const a={native:true,demo:false,busy:false,firmwareBusy:false,networkBlocked:false};
  assert.equal(canSelectLocalManifest(s,a,false),true);
  assert.equal(canSelectLocalManifest({...s,consent:false},a,false),false);
  assert.equal(canSelectLocalManifest(s,{...a,demo:true},false),false);
  assert.equal(canSelectLocalFactory(s,a,false,{buildId:'20261222T010000Z-1234567',sha256:'a'.repeat(64),sysupgradeSha256:'b'.repeat(64)}),false);
 });
-test('Q cannot complete via manual confirmation or a volatile overlay',()=>{
- const report={expectedBuildId:'build',expectedModel:Q_MODEL,networkRestored:true,identity:'match',storage:'persistent',observation:'identity_ready'};
- const ready=patch=>canConfirmLocalFactory({...report,...patch},{pending:false},Q_MODEL,'build',true);
+for(const model of [Q_MODEL,SE_MODEL])test(`${model} cannot complete via manual confirmation or a volatile overlay`,()=>{
+ const report={expectedBuildId:'build',expectedModel:model,networkRestored:true,identity:'match',storage:'persistent',observation:'identity_ready'};
+ const ready=patch=>canConfirmLocalFactory({...report,...patch},{pending:false},model,'build',true);
  assert.equal(ready({}),true);
  for(const patch of [{identity:'unavailable'},{identity:'mismatch'},{storage:'volatile'},{storage:'factory_pending'},{networkRestored:false}])assert.equal(ready(patch),false);
 });
 
 import {canConfirmStock} from '../src/model.ts';
 import {readFileSync} from 'node:fs';
-test('Q stock completion skips the reset only after the data volume was recreated',()=>{
- const report={observation:'stock_manual',expectedModel:Q_MODEL};
- const ready=(reset,reserve,pending=false)=>canConfirmStock(report,{pending},Q_MODEL,true,reset,reserve);
+for(const model of [Q_MODEL,SE_MODEL])test(`${model} stock completion skips the reset only after the data volume was recreated`,()=>{
+ const report={observation:'stock_manual',expectedModel:model};
+ const ready=(reset,reserve,pending=false)=>canConfirmStock(report,{pending},model,true,reset,reserve);
  for(const reset of [false,true]){
   assert.equal(ready(reset,265),true);
   assert.equal(ready(reset,265,true),false);
@@ -49,7 +57,7 @@ test('Q preflight is native, bound to the checked route and isolated from SM era
  assert.match(command,/if temporary[\s\S]*#\[cfg\(windows\)\][\s\S]*network::with_failsafe[\s\S]*session.verify\(\)\?[\s\S]*session.restore\(\)/);
  assert.match(check,/route\(\)\?!=first[\s\S]*restore_pc\(\)\?[\s\S]*entry.pending_q=Some[\s\S]*entry.receipt=Some/);
  assert.doesNotMatch(check+command,/q_request|oem_recovery::prepare|prepare_stock_auto|transfer_stock/);
- assert.match(main,/cfg!\(any\(target_os="macos", target_os="windows"\)\) && code == installer_engine::devices::Q/);
+ assert.match(main,/cfg!\(any\(target_os="macos", target_os="windows"\)\) && installer_engine::devices::is_q\(code\)/);
 });
 
 import {oemAlreadyInstalled} from '../src/model.ts';
@@ -65,12 +73,12 @@ test('existing OEM firmware is reported before any temporary address and offers 
  assert.match(command,/Err\("\[Q_OEM\] /);
  const network=read('src-tauri/src/network.rs'),check=network.slice(network.indexOf('pub fn q_oem_present'),network.indexOf('pub fn check_stock_browser_target'));
  assert.match(check,/OPERATION\.try_lock/);
- assert.match(check,/probe_oem_q\(first\.0\) && stock_route\(req\)\.is_ok_and\(\|again\|again==Some\(first\)\)/);
+ assert.match(check,/probe_oem_q\(first\.0,&req\.model\) && stock_route\(req\)\.is_ok_and\(\|again\|again==Some\(first\)\)/);
  assert.doesNotMatch(check,/apply|restore|handoff/);
  assert.match(read('src-tauri/src/diagnostics.rs'),/QOemPresent/);
  const app=read('src/main.tsx'),change=app.slice(app.indexOf('async function installFromOem'),app.indexOf('async function scan'));
  assert.match(change,/!qOemPresent\|\|!canSwitchMode\(actionState\)/);
- assert.match(change,/changeTask\(false,false,Q_MODEL\)/);
+ assert.match(change,/changeTask\(false,false,state\.device\)/);
  assert.match(change,/await clearFirmware\(\);[\s\S]*setState\(initial\(\)\);if\(code\)/);
 });
 test('Q restart needs no second dialog while deletion and expansion keep a native consent',()=>{

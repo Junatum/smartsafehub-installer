@@ -70,9 +70,10 @@ impl LocalFactory {
         Ok(&self.bytes)
     }
 }
+fn device(code: &str) -> Option<&'static crate::devices::Device> { crate::devices::q_device(code).or_else(|| crate::devices::find(code)) }
 pub fn local_factory_filename(code: &str, filename: &str) -> bool {
     crate::devices::local_model(code) && safe_segment(filename, 200) &&
-        (if code == crate::devices::Q { crate::devices::Q_DEVICE.accepts_filename(filename) } else { crate::devices::find(code).is_some_and(|d| d.accepts_filename(filename)) }) &&
+        device(code).is_some_and(|d| d.accepts_filename(filename)) &&
         !filename.contains("sysupgrade") && !filename.contains("initramfs")
 }
 pub fn local_factory_metadata(code: &str, build_id: &str, sha256: &str, confirmed: bool) -> bool {
@@ -113,12 +114,14 @@ fn verify_manifest(raw: &[u8], code: &str, timestamp: u64) -> Result<Manifest, E
     verify_kind(raw, code, timestamp, "factory")
 }
 fn sysupgrade_filename(code: &str, filename: &str) -> bool {
-    let suffix = if code == crate::devices::Q { "iptime_ax3000q-squashfs-sysupgrade.bin" } else { "iptime_ax3000sm-squashfs-sysupgrade.bin" };
+    let Some(device) = device(code) else { return false; };
+    let suffix = format!("{}-squashfs-sysupgrade.bin", device.profile);
+    let suffix = suffix.as_str();
     crate::devices::local_model(code) && safe_segment(filename, 200) && !filename.contains("initramfs") &&
         (filename == suffix || filename.strip_suffix(suffix).is_some_and(|p| p.ends_with('-')))
 }
 fn verify_kind(raw: &[u8], code: &str, timestamp: u64, kind: &str) -> Result<Manifest, Error> {
-    let device = if code==crate::devices::Q { &crate::devices::Q_DEVICE } else {crate::devices::find(code).ok_or(Error::Unsupported)?};
+    let device = device(code).ok_or(Error::Unsupported)?;
     if raw.len() > MAX_MANIFEST { return Err(Error::TooLarge); }
     let m: Manifest = serde_json::from_slice(raw).map_err(|_| Error::Format)?;
     if m.schema != 1 || m.region != INSTALL_REGION || m.device_code != code || m.profile != device.profile || m.channel != "stable" || m.image_kind != kind || !safe_segment(&m.build_id, 128) || !valid_version(&m.version) || !safe_segment(&m.filename, 200) || !(if kind == "factory" { device.accepts_filename(&m.filename) && !m.filename.contains("sysupgrade") } else { sysupgrade_filename(code, &m.filename) }) || m.filename.contains("initramfs") || m.sha256.len() != 64 || !m.sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) { return Err(Error::Policy); }
@@ -206,7 +209,7 @@ fn pair_for(code:&str,mut fetch: impl FnMut(Fetch,usize)->Result<Vec<u8>,Error>,
     let f=verify_kind(&serde_json::to_vec(&pair.factory).map_err(|_|Error::Format)?,code,t,"factory")?;
     let s=verify_kind(&serde_json::to_vec(&pair.sysupgrade).map_err(|_|Error::Format)?,code,t,"sysupgrade")?;
     if f.build_id!=s.build_id || f.version!=s.version || f.sha256==s.sha256 {return Err(Error::Policy);}
-    if code == crate::devices::Q && !crate::ax3000q::valid_build(&f.build_id) {
+    if crate::devices::is_q(code) && !crate::ax3000q::valid_build(&f.build_id) {
         return Err(Error::Policy);
     }
     let fb=fetch(Fetch::Download(download_url(&f)?),f.size_bytes)?;
@@ -308,17 +311,19 @@ mod tests {
         let info=factory.info();assert_eq!(companion.bytes_for(&info.sha256,&info.build_id).unwrap(),bytes);
         assert!(companion.bytes_for("wrong",&info.build_id).is_err());
         assert!(companion.bytes_for(&info.sha256,"wrong").is_err());
-        let q = String::from_utf8(raw.clone()).unwrap().replace("ax3000sm", "ax3000q");
-        let rejected = pair_for(crate::devices::Q, |request, _| {
+        for code in [crate::devices::Q, crate::devices::SE] {
+        let q = String::from_utf8(raw.clone()).unwrap().replace("ax3000sm", code.strip_prefix("iptime-").unwrap());
+        let rejected = pair_for(code, |request, _| {
             assert!(matches!(request, Fetch::ResolvePair(_)), "invalid build reached download");
             Ok(q.as_bytes().to_vec())
         }, || Ok(NOW));
         assert!(matches!(rejected, Err(Error::Policy)));
         let q = q.replace("build-1", "20261223T105411Z-aaaaaaaaaaaa").into_bytes();
         let mut responses = [q, IMAGE.to_vec(), bytes.to_vec()].into_iter();
-        let (qf, qs) = pair_for(crate::devices::Q, |_,_| Ok(responses.next().unwrap()), || Ok(NOW)).unwrap();
-        assert_eq!(qf.info().device_code, crate::devices::Q);
+        let (qf, qs) = pair_for(code, |_,_| Ok(responses.next().unwrap()), || Ok(NOW)).unwrap();
+        assert_eq!(qf.info().device_code, code);
         assert_eq!(qs.bytes_for(&qf.info().sha256, &qf.info().build_id).unwrap(), bytes);
+        }
         let mut invalid:serde_json::Value=serde_json::from_slice(&raw).unwrap();
         invalid["sysupgrade"]["build_id"]="wrong".into();
         let bad=serde_json::to_vec(&invalid).unwrap();let mut n=0;
@@ -330,20 +335,21 @@ mod tests {
     }
     #[test] fn hub_sha256_fixture_interoperability() {
         let fixture: serde_json::Value=serde_json::from_str(include_str!("../tests/fixtures/installer-sha256.json")).unwrap();
-        let raw=serde_json::to_vec(&fixture["manifest"]).unwrap();
+        // AX3000SE needs an image pair now, so read the single-image contract as AX3000SM.
+        let raw=serde_json::to_string(&fixture["manifest"]).unwrap().replace("ax3000se","ax3000sm").into_bytes();
         let bytes=fixture["image"].as_str().unwrap().as_bytes();
         let mut calls=0;
-        let v=prepare_with("iptime-ax3000se",|_,_|{calls+=1;Ok(if calls==1{raw.clone()}else{bytes.to_vec()})},||Ok(NOW)).unwrap();
+        let v=prepare_with(CODE,|_,_|{calls+=1;Ok(if calls==1{raw.clone()}else{bytes.to_vec()})},||Ok(NOW)).unwrap();
         assert_eq!(calls,2);
         assert_eq!(v.info().version,"1.2.3");assert_eq!(v.bytes,bytes);
-        assert_eq!(v.bytes_for("iptime-ax3000sm"),Err(Error::Policy));
-        let m=verify_manifest(&raw,"iptime-ax3000se",NOW).unwrap();
+        assert_eq!(v.bytes_for("iptime-ax3000se"),Err(Error::Policy));
+        let m=verify_manifest(&raw,CODE,NOW).unwrap();
         assert_eq!(m.region,INSTALL_REGION);
         assert_eq!(m.expires_at-m.issued_at,900);
         assert_eq!(download_url(&m).unwrap().query_pairs().next().unwrap().1,".abc:123:def");
         let mut tampered=bytes.to_vec();tampered[0]^=1;
         let mut calls=0;
-        assert_eq!(prepare_with("iptime-ax3000se",|_,_|{calls+=1;Ok(if calls==1{raw.clone()}else{tampered.clone()})},||Ok(NOW)).err(),Some(Error::Hash));
+        assert_eq!(prepare_with(CODE,|_,_|{calls+=1;Ok(if calls==1{raw.clone()}else{tampered.clone()})},||Ok(NOW)).err(),Some(Error::Hash));
     }
     #[test] fn invalid_manifest_never_requests_image() {
         for raw in [b"{}".to_vec(), b"not json".to_vec(), b"{\"key_id\":\"test\",\"payload\":\"abc\",\"signature\":\"xyz\"}".to_vec()] {

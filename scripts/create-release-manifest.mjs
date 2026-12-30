@@ -23,7 +23,7 @@ export async function createManifest({directory,sourceCommit,sourceRepository='J
   // Old release jobs may still pass --approve-q. Never silently widen a partial approval.
   if (approvedQ !== undefined && (!Array.isArray(approvedQ) ||
       approvedQ.length !== approved.length || !approved.every(p=>approvedQ.includes(p)))) {
-    throw new Error('AX3000Q approval must match all approved platforms. Use one --approve per platform for both models.');
+    throw new Error('AX3000Q approval must match all approved platforms. Use one --approve per platform for all models.');
   }
   const root=resolve(directory);
   if (basename(root)!==version || !(await lstat(root)).isDirectory()) throw new Error(`Use a real release directory named ${version}`);
@@ -36,7 +36,7 @@ export async function createManifest({directory,sourceCommit,sourceRepository='J
     for await (const chunk of createReadStream(file)) { hash.update(chunk);size+=chunk.length; }
     const after=await lstat(file);
     if (!after.isFile() || size!==before.size || before.size!==after.size || before.mtimeMs!==after.mtimeMs || before.ino!==after.ino || before.dev!==after.dev) throw new Error(`File changed during hashing: ${spec.filename}`);
-    artifacts.push({...spec,size,sha256:hash.digest('hex'),supported_devices:['iptime-ax3000sm','iptime-ax3000q']});
+    artifacts.push({...spec,size,sha256:hash.digest('hex'),supported_devices:['iptime-ax3000sm','iptime-ax3000q','iptime-ax3000se']});
   }
   const manifest={schema:1,version,channel:'stable',published_at:new Date().toISOString(),enabled:true,
     source_url:`https://github.com/${sourceRepository}/tree/${sourceCommit}`,release_notes:releaseNotes,artifacts};

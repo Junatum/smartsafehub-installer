@@ -37,19 +37,20 @@ pub fn probe_stock_page(source:Ipv4Addr)->bool {
     client.get("http://192.168.0.1/").send().is_ok_and(|r|r.status().is_success()||r.status().is_redirection()||r.status()==reqwest::StatusCode::UNAUTHORIZED||r.status()==reqwest::StatusCode::FORBIDDEN)
 }
 // The OEM web server answers unknown paths with its UI shell. This exact request was
-// observed on AX3000Q 16.01.8; its root page does not carry the product marker.
+// observed on AX3000Q 16.01.8 (AX3000SE uses the same web UI files); its root page does not carry the product marker.
 const OEM_SHELL_URL: &str = "http://192.168.0.1/cgi-bin/smartsafehub-install-identity?schema=6";
-fn oem_q_shell(body:&[u8])->bool {
+fn oem_q_shell(body:&[u8],product:&str)->bool {
     if body.len()>MAX_HTML {return false;}
     let Ok(html)=std::str::from_utf8(body) else{return false;};
     html.contains("<title>ipTIME Router</title>") && html.split_once("window.env").is_some_and(|(_,rest)|{
         let env:String=rest.split('}').next().unwrap_or("").chars().filter(|c|!c.is_whitespace()).collect();
-        env.strip_prefix("={").is_some_and(|v|v.split(',').any(|v|v=="PRODUCT:\"ax3000q\""))
+        env.strip_prefix("={").is_some_and(|v|v.split(',').any(|v|v.strip_prefix("PRODUCT:\"").and_then(|v|v.strip_suffix('"'))==Some(product)))
     })
 }
 /// Advisory only: tells the operator that restoring is unnecessary. Never an
 /// authorization, firmware version or integrity claim. Unknown pages are false.
-pub fn probe_oem_q(source:Ipv4Addr)->bool {
+pub fn probe_oem_q(source:Ipv4Addr,model:&str)->bool {
+    let Some(product)=crate::devices::oem_product(model) else{return false;};
     if source.octets()[..3]!=[192,168,0]||matches!(source.octets()[3],0|1|255){return false;}
     let Ok(client)=Client::builder().no_proxy().redirect(Policy::none()).local_address(std::net::IpAddr::V4(source))
         .connect_timeout(Duration::from_secs(2)).timeout(Duration::from_secs(3)).build() else{return false;};
@@ -57,18 +58,23 @@ pub fn probe_oem_q(source:Ipv4Addr)->bool {
     // The status for this fallback page is not documented, so only the body counts.
     if response.status().is_redirection(){return false;}
     let mut body=Vec::new();
-    response.take(MAX_HTML as u64+1).read_to_end(&mut body).is_ok() && oem_q_shell(&body)
+    response.take(MAX_HTML as u64+1).read_to_end(&mut body).is_ok() && oem_q_shell(&body,product)
 }
 #[test]
 fn oem_shell_requires_the_exact_product() {
     let page="<title>ipTIME Router</title><script>\n  window.env = {\n    PRODUCT: \"ax3000q\"\n  };\n</script>";
-    assert!(oem_q_shell(page.as_bytes()));
+    assert!(oem_q_shell(page.as_bytes(),"ax3000q"));
+    // The page of one model never reports the other model as restored.
+    let se=page.replace("ax3000q","ax3kse");
+    assert!(oem_q_shell(se.as_bytes(),"ax3kse"));
+    assert!(!oem_q_shell(se.as_bytes(),"ax3000q") && !oem_q_shell(page.as_bytes(),"ax3kse"));
     for bad in [page.replace("ax3000q","ax3000sm"),page.replace("ax3000q","ax3000q2"),page.replace("ipTIME Router","Router"),
         page.replace("window.env","window.cfg"),page.replace("PRODUCT","OTHER_PRODUCT"),String::new()] {
-        assert!(!oem_q_shell(bad.as_bytes()),"{bad}");
+        assert!(!oem_q_shell(bad.as_bytes(),"ax3000q"),"{bad}");
     }
-    assert!(!oem_q_shell(format!("{page}{}"," ".repeat(MAX_HTML)).as_bytes()));
-    for ip in [[192,168,1,2],[192,168,0,1],[192,168,0,0],[192,168,0,255]] {assert!(!probe_oem_q(ip.into()));}
+    assert!(!oem_q_shell(format!("{page}{}"," ".repeat(MAX_HTML)).as_bytes(),"ax3000q"));
+    for ip in [[192,168,1,2],[192,168,0,1],[192,168,0,0],[192,168,0,255]] {assert!(!probe_oem_q(ip.into(),crate::devices::Q));}
+    assert!(!probe_oem_q([192,168,0,2].into(),"iptime-ax3000sm"));
 }
 fn merge_evidence(first: Evidence, second: Evidence) -> Evidence {
     for evidence in [Evidence::SmartSafeHubShell, Evidence::Redirect, Evidence::OtherPage] {
@@ -172,12 +178,12 @@ fn peer_identity(body:&[u8], model:&str, build_id:&str, expected:Mac, peer:Mac)-
 }
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub enum QRestore { Compact(Mac), Expanded(Mac,String) }
-fn q_restore_identity(body:&[u8],peer:Mac)->Option<QRestore>{
+fn q_restore_identity(body:&[u8],model:&str,peer:Mac)->Option<QRestore>{
     if body.len()>MAX_IDENTITY {return None;}
     let info:PeerIdentity=serde_json::from_slice(body).ok()?;
     let boot=parse_mac(&info.bootloader_mac)?;
-    if !crate::ax3000q::valid_build(&info.build_id) {return None;}
-    let a=peer_identity(body,crate::devices::Q,&info.build_id,boot,peer).allocation?;
+    if !crate::devices::is_q(model) || !crate::ax3000q::valid_build(&info.build_id) {return None;}
+    let a=peer_identity(body,model,&info.build_id,boot,peer).allocation?;
     match (a.overlay_lebs,a.available_lebs,a.overlay_total_kib){
         (265,502,28440)=>Some(QRestore::Compact(boot)),
         // The Failsafe inspection must still find this exact build and ROM contract.
@@ -186,7 +192,7 @@ fn q_restore_identity(body:&[u8],peer:Mac)->Option<QRestore>{
     }
 }
 
-pub fn probe_q_restore(source:Ipv4Addr,peer:Mac)->Result<QRestore,String>{
+pub fn probe_q_restore(source:Ipv4Addr,model:&str,peer:Mac)->Result<QRestore,String>{
     if source.octets()[..3]!=[192,168,1] || matches!(source.octets()[3],0|1|255){return Err("LAN1 주소를 확인하세요.".into());}
     let response=Client::builder().no_proxy().redirect(Policy::none()).local_address(std::net::IpAddr::V4(source))
         .connect_timeout(Duration::from_secs(2)).timeout(Duration::from_secs(5)).build()
@@ -198,7 +204,7 @@ pub fn probe_q_restore(source:Ipv4Addr,peer:Mac)->Result<QRestore,String>{
     }
     let mut body=Vec::new();
     response.take(MAX_IDENTITY as u64+1).read_to_end(&mut body).map_err(|_|"공유기 응답 읽기 실패")?;
-    q_restore_identity(&body,peer).ok_or_else(||"AX3000Q 펌웨어, LAN 주소 또는 저장공간(265/502 또는 767/0 LEB)이 일치하지 않습니다. 전송을 중단합니다.".into())
+    q_restore_identity(&body,model,peer).ok_or_else(||"선택한 모델의 펌웨어, LAN 주소 또는 저장공간(265/502 또는 767/0 LEB)이 일치하지 않습니다. 전송을 중단합니다.".into())
 }
 
 #[test]
@@ -206,19 +212,24 @@ fn q_restore_requires_exact_layout_and_peer(){
     let data=r#"{"schema":6,"device_code":"iptime-ax3000q","build_id":"20261222T084748Z-252b729f6060","storage":"persistent","bootloader_mac":"b0:38:6c:02:35:48","lan_mac":"b0:38:6c:02:35:4b","overlay_metadata":"matches","allocation":{"overlay_lebs":265,"available_lebs":502,"overlay_total_kib":28440}}"#;
     let lan=parse_mac("b0:38:6c:02:35:4b").unwrap();
     let boot=parse_mac("b0:38:6c:02:35:48").unwrap();
-    assert_eq!(q_restore_identity(data.as_bytes(),lan),Some(QRestore::Compact(boot)));
+    assert_eq!(q_restore_identity(data.as_bytes(),crate::devices::Q,lan),Some(QRestore::Compact(boot)));
     let build="20261224T010203Z-abcdef123456";
     let next=data.replace("20261222T084748Z-252b729f6060",build);
     let expanded=next.replace("265","767").replace("502","0").replace("28440","87000");
-    let check=|s:&str|q_restore_identity(s.as_bytes(),lan);
+    let check=|s:&str|q_restore_identity(s.as_bytes(),crate::devices::Q,lan);
+    let se=|s:&str|q_restore_identity(s.replace("3000q","3000se").as_bytes(),crate::devices::SE,lan);
+    assert_eq!(se(&next),Some(QRestore::Compact(boot)));
+    assert_eq!(se(&expanded),Some(QRestore::Expanded(boot,build.into())));
+    assert_eq!(q_restore_identity(expanded.as_bytes(),crate::devices::SE,lan),None);
+    assert_eq!(q_restore_identity(expanded.replace("3000q","3000sm").as_bytes(),"iptime-ax3000sm",lan),None);
     assert_eq!(check(&next),Some(QRestore::Compact(boot)));
     assert_eq!(check(&expanded),Some(QRestore::Expanded(boot,build.into())));
     for (a,b) in [("010203Z","01020;Z"),("abcdef123456","build"),("767","766"),("87000","28440"),("matches","stale"),("lebs\":0","lebs\":1")] {
         assert_eq!(check(&expanded.replace(a,b)),None);
     }
-    assert_eq!(q_restore_identity(data.as_bytes(),boot),None);
+    assert_eq!(q_restore_identity(data.as_bytes(),crate::devices::Q,boot),None);
     for (a,b) in [("502","501"),("265","266"),("28440","28441"),("matches","stale"),("persistent","volatile"),("3000q","3000sm"),("schema\":6","schema\":5")] {
-        assert_eq!(q_restore_identity(data.replace(a,b).as_bytes(),lan),None);
+        assert_eq!(q_restore_identity(data.replace(a,b).as_bytes(),crate::devices::Q,lan),None);
     }
 }
 pub fn probe_peer_identity(source:Ipv4Addr,model:&str,build_id:&str,expected:Mac,peer:Mac)->IdentityProbe{
@@ -316,8 +327,8 @@ fn recovery_key_status(status: reqwest::StatusCode) -> Result<(), RecoveryKeyErr
 pub fn recovery_key(source: Ipv4Addr) -> Result<String, RecoveryKeyError> {
     model_recovery_key(source, "iptime-ax3000sm")
 }
-pub fn q_key(source: Ipv4Addr) -> Result<String, RecoveryKeyError> {
-    model_recovery_key(source, crate::devices::Q)
+pub fn q_key(source: Ipv4Addr, model: &str) -> Result<String, RecoveryKeyError> {
+    model_recovery_key(source, crate::devices::q_device(model).ok_or(RecoveryKeyError::Source)?.code)
 }
 fn model_recovery_key(source: Ipv4Addr, model: &str) -> Result<String, RecoveryKeyError> {
     if source != Ipv4Addr::new(192,168,1,100) { return Err(RecoveryKeyError::Source); }

@@ -238,7 +238,7 @@ pub fn same_q_request(request:&Request,report:&Report)->bool {
         ctx.report.expected_sha256==report.expected_sha256 && ctx.report.peer_mac==report.peer_mac))
 }
 fn compact_q(report:&Report)->bool {
-    report.expected_model==installer_engine::devices::Q &&
+    installer_engine::devices::is_q(&report.expected_model) &&
         report.network_restored && matches!(report.observation,"shell_ready"|"identity_ready") &&
         report.identity=="match" && report.storage=="persistent" && report.overlay_metadata=="matches" &&
         report.allocation.is_some_and(|a|(a.overlay_lebs,a.available_lebs,a.overlay_total_kib)==(265,502,28440))

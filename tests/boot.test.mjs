@@ -3,16 +3,18 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {canConfirmInstallation} from '../src/model.ts';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
-const report={expectedVersion:'1.0.0',expectedModel:'iptime-ax3000se',expectedSha256:'a'.repeat(64),peerMac:'02-22-33-44-55-66',networkRestored:true,observation:'shell_ready',detail:''};
+const report={expectedVersion:'1.0.0',expectedModel:'iptime-a3004t',expectedSha256:'a'.repeat(64),peerMac:'02-22-33-44-55-66',networkRestored:true,observation:'shell_ready',detail:''};
 const net={pending:false,elevated:true,supported:true};
 test('final ACK and web shell cannot alone complete installation',()=>{
- assert.equal(canConfirmInstallation(report,net,'iptime-ax3000se','1.0.0',true),true);
- assert.equal(canConfirmInstallation(report,net,'iptime-ax3000se','1.0.0',false),false);
+ assert.equal(canConfirmInstallation(report,net,'iptime-a3004t','1.0.0',true),true);
+ assert.equal(canConfirmInstallation(report,net,'iptime-a3004t','1.0.0',false),false);
  assert.equal(canConfirmInstallation(report,net,'iptime-ax3000sm','1.0.0',true),false);
- assert.equal(canConfirmInstallation(report,net,'iptime-ax3000se','1.0.1',true),false);
- assert.equal(canConfirmInstallation(report,{...net,pending:true},'iptime-ax3000se','1.0.0',true),false);
- assert.equal(canConfirmInstallation(report,null,'iptime-ax3000se','1.0.0',true),false);
- assert.equal(canConfirmInstallation(null,net,'iptime-ax3000se','1.0.0',true),false);
+ assert.equal(canConfirmInstallation(report,net,'iptime-a3004t','1.0.1',true),false);
+ assert.equal(canConfirmInstallation(report,{...net,pending:true},'iptime-a3004t','1.0.0',true),false);
+ assert.equal(canConfirmInstallation(report,null,'iptime-a3004t','1.0.0',true),false);
+ assert.equal(canConfirmInstallation(null,net,'iptime-a3004t','1.0.0',true),false);
+ // Supported models need the exact build and storage evidence, not only a manual confirmation.
+ for(const model of ['iptime-ax3000sm','iptime-ax3000q','iptime-ax3000se'])assert.equal(canConfirmInstallation({...report,expectedModel:model},net,model,'1.0.0',true),false);
 });
 test('post-ACK processing stays inside network operation and verifies before restoring on AX3000SM macOS',()=>{
  const m=read('src-tauri/src/main.rs'), b=read('src-tauri/src/boot.rs'), n=read('src-tauri/src/network.rs');

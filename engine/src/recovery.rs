@@ -11,14 +11,14 @@ pub struct Profile {
 }
 pub fn profile(code: &str) -> Option<Profile> {
     let documented_wrq = match code {
-        "iptime-ax3000se" | crate::devices::Q => true,
+        crate::devices::SE | crate::devices::Q => true,
         "iptime-ax3000sm" => false, // OEM wizard documented, raw WRQ still needs capture.
         _ => return None,
     };
     Some(Profile { local: Ipv4Addr::new(192,168,0,100), remote: Ipv4Addr::new(192,168,0,1), port:69, filename:"ipTIME_FIRM_WARE", documented_wrq })
 }
 /// Only explicitly supported profiles may transfer. Physical validation is a release
-/// requirement, not a separate build mode. Neither model is marked verified yet.
+/// requirement, not a separate build mode. No model is marked verified yet.
 pub fn transfer_allowed(code: &str) -> bool {
     profile(code).is_some()
 }
@@ -51,8 +51,7 @@ mod tests {
         assert_eq!(p.filename,"ipTIME_FIRM_WARE");
         assert!(transfer_allowed("iptime-ax3000se"));
         assert_eq!(profile(crate::devices::Q), Some(p));
-        assert!(crate::devices::find(crate::devices::Q).is_none());
-        assert!(crate::stock::prepare(crate::devices::Q,b"abc",true,".bin").is_err());
+        for code in [crate::devices::Q,crate::devices::SE] {assert!(crate::stock::prepare(code,b"abc",true,".bin").is_err());}
         let sm=profile("iptime-ax3000sm").unwrap();
         assert!(!sm.documented_wrq);
         assert!(p.documented_wrq);

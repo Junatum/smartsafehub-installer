@@ -2,7 +2,7 @@ export type Device = {code:string; model:string; profile:string; recoveryVerifie
 export type Adapter = {index:number; name:string; description:string; status:string; mac:string; guid:string};
 export const demoDevices: Device[] = [
   {code:'iptime-ax3000sm',model:'ipTIME AX3000SM',profile:'iptime_ax3000sm',recoveryVerified:false},
-  {code:'iptime-ax3000se',model:'ipTIME AX3000SE',profile:'iptime_ax3000se',recoveryVerified:false},
+  {code:'iptime-ax3000se',model:'ipTIME AX3000SE',profile:'iptime_ax3000se',recoveryVerified:false,transferSupported:true},
   {code:'iptime-ax3000q',model:'ipTIME AX3000Q',profile:'iptime_ax3000q',recoveryVerified:false,transferSupported:true}
 ];
 // Public selection is intentionally narrower than the native development catalog.
@@ -10,16 +10,21 @@ export const demoDevices: Device[] = [
 const PUBLIC_DEVICE_CODES: ReadonlySet<string> = new Set(['iptime-ax3000sm']);
 export function publicDevices(devices: readonly Device[]): Device[] {
   return devices.filter(d=>PUBLIC_DEVICE_CODES.has(d.code)||
-    (d.code===Q_MODEL&&d.profile==='iptime_ax3000q'&&d.transferSupported===true))
+    (isQ(d.code)&&d.profile===d.code.replaceAll('-','_')&&d.transferSupported===true))
     .sort((a,b)=>Number(b.code===Q_MODEL)-Number(a.code===Q_MODEL)); // Show AX3000Q first.
 }
 export const Q_MODEL = 'iptime-ax3000q';
+export const SE_MODEL = 'iptime-ax3000se';
+// Same board and storage layout, so both models follow the same steps.
+export function isQ(code:string|undefined):boolean {
+  return code===Q_MODEL || code===SE_MODEL;
+}
 // Fixed native category, issued before any PC network change or router command.
 export function oemAlreadyInstalled(error:unknown):boolean {
   return typeof error==='string'&&error.startsWith('[Q_OEM] ');
 }
 export function requiresIdentity(code:string):boolean {
-  return code==='iptime-ax3000sm' || code===Q_MODEL;
+  return code==='iptime-ax3000sm' || isQ(code);
 }
 export const demoAdapters: Adapter[] = [{index:1,name:'이더넷 (예시)',description:'USB Gigabit Ethernet · 가상 데이터',status:'Up',mac:'00-00-00-00-00-00',guid:'00000000-0000-0000-0000-000000000000'}];
 export const steps = ['공유기 선택','설치 준비','케이블 연결','공유기 준비','펌웨어 설치','마침'] as const;
@@ -161,26 +166,26 @@ export function stockFileExtension(name:string):string|null {
 }
 export function qExpanded(report:BootReport):boolean{
   const a=report.allocation;
-  return report.expectedModel===Q_MODEL && storageReady(report) && report.overlayMetadata==='matches' &&
+  return isQ(report.expectedModel) && storageReady(report) && report.overlayMetadata==='matches' &&
     !!a && a.overlay_lebs===767 && a.available_lebs===0 && Number.isInteger(a.overlay_total_kib) &&
     a.overlay_total_kib>=65536 && a.overlay_total_kib<=95108;
 }
 // Firmware expands storage on the first boot. If it did not, step two is required.
 export function qExpansionRequired(report:BootReport|null):boolean {
-  return report?.expectedModel===Q_MODEL && storageOptimizationAvailable(report);
+  return !!report && isQ(report.expectedModel) && storageOptimizationAvailable(report);
 }
 export function storageOptimizationAvailable(report:BootReport|null):boolean {
   const a=report?.allocation;
-  if(report?.expectedModel===Q_MODEL)return storageReady(report)&&report.overlayMetadata==='matches'&&
+  if(report&&isQ(report.expectedModel))return storageReady(report)&&report.overlayMetadata==='matches'&&
     a?.overlay_lebs===265&&a.available_lebs===502&&a.overlay_total_kib===28440;
   return !!report&&report.expectedModel==='iptime-ax3000sm'&&report.identity==='match'&&bootVerified(report)&&report.storage==='persistent'&&report.overlayMetadata==='matches'&&!!a&&Number.isInteger(a.overlay_lebs)&&a.overlay_lebs>0&&a.overlay_lebs<=880&&Number.isInteger(a.available_lebs)&&a.available_lebs>=64&&a.available_lebs<=880-a.overlay_lebs&&Number.isInteger(a.overlay_total_kib)&&a.overlay_total_kib>0&&a.overlay_total_kib<=a.overlay_lebs*124;
 }
 export function canPrepareSysupgrade(report:BootReport|null, net:NetworkStatus|null):boolean {
-  return !!report && (report.expectedModel==='iptime-ax3000sm'||(report.expectedModel===Q_MODEL&&storageOptimizationAvailable(report))) && report.networkRestored && net?.pending===false && bootVerified(report) && report.identity==='match' && (report.storage==='factory_pending'||storageOptimizationAvailable(report));
+  return !!report && (report.expectedModel==='iptime-ax3000sm'||(isQ(report.expectedModel)&&storageOptimizationAvailable(report))) && report.networkRestored && net?.pending===false && bootVerified(report) && report.identity==='match' && (report.storage==='factory_pending'||storageOptimizationAvailable(report));
 }
 // The verified pair shares an expiry. Factory bytes are consumed before stage two.
 export function qUpgradeReady(report:BootReport|null,net:NetworkStatus|null,build:string|null|undefined,expires:number,now:number):boolean {
-  return !!build && report?.expectedModel===Q_MODEL && report.expectedBuildId===build && report.actualBuildId===build &&
+  return !!build && !!report && isQ(report.expectedModel) && report.expectedBuildId===build && report.actualBuildId===build &&
     canPrepareSysupgrade(report,net) && Number.isSafeInteger(expires) && Number.isSafeInteger(now) && expires-now>=150;
 }
 export type LocalFactoryMetadata = {buildId:string; sha256:string; sysupgradeSha256:string};
@@ -188,7 +193,7 @@ export function canSelectLocalManifest(s:Wizard,a:ActionState,preparing:boolean)
   return requiresIdentity(s.device) && canSelectStock(s,a,preparing);
 }
 export function canSelectLocalFactory(s:Wizard,a:ActionState,preparing:boolean,m:LocalFactoryMetadata):boolean {
-  return s.device!==Q_MODEL && canSelectLocalManifest(s,a,preparing) &&
+  return !isQ(s.device) && canSelectLocalManifest(s,a,preparing) &&
     /^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{7,40}$/.test(m.buildId) && /^[a-fA-F0-9]{64}$/.test(m.sha256) && /^[a-fA-F0-9]{64}$/.test(m.sysupgradeSha256) && m.sha256.toLowerCase()!==m.sysupgradeSha256.toLowerCase();
 }
 export function canSelectStock(s:Wizard,a:ActionState,preparing:boolean):boolean {
@@ -198,5 +203,5 @@ export function stockFileAllowed(size:number):boolean {
   return Number.isSafeInteger(size)&&size>0&&size<=STOCK_MAX_BYTES;
 }
 export function canConfirmStock(report:BootReport|null,net:NetworkStatus|null,code:string,confirmed:boolean,reset=false,oemReservedPebs=0):boolean {
-  return !!report && report.observation==='stock_manual' && report.expectedModel===code && net?.pending===false && confirmed && (reset || ((code==='iptime-ax3000sm' || code===Q_MODEL) && oemReservedPebs===265));
+  return !!report && report.observation==='stock_manual' && report.expectedModel===code && net?.pending===false && confirmed && (reset || ((code==='iptime-ax3000sm' || isQ(code)) && oemReservedPebs===265));
 }

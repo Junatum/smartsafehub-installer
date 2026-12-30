@@ -23,6 +23,8 @@ test('a possibly started erase always keeps the no-retry warning',()=>{
   assert.ok(!plainError(raw).includes(ERASE_UNKNOWN));
  assert.match(plainError('Failsafe 상태 응답을 확인하지 못했습니다. 데이터를 삭제하지 않았습니다.'),/데이터는 삭제하지 않았습니다/);
  assert.match(plainError('[Q_UNKNOWN] x'),/다시 시도하지 말고/);
+ // An older package kept in storage also makes the router refuse, even with a password set.
+ assert.match(plainError('[Q_VERIFY] [RECOVERY_KEY_FORBIDDEN] x'),/비밀번호를 설정했다면.*업데이트한 뒤.*‘버튼으로 직접 준비’/);
 });
 test('PC restoration results stay visible',()=>{
  assert.match(plainError('Failsafe 점검 실패 기존 PC 네트워크 설정을 자동 복원했습니다.'),/원래대로 돌려놓았습니다/);

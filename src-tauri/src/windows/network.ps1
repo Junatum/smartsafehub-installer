@@ -132,7 +132,7 @@ function Check-Baseline($s,$model) {
     if (@($s.addresses | Where-Object { $_.origin -notin @('Dhcp','WellKnown') }).Count -ne 0) { throw 'BASELINE_ACTIVE_ADDRESS' }
     if (!(Dhcp-RoutesCompatible $s)) { throw 'BASELINE_ACTIVE_ROUTE' }
     $same = @($s.addresses | Where-Object ip -eq $ip)
-    if ($same.Count -and !($model -eq 'iptime-ax3000q' -and $ip -eq '192.168.1.100' -and
+    if ($same.Count -and !($model -in @('iptime-ax3000q','iptime-ax3000se') -and $ip -eq '192.168.1.100' -and
         $same.Count -eq 1 -and $same[0].origin -eq 'Dhcp' -and $same[0].state -eq 'Preferred' -and
         !$same[0].skip -and $same[0].prefix -eq 24)) { throw 'ADDRESS_IN_USE' }
 }
@@ -198,7 +198,7 @@ function Read-Journal {
     # Legacy 0.1.1–0.1.4 journals used 192.168.1.2. Never accept an arbitrary address.
     if ($j.prefix -ne $prefix -or $j.ip -notin @('192.168.1.2','192.168.0.100','192.168.1.100')) { throw 'BAD_JOURNAL' }
     if ($j.ip -eq '192.168.0.100' -and $j.model -notin @('iptime-ax3000sm','iptime-ax3000se','iptime-ax3000q')) { throw 'BAD_JOURNAL' }
-    if ($j.ip -eq '192.168.1.100' -and $j.model -notin @('iptime-ax3000sm','iptime-ax3000q')) { throw 'BAD_JOURNAL' }
+    if ($j.ip -eq '192.168.1.100' -and $j.model -notin @('iptime-ax3000sm','iptime-ax3000se','iptime-ax3000q')) { throw 'BAD_JOURNAL' }
     $script:ip = [string]$j.ip
     if ($j.schema -eq 1) { Check-Baseline $j.original $j.model }
     elseif ($j.schema -eq 2 -and $j.mode -eq 'static-alias') { Check-StaticBaseline $j.original }
@@ -268,7 +268,7 @@ function Apply {
     # The controller requires .100. Only the selected NIC's own preferred
     # DHCP lease may transition to the same temporary ActiveStore address.
     if ($owners.Count -or @($s.addresses | Where-Object ip -eq $ip).Count) {
-        $ownLease = !$static -and $ip -eq '192.168.1.100' -and $env:SSHUB_MODEL -eq 'iptime-ax3000q' -and
+        $ownLease = !$static -and $ip -eq '192.168.1.100' -and $env:SSHUB_MODEL -in @('iptime-ax3000q','iptime-ax3000se') -and
             $owners.Count -eq 1 -and $owners[0].InterfaceIndex -eq $i -and
             (Network-Enum $owners[0].PrefixOrigin 'origin') -eq 'Dhcp' -and
             (Network-Enum $owners[0].AddressState 'state') -eq 'Preferred' -and
@@ -422,28 +422,28 @@ try {
         'probe' { $peerMac = Probe }
         'boot' { $peerMac = Boot-Candidate }
         'q_check' {
-            if ($env:SSHUB_MODEL -ne 'iptime-ax3000q') { throw 'BAD_MODEL' }
+            if ($env:SSHUB_MODEL -notin @('iptime-ax3000q','iptime-ax3000se')) { throw 'BAD_MODEL' }
             $peerMac = Boot-Candidate
             if (!$peerMac) { throw $script:bootIssue }
         }
-        'stock_boot' { if ($env:SSHUB_MODEL -notin @('iptime-ax3000sm','iptime-ax3000q')) { throw 'BAD_MODEL' }; $peerMac = Boot-Candidate $true }
+        'stock_boot' { if ($env:SSHUB_MODEL -notin @('iptime-ax3000sm','iptime-ax3000se','iptime-ax3000q')) { throw 'BAD_MODEL' }; $peerMac = Boot-Candidate $true }
         'stock_handoff' {
-            if ($env:SSHUB_MODEL -notin @('iptime-ax3000sm','iptime-ax3000q')) { throw 'BAD_MODEL' }
+            if ($env:SSHUB_MODEL -notin @('iptime-ax3000sm','iptime-ax3000se','iptime-ax3000q')) { throw 'BAD_MODEL' }
             # Keep only the exact existing recovery transaction. No network write,
             # no peer requirement while the new firmware is starting.
             Pending-Adapter | Out-Null
         }
         'stock_pending' {
-            if ($env:SSHUB_MODEL -notin @('iptime-ax3000sm','iptime-ax3000q')) { throw 'BAD_MODEL' }
+            if ($env:SSHUB_MODEL -notin @('iptime-ax3000sm','iptime-ax3000se','iptime-ax3000q')) { throw 'BAD_MODEL' }
             $peerMac = Probe
             if ($peerMac) { $bootSource = $ip }
         }
         'failsafe_apply' {
-            if ($env:SSHUB_MODEL -notin @('iptime-ax3000sm','iptime-ax3000q')) { throw 'BAD_MODEL' }
+            if ($env:SSHUB_MODEL -notin @('iptime-ax3000sm','iptime-ax3000se','iptime-ax3000q')) { throw 'BAD_MODEL' }
             $ip = '192.168.1.100'; $peerIp = '192.168.1.1'; Apply
         }
         { $_ -in @('failsafe_probe','failsafe_verify') } {
-            if ($env:SSHUB_MODEL -notin @('iptime-ax3000sm','iptime-ax3000q')) { throw 'BAD_MODEL' }
+            if ($env:SSHUB_MODEL -notin @('iptime-ax3000sm','iptime-ax3000se','iptime-ax3000q')) { throw 'BAD_MODEL' }
             $ip = '192.168.1.100'; $peerIp = '192.168.1.1'; $peerMac = Probe
             if ($peerMac) { $bootSource = $ip }
         }

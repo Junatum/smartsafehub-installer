@@ -1,4 +1,4 @@
-//! AX3000Q (`ax3000q_v1`) build identity shared by installation and recovery.
+//! AX3000Q and AX3000SE (`ax3000q_v1`) build identity shared by installation and recovery.
 //! Installation trusts the exact Stable pair resolved over the fixed Hub HTTPS
 //! endpoint, like the AX3000SM. Recovery trusts the inspected ROM contract. No
 //! build list is embedded, so a new firmware release needs no new Installer.

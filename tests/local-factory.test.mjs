@@ -42,7 +42,8 @@ test('local Factory picker does not invoke the Hub or OEM flow, and native sourc
 
 test('manifest selection requires an explicit native AX3000SM test session',()=>{
  assert.equal(canSelectLocalManifest(s,action,false),true);
- for(const patch of [{device:'iptime-ax3000se'},{step:0},{consent:false}])assert.equal(canSelectLocalManifest({...s,...patch},action,false),false);
+ assert.equal(canSelectLocalManifest({...s,device:'iptime-ax3000se'},action,false),true);
+ for(const patch of [{device:'iptime-a3004t'},{step:0},{consent:false}])assert.equal(canSelectLocalManifest({...s,...patch},action,false),false);
  for(const patch of [{native:false},{demo:true},{busy:true},{firmwareBusy:true},{networkBlocked:true}])assert.equal(canSelectLocalManifest(s,{...action,...patch},false),false);
  assert.equal(canSelectLocalManifest(s,action,true),false);
 });

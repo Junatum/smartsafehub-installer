@@ -1,4 +1,4 @@
-//! AX3000SM and AX3000Q engineering workflow. Fixed OpenWrt failsafe SSH operation only.
+//! AX3000SM, AX3000Q and AX3000SE engineering workflow. Fixed OpenWrt failsafe SSH operation only.
 //! Physical isolation is required: the ephemeral failsafe host key is not a vendor identity.
 use std::{io::{Read, Write}, net::Ipv4Addr, process::Stdio, time::{Duration, Instant}};
 use serde::Serialize;
@@ -64,6 +64,7 @@ fn run_ssh(source: Ipv4Addr, minimum: Option<u32>) -> Result<Vec<u8>,String> {
 
 pub struct QSession {
     dir:crate::ssh_client::Workspace,
+    model:&'static str,
     peer:String,
     build:String,
     boot:String,
@@ -73,42 +74,50 @@ const Q_CHECK:&str=include_str!("recovery/q-check.sh");
 const Q_WRITE:&str=include_str!("recovery/q-prepare.sh");
 enum QStep<'a> { Inspect, Automatic(&'a str), Recheck, Apply(&'a str) }
 
+// Only a fixed name from the native catalog reaches the inspection script.
+fn q_model(code:&str)->Result<&'static str,String>{
+    installer_engine::devices::q_device(code).and_then(|d|d.code.strip_prefix("iptime-")).ok_or_else(unknown)
+}
+
 impl QSession {
-    pub fn inspect(s:&crate::network::FailsafeSession,expected:&str,build:&str)->Result<Self,String>{
+    pub fn inspect(s:&crate::network::FailsafeSession,model:&str,expected:&str,build:&str)->Result<Self,String>{
+        let model=q_model(model)?;
         let dir=crate::ssh_client::Workspace::new()?;
-        let out=run_fixed(&dir,s.source,None,Some(QStep::Inspect),build).map_err(|_|"AX3000Q Failsafe 인증에 실패했습니다. WPS 진입, LAN1 및 저장공간 구성을 확인하세요.")?;
+        let out=run_fixed(&dir,s.source,None,Some((model,QStep::Inspect)),build).map_err(|_|"Failsafe 인증에 실패했습니다. WPS 진입, LAN1 및 저장공간 구성을 확인하세요.")?;
         let boot=std::str::from_utf8(&out).ok().and_then(|v|v.strip_suffix('\n')).filter(|v|valid_mac(v))
-            .ok_or("AX3000Q 부트로더 주소 확인 실패")?.to_owned();
+            .ok_or("부트로더 주소 확인 실패")?.to_owned();
         if expected!=boot{return Err("점검한 공유기와 다른 기기입니다.".into());}
         s.verify()?;
-        Ok(Self{dir,peer:s.peer_mac.clone(),boot,build:build.into()})
+        Ok(Self{dir,model,peer:s.peer_mac.clone(),boot,build:build.into()})
     }
-    pub fn auto_check(s:&crate::network::FailsafeSession,expected:&str,id:&str,build:&str)->Result<Self,String>{
+    pub fn auto_check(s:&crate::network::FailsafeSession,model:&str,expected:&str,id:&str,build:&str)->Result<Self,String>{
+        let model=q_model(model)?;
         let dir=crate::ssh_client::Workspace::new()?;
-        let out=run_fixed(&dir,s.source,None,Some(QStep::Automatic(id)),build)?;
+        let out=run_fixed(&dir,s.source,None,Some((model,QStep::Automatic(id))),build)?;
         if out!=format!("{expected}\n").as_bytes(){return Err(unknown());}
         s.verify()?;
-        Ok(Self{dir,peer:s.peer_mac.clone(),build:build.into(),boot:expected.into()})
+        Ok(Self{dir,model,peer:s.peer_mac.clone(),build:build.into(),boot:expected.into()})
     }
     pub fn recheck(&self,s:&crate::network::FailsafeSession)->Result<(),String>{
         if !self.peer.eq_ignore_ascii_case(&s.peer_mac){return Err("Failsafe 연결 대상 변경".into());}
         s.verify()?;
-        let out=run_fixed(&self.dir,s.source,None,Some(QStep::Recheck),&self.build)?;
+        let out=run_fixed(&self.dir,s.source,None,Some((self.model,QStep::Recheck)),&self.build)?;
         if out!=format!("{}\n",self.boot).as_bytes(){return Err("Failsafe 재검증 실패".into());}
         s.verify()
     }
     pub fn apply(self,s:&crate::network::FailsafeSession,size:usize)->Result<Prepared,String>{
-        let out=run_fixed(&self.dir,s.source,Some(required_pebs(size)),Some(QStep::Apply(&self.boot)),&self.build)?;
+        let out=run_fixed(&self.dir,s.source,Some(required_pebs(size)),Some((self.model,QStep::Apply(&self.boot))),&self.build)?;
         let p=parse_oem_prepared(&out,required_pebs(size))?;
         if p.available_pebs!=502 || p.released_pebs!=767 || p.boot_mac!=self.boot{return Err(unknown());}
         Ok(p)
     }
 }
 
-fn run_fixed(dir:&crate::ssh_client::Workspace,source:Ipv4Addr,minimum:Option<u32>,q:Option<QStep<'_>>,build:&str)->Result<Vec<u8>,String>{
+fn run_fixed(dir:&crate::ssh_client::Workspace,source:Ipv4Addr,minimum:Option<u32>,q:Option<(&'static str,QStep<'_>)>,build:&str)->Result<Vec<u8>,String>{
     // The build is written into the inspection script, so only its exact form is allowed.
     if q.is_some() && !installer_engine::ax3000q::valid_build(build) {return Err(unknown());}
     let build=build.to_owned();
+    let (model,q)=q.map_or(("",None),|(model,step)|(model,Some(step)));
     let octets=source.octets();
     if octets[..3] != [192,168,1] || !(2..=254).contains(&octets[3]) { return Err("Failsafe용 PC 주소를 확인하세요.".into()); }
     let strict=if matches!(&q,Some(QStep::Apply(_)|QStep::Recheck)){"StrictHostKeyChecking=yes"}else{"StrictHostKeyChecking=accept-new"};
@@ -151,6 +160,7 @@ fn run_fixed(dir:&crate::ssh_client::Workspace,source:Ipv4Addr,minimum:Option<u3
     let writer=std::thread::spawn(move || {
         if script==Q_CHECK {
             writeln!(input,"expected_build={build}")?;
+            writeln!(input,"q_model={model}")?;
         }
         input.write_all(script.replace("\r\n","\n").as_bytes())?;
         if write_q { input.write_all(Q_WRITE.replace("\r\n","\n").as_bytes())?; }
@@ -189,6 +199,11 @@ fn run_fixed(dir:&crate::ssh_client::Workspace,source:Ipv4Addr,minimum:Option<u3
 
 #[cfg(test)] mod tests {
     use super::*;
+    #[test] fn inspection_script_gets_only_a_catalog_model() {
+        assert_eq!(q_model("iptime-ax3000q").unwrap(),"ax3000q");
+        assert_eq!(q_model("iptime-ax3000se").unwrap(),"ax3000se");
+        for bad in ["iptime-ax3000sm","ax3000q","iptime-ax3000q;reboot",""] {assert!(q_model(bad).is_err());}
+    }
     #[test] fn oem_receipt_requires_exact_reserve_and_net_capacity() {
         let valid=b"PREPARED available_pebs=439 released_pebs=704 oem_reserved_pebs=265 boot_mac=B0-38-6C-02-35-48\n";
         assert_eq!(parse_oem_prepared(valid,177).unwrap().oem_reserved_pebs,265);

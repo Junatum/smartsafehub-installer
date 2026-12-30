@@ -179,14 +179,14 @@ fn failsafe_target(req:&Request, op:&str)->Result<(std::net::Ipv4Addr,String),St
     let mut s=backend(op,Some(req))?;
     // The fresh probe already invalidated the cache. Never repeat its privileged
     // operation. Wait only for a missing neighbor in the same active journal.
-    if cfg!(target_os="macos") && req.model==installer_engine::devices::Q && op=="failsafe_probe" {
+    if cfg!(target_os="macos") && installer_engine::devices::is_q(&req.model) && op=="failsafe_probe" {
         for _ in 0..2 {
             if !s.pending || !s.supported || !s.elevated || s.peer_mac.is_some() || s.boot_source.is_some(){break;}
             std::thread::sleep(std::time::Duration::from_millis(500));
             s=backend("failsafe_verify",Some(req))?;
         }
     }
-    if cfg!(windows) && req.model==installer_engine::devices::Q && s.pending && s.supported && s.elevated && s.peer_mac.is_none() && s.boot_source.is_none() {
+    if cfg!(windows) && installer_engine::devices::is_q(&req.model) && s.pending && s.supported && s.elevated && s.peer_mac.is_none() && s.boot_source.is_none() {
         return Err("[win_network_boot_arp] LAN1에서 192.168.1.1의 응답을 확인하지 못했습니다. 공유기와 케이블 연결을 확인하세요.".into());
     }
     if !s.pending || !s.supported || !s.elevated || s.boot_source.as_deref()!=Some("192.168.1.100") {
@@ -447,14 +447,14 @@ fn stock_page(req:&Request)->Result<bool,String>{
     let seen=installer_engine::boot::probe_stock_page(first.0);
     Ok(seen && stock_route(req)?==Some(first))
 }
-// Read-only observation before the AX3000Q restore check. No journal, address or
+// Read-only observation before the AX3000Q/SE restore check. No journal, address or
 // firewall change; any uncertainty is false so the normal check still decides.
 pub fn q_oem_present(req:&Request)->Result<bool,String>{
     let _guard=OPERATION.try_lock().map_err(|_|"다른 네트워크 작업이 진행 중입니다.")?;
     if CLOSING.load(Ordering::SeqCst){return Err("프로그램 종료 중입니다.".into());}
     if !req.valid()||!crate::supports_q(&req.model)||backend("status",None)?.pending{return Ok(false);}
     let Ok(Some(first))=stock_route(req) else{return Ok(false);};
-    Ok(installer_engine::boot::probe_oem_q(first.0) && stock_route(req).is_ok_and(|again|again==Some(first)))
+    Ok(installer_engine::boot::probe_oem_q(first.0,&req.model) && stock_route(req).is_ok_and(|again|again==Some(first)))
 }
 pub fn check_stock_browser_target(req:&Request)->Result<bool,String>{
     let _guard=OPERATION.try_lock().map_err(|_|"다른 네트워크 작업이 진행 중입니다.")?;
@@ -673,11 +673,11 @@ mod tests {
     #[test] fn reject_invalid_requests() {
         let mut r = Request { model:"iptime-ax3000sm".into(), index:4, guid:"11111111-2222-3333-4444-555555555555".into(), mac:"00-11-22-33-44-55".into() };
         assert!(r.valid()); r.index=0; assert!(!r.valid()); r.index=4;
-        r.model="iptime-a3004t".into(); assert!(!r.valid()); r.model="iptime-ax3000se".into();
+        r.model="iptime-a3004t".into(); assert!(!r.valid()); r.model="iptime-ax3000sm".into();
         r.guid="; whoami".into(); assert!(!r.valid());
     }
     #[test] fn orphaned_session_cannot_probe() {
-        let r = Request { model:"iptime-ax3000se".into(), index:4, guid:"11111111-2222-3333-4444-555555555555".into(), mac:"00-11-22-33-44-55".into() };
+        let r = Request { model:"iptime-ax3000sm".into(), index:4, guid:"11111111-2222-3333-4444-555555555555".into(), mac:"00-11-22-33-44-55".into() };
         assert!(check_session(&r).is_err());
         assert!(with_recovery(&r,"02-22-33-44-55-66",|_| -> Result<(),String> { panic!("must not run") }, || panic!("must not restore another session")).is_err());
     }

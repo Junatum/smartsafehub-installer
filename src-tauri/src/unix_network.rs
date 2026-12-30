@@ -381,7 +381,7 @@ fn switch_dhcp(j:&Journal,restore:bool)->Result<(),String>{
     } else {
         if !plain_dhcp(&info){return Err(err("기존 DHCP 설정이 변경되었습니다."));}
         privileged("/usr/sbin/networksetup",&["-setmanual",&service.name,&manual_ip(j.local()).to_string(),"255.255.255.0","0.0.0.0"])?;
-        if j.failsafe && j.request.model==installer_engine::devices::Q {
+        if j.failsafe && installer_engine::devices::is_q(&j.request.model) {
             wait_for_mac_state(||{
                 let info=validate_mac_service(j,service)?;
                 if temporary_manual(&info,j.local()){return Ok(true);}
@@ -710,7 +710,7 @@ pub fn backend(op:&str,req:Option<&Request>)->Result<Status,String>{
             let failsafe=op=="failsafe_apply";
             if failsafe && !crate::stock_model(&r.model){return Err(err("지원하지 않는 복원 모델"));}
             #[cfg(target_os="macos")]
-            if r.model==installer_engine::devices::Q && !plain_dhcp(&mac_service_info(&n.name)?.1) {
+            if installer_engine::devices::is_q(&r.model) && !plain_dhcp(&mac_service_info(&n.name)?.1) {
                 return Err(err("[Q_DHCP] Mac 시스템 설정 → 네트워크 → USB LAN → 세부사항 → TCP/IP에서 DHCP 사용을 선택하고 추가 IP와 DHCP 클라이언트 ID를 지우세요."));
             }
             let (local,remote)=if failsafe {(FAILSAFE_LOCAL,BOOT)} else {(LOCAL,REMOTE)};
@@ -740,7 +740,7 @@ pub fn backend(op:&str,req:Option<&Request>)->Result<Status,String>{
             })();
             let changed=start.and_then(|_|alias(&n.name,true,local)).and_then(|_|{
                 #[cfg(target_os="macos")]
-                if failsafe && r.model==installer_engine::devices::Q {return check_q_route(&j);}
+                if failsafe && installer_engine::devices::is_q(&r.model) {return check_q_route(&j);}
                 let all=nics()?;let n=selected(&all,r)?;if !local_alias_for(n,local)?||all.iter().filter(|x|x.name!=n.name).any(|x|x.addresses.iter().any(|a|overlaps(a,local)))||!route_ok(n,local,remote)?{return Err(err("임시 IP 또는 경로 검증 실패"));}Ok(())});
             if let Err(e)=changed{if restore().is_err(){return Err(format!("{e} 복구 기록을 유지했습니다. 기존 설정 복원을 실행하세요."));}return Err(e);}s.pending=true;
         },
@@ -829,7 +829,7 @@ mod tests {
         let guid=identity(nic.index,&nic.mac);
         let all=[nic];
         let request=|index:u32,guid:&str,mac:&str| -> Request {
-            serde_json::from_value(serde_json::json!({"model":"iptime-ax3000se","index":index,"guid":guid,"mac":mac})).unwrap()
+            serde_json::from_value(serde_json::json!({"model":"iptime-ax3000sm","index":index,"guid":guid,"mac":mac})).unwrap()
         };
         let valid=request(5,&guid.to_ascii_uppercase(),"02-ab-22-33-44-55");
         assert!(valid.valid());

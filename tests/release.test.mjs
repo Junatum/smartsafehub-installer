@@ -45,7 +45,7 @@ test('candidate includes only approved platforms and both supported routers with
  const m=JSON.parse(await readFile(path,'utf8'));
  assert.equal(m.channel,'stable');assert.equal(m.schema,1);assert.equal(m.version,version);assert.equal(m.enabled,true);
  assert.equal(m.source_url,`https://github.com/Junatum/smartsafehub-installer/tree/${sourceCommit}`);
- assert.deepEqual(m.artifacts,[{os:'windows',arch:'x86_64',filename,requirements:'Windows 10/11 (x64), WebView2',size:data.length,sha256:createHash('sha256').update(data).digest('hex'),supported_devices:['iptime-ax3000sm','iptime-ax3000q']}]);
+ assert.deepEqual(m.artifacts,[{os:'windows',arch:'x86_64',filename,requirements:'Windows 10/11 (x64), WebView2',size:data.length,sha256:createHash('sha256').update(data).digest('hex'),supported_devices:['iptime-ax3000sm','iptime-ax3000q','iptime-ax3000se']}]);
  await assert.rejects(readFile(join(root,'latest.json')),{code:'ENOENT'});
  await assert.rejects(createManifest(options),{code:'EEXIST'});
 });
@@ -56,7 +56,7 @@ test('multiple approved platforms and public source repository override',async t
  await writeFile(join(directory,'smartsafehub-installer-macos-arm64.dmg'),'mac');
  const m=JSON.parse(await readFile(await createManifest({...options,approved:['windows-x64','macos-arm64'],sourceRepository:'Owner/public-installer'}),'utf8'));
  assert.equal(m.source_url,`https://github.com/Owner/public-installer/tree/${sourceCommit}`);
- assert.deepEqual(m.artifacts.map(x=>[x.os,x.arch,x.supported_devices]),[['windows','x86_64',['iptime-ax3000sm','iptime-ax3000q']],['macos','aarch64',['iptime-ax3000sm','iptime-ax3000q']]]);
+ assert.deepEqual(m.artifacts.map(x=>[x.os,x.arch,x.supported_devices]),[['windows','x86_64',['iptime-ax3000sm','iptime-ax3000q','iptime-ax3000se']],['macos','aarch64',['iptime-ax3000sm','iptime-ax3000q','iptime-ax3000se']]]);
 });
 
 test('legacy Q flags must cover the same platforms as the joint approval',async t=>{
@@ -67,7 +67,7 @@ test('legacy Q flags must cover the same platforms as the joint approval',async 
  for(const approvedQ of [[],['windows-x64'],['macos-arm64'],['windows-x64','windows-x64'],'windows-x64'])
   await assert.rejects(createManifest({...options,approved,approvedQ}),/match all approved/);
  const m=JSON.parse(await readFile(await createManifest({...options,approved,approvedQ:approved.slice().reverse()}),'utf8'));
- assert.deepEqual(m.artifacts.map(x=>x.supported_devices),[['iptime-ax3000sm','iptime-ax3000q'],['iptime-ax3000sm','iptime-ax3000q']]);
+ assert.deepEqual(m.artifacts.map(x=>x.supported_devices),[['iptime-ax3000sm','iptime-ax3000q','iptime-ax3000se'],['iptime-ax3000sm','iptime-ax3000q','iptime-ax3000se']]);
 });
 
 test('reject missing approval, invalid commit, repository, platform and missing/empty file',async t=>{

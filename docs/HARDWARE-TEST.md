@@ -90,3 +90,14 @@ The maintainer ran these tests on physical routers. Results come from the export
 - The router was found on the first RESET, the TFTP transfer completed and PC networking was restored in all nine tasks.
 - AX3000Q installations finished without step 2, and both restorations started from the expanded 767-LEB volume. For AX3000SM, the maintainer reported no problems; the diagnostics do not record its expanded capacity, and the `READY` log was not collected for these runs.
 - Not covered: Linux, AX3000SE and installation of the published Stable firmware.
+
+## Recorded results: Installer 1.2.0 with LuCI 1.1.1-r4 Beta firmware
+
+| Date | OS | Model | Tasks completed |
+| --- | --- | --- | --- |
+| 2026-12-30 | macOS | AX3000SE | Installation, OEM restoration, installation again, then OEM restoration again |
+| 2026-12-30 | Windows | AX3000SE | Installation, then OEM restoration |
+
+- Firmware build: `20261230T022027Z-252b729f6060`. The installed build matched the selected build after every installation.
+- The router was found on the first RESET, the TFTP transfer completed and PC networking was restored in all six tasks. See [AX3000SE](AX3000Q.md#ax3000se) for storage and Failsafe details.
+- Not covered: AX3000SM and AX3000Q with this version, Linux and installation of the published Stable firmware. The maintainer skipped AX3000SM and AX3000Q because their installation and restoration conditions did not change, apart from the additional ROM identity CGI accepted for AX3000Q.

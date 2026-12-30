@@ -1,4 +1,4 @@
-# Only in the AX3000Q read-only squashfs environment. No mounted data allowed.
+# Only in the AX3000Q or AX3000SE read-only squashfs environment. No mounted data allowed.
 q_mounts() {
     for table in /proc/self/mountinfo /proc/1/mountinfo; do
         awk -v data="$1" '
@@ -48,17 +48,28 @@ q_expanded() {
     return 1
 }
 q_identity() {
+    # The Installer sends the selected model. Both share the layout checked above.
+    case "${q_model:-}" in
+        ax3000q) product=ax3000q ;;
+        ax3000se) product=ax3kse ;;
+        *) return 1 ;;
+    esac
     [ "$(id -u)" = 0 ] && [ -f /tmp/failsafe ] &&
-    [ "$(cat /tmp/sysinfo/board_name)" = iptime,ax3000q ] &&
-    tr '\000' '\n' </proc/device-tree/compatible | grep -Fxq iptime,ax3000q || return 1
+    [ "$(cat /tmp/sysinfo/board_name)" = "iptime,$q_model" ] &&
+    tr '\000' '\n' </proc/device-tree/compatible | grep -Fxq "iptime,$q_model" || return 1
     meta=/usr/share/smartsafehub/firmware.json
-    [ "$(jsonfilter -i "$meta" -e '@.device_code')" = iptime-ax3000q ] &&
+    [ "$(jsonfilter -i "$meta" -e '@.device_code')" = "iptime-$q_model" ] &&
     [ "$(jsonfilter -i "$meta" -e '@.region')" = KR ] || return 1
     build="$(jsonfilter -i "$meta" -e '@.build_id')" || return 1
     # The build reported over LAN1 must be the one running in this Failsafe ROM.
     [ -n "${expected_build:-}" ] && [ "$build" = "$expected_build" ] || return 1
     hash="$(sha256sum /www/cgi-bin/smartsafehub-install-status)" || return 1
-    [ "${hash%% *}" = a24581ef3f1371682dc4a5001f0be308642067f30271ded69d8181efefd9c934 ]
+    case "$q_model:${hash%% *}" in
+        # Until LuCI 1.1.1-r2, before AX3000SE support.
+        ax3000q:a24581ef3f1371682dc4a5001f0be308642067f30271ded69d8181efefd9c934) ;;
+        ax3000q:0c89adcaa6fcb5a8e1b278283b9a2b93e9b10bac935533ef9d4a54741498377b|ax3000se:0c89adcaa6fcb5a8e1b278283b9a2b93e9b10bac935533ef9d4a54741498377b) ;;
+        *) return 1 ;;
+    esac
 }
 q_env() (
     [ "$(cat /sys/class/mtd/mtd1/name)" = u-boot-env ] &&
@@ -69,7 +80,7 @@ q_env() (
     trap 'rm -f "$dir/config" "$dir/errors"; rmdir "$dir"' EXIT
     printf '/dev/mtd1 0x0 0x20000 0x20000 1\n' > "$dir/config" || exit 1
     values="$(/usr/sbin/fw_printenv -c "$dir/config" product_id ethaddr 2>"$dir/errors")" || exit 1
-    [ ! -s "$dir/errors" ] && [ "$(printf '%s\n' "$values" | sed -n 's/^product_id=//p')" = ax3000q ] || exit 1
+    [ ! -s "$dir/errors" ] && [ "$(printf '%s\n' "$values" | sed -n 's/^product_id=//p')" = "$product" ] || exit 1
     mac="$(printf '%s\n' "$values" | sed -n 's/^ethaddr=//p' | tr 'a-f:' 'A-F-')"
     [ "${#mac}" = 17 ] && [ "$mac" != 00-00-00-00-00-00 ] &&
     printf '%s\n' "$mac" | grep -Eq '^[0-9A-F][02468ACE](-[0-9A-F]{2}){5}$' || exit 1

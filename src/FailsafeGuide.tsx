@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { Problem } from './Problem.tsx';
 
 type Hint = 'idle'|'waiting'|'press'|'received'|'manual';
-export function FailsafeGuide({q=false,busy,blocked,verified,error,verify,reset,audio}:{q?:boolean;busy:boolean;blocked:boolean;verified:boolean;error:string;verify:(isolated:boolean)=>void;reset:()=>void;audio:{current:AudioContext|null}}){
+export function FailsafeGuide({q=false,model='AX3000SM',busy,blocked,verified,error,verify,reset,audio}:{q?:boolean;model?:string;busy:boolean;blocked:boolean;verified:boolean;error:string;verify:(isolated:boolean)=>void;reset:()=>void;audio:{current:AudioContext|null}}){
  const [isolated,setIsolated]=useState(false),[hint,setHint]=useState<Hint>('idle'),[listening,setListening]=useState(false);
  const generation=useRef(0);
  const [auto,setAuto]=useState(false);
@@ -37,7 +37,7 @@ export function FailsafeGuide({q=false,busy,blocked,verified,error,verify,reset,
   <strong>버튼으로 직접 준비</strong>
   {!verified&&<>
    <p class="muted">자동으로 되지 않을 때 사용하세요. 지금은 WPS 버튼만 누르고, RESET은 다음 단계에서 사용합니다.</p>
-   <label class="check"><input type="checkbox" checked={isolated} disabled={busy||blocked} onChange={e=>{generation.current++;setHint('idle');reset();setAuto(false);setIsolated(e.currentTarget.checked);}}/>Wi-Fi와 VPN을 끄고 다른 케이블을 모두 뺀 뒤, PC와 {q?'AX3000Q':'AX3000SM'}의 LAN1만 연결했습니다.</label>
+   <label class="check"><input type="checkbox" checked={isolated} disabled={busy||blocked} onChange={e=>{generation.current++;setHint('idle');reset();setAuto(false);setIsolated(e.currentTarget.checked);}}/>Wi-Fi와 VPN을 끄고 다른 케이블을 모두 뺀 뒤, PC와 {model}의 LAN1만 연결했습니다.</label>
    <div class="failsafe-instructions">
     <div><b>1</b><span>전원 케이블만 빼세요. LAN1은 그대로 두세요.</span></div>
     <div><b>2</b><span>‘안내 시작’을 누른 뒤, 공유기 버튼은 누르지 말고 전원을 연결하세요.</span></div>
@@ -51,7 +51,7 @@ export function FailsafeGuide({q=false,busy,blocked,verified,error,verify,reset,
    <button class={hint==='idle'?'subtle':'primary'} disabled={!isolated||busy||blocked} onClick={()=>{generation.current++;setHint('manual');verify(isolated);}}>{busy?'확인 중…':'준비됐는지 확인 (삭제 없음)'}</button></div>
    <Problem text={error} note="기존 데이터는 그대로입니다."/>
   </>}
-  {verified&&<><p class="failsafe-success" role="status">✓ {q?'AX3000Q':'AX3000SM'} 준비 완료</p><p>전원과 LAN1 연결을 유지하세요. 아직 데이터는 삭제하지 않았습니다.</p><button class="subtle" disabled={busy||blocked} onClick={()=>{manual();}}>안내 다시 보기</button></>}
+  {verified&&<><p class="failsafe-success" role="status">✓ {model} 준비 완료</p><p>전원과 LAN1 연결을 유지하세요. 아직 데이터는 삭제하지 않았습니다.</p><button class="subtle" disabled={busy||blocked} onClick={()=>{manual();}}>안내 다시 보기</button></>}
   {!verified&&<details class="muted"><summary>연결이 되지 않을 때</summary><p>LAN1만 연결되어 있는지 확인하세요. 공유기가 평소처럼 켜졌다면 전원을 빼고 처음부터 다시 하세요. CPU LED가 먼저 빠르게 깜빡이면 안내를 기다리지 말고 바로 WPS를 누르세요. RESET은 누르지 마세요. PC 설정은 확인할 때만 잠시 바꾸고 되돌립니다.</p></details>}
  </section>;
 }

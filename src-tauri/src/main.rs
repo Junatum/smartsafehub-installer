@@ -27,8 +27,8 @@ struct DeviceDto {
 }
 #[tauri::command]
 fn list_devices() -> Vec<DeviceDto> {
-    use installer_engine::devices::{DEVICES, Q_DEVICE};
-    DEVICES.iter().chain(std::iter::once(&Q_DEVICE).filter(|d| supports_q(d.code)))
+    use installer_engine::devices::{DEVICES, Q_DEVICES};
+    DEVICES.iter().chain(Q_DEVICES.iter().filter(|d| supports_q(d.code)))
         .map(|d| DeviceDto {
             transfer_supported: transfer_enabled(d.code),
             code:d.code, model:d.model, profile:d.profile, recovery_verified:d.recovery_verified,
@@ -190,7 +190,7 @@ async fn stock_prepare_recovery(window:tauri::WebviewWindow, request: network::R
         return tauri::async_runtime::spawn_blocking(move || network::with_failsafe(&request,|s|{
             firmware::reclaim_q(&request,s,||window.dialog()
                 .message("공유기의 기존 설정과 앱을 모두 삭제합니다. 삭제한 뒤에는 되돌릴 수 없으니 필요한 설정은 먼저 백업해 주세요. 중간에 전원이나 케이블이 빠지면 공유기가 켜지지 않을 수 있습니다. 끝날 때까지 그대로 두세요. 삭제할까요?")
-                .title("AX3000Q · 되돌릴 수 없는 삭제")
+                .title(format!("{} · 되돌릴 수 없는 삭제",q_name(&request.model)))
                 .kind(MessageDialogKind::Warning).buttons(MessageDialogButtons::OkCancelCustom("데이터 영구 삭제".into(),"취소".into()))
                 .parent(&window).blocking_show())
         })).await.map_err(|_|"삭제 결과 불명. 전원 유지, 재시도 금지".to_string())?;
@@ -204,7 +204,7 @@ fn stock_model(code:&str)->bool { code==oem_recovery::MODEL || supports_q(code) 
 
 #[tauri::command]
 async fn stock_prepare_q(request:network::Request,confirmed:bool,temporary:bool)->Result<Option<oem_recovery::Prepared>,String>{
-    if !confirmed || !supports_q(&request.model) || !request.valid(){return Err("AX3000Q 지원 환경과 동의를 확인하세요.".into());}
+    if !confirmed || !supports_q(&request.model) || !request.valid(){return Err("지원 환경과 동의를 확인하세요.".into());}
     #[cfg(target_os="macos")]
     if crate::unix_network::address_mode(&request)=="manual"{
         return Err("[Q_DHCP] Mac 유선 IPv4를 DHCP 사용으로 변경한 뒤 읽기 전용 점검을 다시 실행하세요.".into());
@@ -239,12 +239,12 @@ async fn stock_prepare_q(request:network::Request,confirmed:bool,temporary:bool)
 async fn q_action(window:tauri::WebviewWindow,request:network::Request,password:String,isolated:bool,upgrade:bool)->Result<(),String>{
     use tauri_plugin_dialog::{DialogExt,MessageDialogButtons,MessageDialogKind};
     let secret=recovery_pilot::Password::new(password)?;
-    if !supports_q(&request.model)||!isolated||!request.valid(){return Err("AX3000Q LAN1 직결을 확인하세요.".into());}
+    if !supports_q(&request.model)||!isolated||!request.valid(){return Err("LAN1 직결을 확인하세요.".into());}
     tauri::async_runtime::spawn_blocking(move||{
         // The restart button is the consent for the non-destructive restart. Only the
         // storage expansion, which can lose data, asks again in a native dialog.
         if upgrade && !window.dialog().message("추가 설치를 시작합니다. 설정을 유지하도록 요청하지만 데이터가 사라질 수 있습니다. 백업을 확인하고, 끝날 때까지 전원을 끄지 마세요.")
-            .title("AX3000Q").kind(MessageDialogKind::Warning)
+            .title(q_name(&request.model)).kind(MessageDialogKind::Warning)
             .buttons(MessageDialogButtons::OkCancelCustom("저장공간 넓히기".into(),"취소".into())).parent(&window).blocking_show(){
             return Err("사용자가 취소했습니다.".into());
         }
@@ -270,11 +270,15 @@ async fn q_action(window:tauri::WebviewWindow,request:network::Request,password:
         })
     }).await.map_err(|_|"[Q_UNKNOWN] 응답 중단. 전원을 유지하고 상태를 확인하세요.".to_string())?
 }
+fn q_name(code: &str) -> &'static str {
+    installer_engine::devices::q_device(code).map_or("",|d|d.model)
+}
+// AX3000Q and AX3000SE share one workflow.
 fn supports_q(code: &str) -> bool {
-    cfg!(any(target_os="macos", target_os="windows")) && code == installer_engine::devices::Q
+    cfg!(any(target_os="macos", target_os="windows")) && installer_engine::devices::is_q(code)
 }
 fn transfer_enabled(code: &str) -> bool {
-    if code == installer_engine::devices::Q { return supports_q(code); }
+    if installer_engine::devices::is_q(code) { return supports_q(code); }
     cfg!(any(target_os = "windows", target_os = "macos", target_os = "linux")) && installer_engine::recovery::transfer_allowed(code)
 }
 #[derive(Debug, Serialize)]

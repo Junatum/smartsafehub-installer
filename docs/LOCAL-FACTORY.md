@@ -1,13 +1,13 @@
 # Local Factory installation (developer preview)
 
-This is an explicit test path for locally built AX3000SM and AX3000Q Beta images. AX3000Q requires macOS or Windows. Recovery is a separate operation. Use a spare, isolated router with UART and a known recovery method. Back up settings; a Factory installation may reset them or fail to boot. Do not use the local path as a substitute for the consumer Stable download or OEM restoration.
+This is an explicit test path for locally built AX3000SM, AX3000Q and AX3000SE Beta images. AX3000Q and AX3000SE require macOS or Windows. Recovery is a separate operation. Use a spare, isolated router with UART and a known recovery method. Back up settings; a Factory installation may reset them or fail to boot. Do not use the local path as a substitute for the consumer Stable download or OEM restoration.
 
 Use `npm run tauri -- dev` in the repository. Production builds hide this task.
 
-## AX3000Q
+## AX3000Q and AX3000SE
 
 1. Keep the trusted Beta build folder from the pipeline with both images and `firmware-manifest.json`. The manifest must be a successful `develop`/`beta` build marked `review_requested`.
-2. In **Install test firmware directly**, choose AX3000Q, accept the risk and select `firmware-manifest.json`. The native picker checks the model, complete build ID, filenames, sizes and SHA-256 of both images. AX3000Q has no manual digest entry.
+2. In **Install test firmware directly**, choose the model, accept the risk and select `firmware-manifest.json`. The native picker checks the model, complete build ID, filenames, sizes and SHA-256 of both images. There is no manual digest entry for these models.
 3. Continue with the steps in [AX3000Q installation and recovery](AX3000Q.md#installation). No manual identity override is available.
 
 ## AX3000SM
