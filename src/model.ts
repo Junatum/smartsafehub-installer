@@ -8,10 +8,12 @@ export const demoDevices: Device[] = [
 // Public selection is intentionally narrower than the native development catalog.
 // Add a model only after its installation workflow has been validated for release.
 const PUBLIC_DEVICE_CODES: ReadonlySet<string> = new Set(['iptime-ax3000sm']);
+// Display order, independent of the native catalog order.
+const DEVICE_ORDER: readonly string[] = ['iptime-ax3000q','iptime-ax3000se','iptime-ax3000sm'];
 export function publicDevices(devices: readonly Device[]): Device[] {
   return devices.filter(d=>PUBLIC_DEVICE_CODES.has(d.code)||
     (isQ(d.code)&&d.profile===d.code.replaceAll('-','_')&&d.transferSupported===true))
-    .sort((a,b)=>Number(b.code===Q_MODEL)-Number(a.code===Q_MODEL)); // Show AX3000Q first.
+    .sort((a,b)=>DEVICE_ORDER.indexOf(a.code)-DEVICE_ORDER.indexOf(b.code));
 }
 export const Q_MODEL = 'iptime-ax3000q';
 export const SE_MODEL = 'iptime-ax3000se';

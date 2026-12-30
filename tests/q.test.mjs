@@ -4,9 +4,9 @@ import {Q_MODEL, SE_MODEL, isQ, publicDevices, demoDevices, canSelectLocalManife
  canSelectLocalFactory, canConfirmLocalFactory} from '../src/model.ts';
 const q={code:Q_MODEL,profile:'iptime_ax3000q',transferSupported:true};
 test('Q is selectable on supported platforms with exact profile',()=>{
- assert.deepEqual(publicDevices(demoDevices).map(d=>d.code),[Q_MODEL,'iptime-ax3000sm',SE_MODEL]);
+ assert.deepEqual(publicDevices(demoDevices).map(d=>d.code),[Q_MODEL,SE_MODEL,'iptime-ax3000sm']);
  const se={code:SE_MODEL,profile:'iptime_ax3000se',transferSupported:true};
- assert.deepEqual(publicDevices([demoDevices[0],se,q]),[q,demoDevices[0],se]);
+ assert.deepEqual(publicDevices([demoDevices[0],se,q]),[q,se,demoDevices[0]]);
  assert.deepEqual(publicDevices([{...se,profile:q.profile},{...q,profile:se.profile},{...se,transferSupported:false}]),[]);
  for(const code of [Q_MODEL,SE_MODEL])assert.equal(isQ(code),true);
  for(const code of ['iptime-ax3000sm','iptime-a3004t','',undefined])assert.equal(isQ(code),false);
