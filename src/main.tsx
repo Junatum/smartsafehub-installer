@@ -175,7 +175,8 @@ function App(){
  async function scan(){setBusy(true);setError('');setAdapters([]);setState(s=>chooseAdapter(s,null));try{const list=demo?demoAdapters:await invoke<Adapter[]>('list_adapters');setAdapters(list);setState(s=>chooseAdapter(s,autoAdapter(list)));record(connectedAdapters(list).length?'adapter_found':'adapter_missing');}catch(e){setError(String(e));record('adapter_failed');}finally{setBusy(false);}}
  useEffect(()=>{if(state.step===2)void scan();if(state.step===0){setStockPrepared(null);setFailsafeConfirmed(false);setStockPrepError('');}},[state.step,demo]);
  const [net,setNet]=useState<NetworkStatus|null>(null),[netError,setNetError]=useState(''),[netMessage,setNetMessage]=useState('');
- async function refreshNetwork(){try{setNet(await invoke<NetworkStatus>('network_status'));return true;}catch(e){setNet(null);setNetError(String(e));return false;}}
+ const [readingNetwork,setReadingNetwork]=useState(native);
+ async function refreshNetwork(){setReadingNetwork(true);try{setNet(await invoke<NetworkStatus>('network_status'));return true;}catch(e){setNet(null);setNetError(String(e));return false;}finally{setReadingNetwork(false);}}
  useEffect(()=>{if(!native)return;void refreshNetwork();const unlisten=listen<string>('network-restore-error',e=>{setNetError(e.payload);void refreshNetwork();});return ()=>{void unlisten.then(f=>f()).catch(()=>{});};},[]);
  async function networkAction(action:'apply'|'restore'){
    if(busy||firmwareBusy||demo)return;
@@ -408,7 +409,7 @@ function App(){
  const networkBlocked=native&&(net===null||net.pending);
  const skipStockReset=stockPrepared?.oemReservedPebs===265;
  const applying=busy&&net?.pending===false&&!changingAddress;
- const checkingNetwork=net===null&&!netError;
+ const checkingNetwork=net===null&&readingNetwork&&!netError;
  const selectedWired=adapters.find(a=>a.index===state.adapter);
  const addressIssue=native&&!demo&&state.step===3&&(platform==='windows'||platform==='macos')&&net?.pending===false&&!active&&!!selectedWired&&[netError,stockPrepError,failsafeError,qMessage,pilotError].some(needsAutomaticAddress);
  const addressInCheck=qStock&&!stockPrepared&&qStage==='normal';
@@ -475,9 +476,9 @@ function App(){
   <header><div class="brand"><div class="logo" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M16 3 27 7v8c0 7-5 12-11 14C10 27 5 22 5 15V7Z" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="m10 16 4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div><strong>SmartSafeHub</strong><small>INSTALLER · 1.2.0{betaTest && ' · BETA'}</small></div></div><div class="mode-controls"><div class="mode-indicator" role="status"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{demo?<><rect x="2.5" y="3" width="15" height="11" rx="2"/><path d="M7 17h6m-3-3v3m-2-11 5 2.5L8 11Z"/></>:<><rect x="3" y="9" width="14" height="7" rx="2"/><path d="M5 9V3m10 6V3M6 12.5h1m3 0h1"/></>}</svg><span><small>현재 모드</small><strong>{stock?'제조사 펌웨어 복원':localFactory?'시험 펌웨어 설치':<>{demo?'시뮬레이션':'실제 설치'}</>}</strong></span></div><button class="subtle mode-switch" onClick={switchMode} disabled={!canSwitchMode(actionState)||(stock&&!!stockPrepared&&(!qStock||stockPrepared.releasedPebs>0)&&state.step===3)}>{demo?'실제 설치로 전환':'시뮬레이션으로 전환'}<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5h12l-3-3M14 11H2l3 3"/></svg></button></div></header>
   <nav aria-label="설치 단계">{stepNames.map((s,i)=><div key={s} class={`step ${i===state.step?'current':i<state.step?'done':''}`} aria-current={i===state.step?'step':undefined}><span>{i<state.step?'✓':i+1}</span><small>{s}</small></div>)}</nav>
   <div class="wizard-content" key={state.step} tabIndex={0} aria-label="설치 단계 내용">
-  {native&&!demo&&(net===null||net.pending||!!netError||!!addressError||(addressIssue&&!addressInCheck)||showNetMessage)&&<section class={checkingNetwork?'network-status neutral':'network-status'} aria-label="네트워크 복구 상태">
-   {checkingNetwork&&<div class="row" role="status"><span class="spinner" aria-hidden="true"/><span>PC의 네트워크 상태를 확인하고 있습니다…</span></div>}
-   {net===null&&!checkingNetwork&&<div class="row"><span>PC의 네트워크 상태를 확인하지 못했습니다.</span><button class="subtle" disabled={busy} onClick={async()=>{setBusy(true);setNetError('');await refreshNetwork();setBusy(false);}}>다시 확인</button></div>}
+  {native&&!demo&&checkingNetwork&&<div class="working network-checking" role="status"><span class="spinner" aria-hidden="true"/>PC의 네트워크 상태를 확인하고 있습니다…</div>}
+  {native&&!demo&&!checkingNetwork&&(net===null||net.pending||!!netError||!!addressError||(addressIssue&&!addressInCheck)||showNetMessage)&&<section class="network-status" aria-label="네트워크 복구 상태">
+   {net===null&&<div class="row"><span>PC의 네트워크 상태를 확인하지 못했습니다.</span><button class="subtle" disabled={busy} onClick={async()=>{setBusy(true);setNetError('');await refreshNetwork();setBusy(false);}}>다시 확인</button></div>}
    {net?.pending&&<div class="network-status-row"><p><strong>{heldStock?'제조사 펌웨어를 확인하는 동안 PC 설정을 잠시 바꿔 두었습니다.':active?'설치를 위해 PC 설정을 잠시 바꿔 두었습니다.':'PC 설정을 되돌려야 합니다.'}</strong> {heldStock?'확인을 모두 마친 뒤 되돌리세요.':active?'작업이 끝나면 되돌립니다.':`작업할 때 쓰던 케이블이나 USB 어댑터를 연결하고 버튼을 눌러 주세요.${unixPlatform||!net.elevated?' '+authHelp:''}`}</p><button class={active||heldStock?'subtle':'primary'} disabled={busy||!net.elevated} onClick={()=>void networkAction('restore')}>{busy?'처리 중…':stockVerification?'확인 종료 · PC 설정 되돌리기':active&&state.step===3?'작업 중단 · PC 설정 되돌리기':'PC 설정 되돌리기'}</button></div>}
    {!(addressIssue&&needsAutomaticAddress(netError))&&<Problem text={netError}/>}{!addressInCheck&&addressPanel}{!addressIssue&&<Problem text={addressError}/>}{showNetMessage&&<p role="status">{netMessage}</p>}
   </section>}

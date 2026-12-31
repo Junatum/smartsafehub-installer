@@ -62,7 +62,7 @@ nav { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); gap: 8px; 
 .step.current, .step.done { border-color: var(--accent); }
 .step.current small, .step.done span { color: var(--accent-text); font-weight: 700; }
 .step.current span { color: white; background: var(--accent); border-color: var(--accent); }
-.wizard-content { flex: 1 1 0; min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scroll-padding-block: 16px; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 24px var(--gutter); }
+.wizard-content { position: relative; flex: 1 1 0; min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scroll-padding-block: 16px; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 24px var(--gutter); }
 .wizard-content > main, .wizard-content > .network-status { width: 100%; max-width: var(--content-max); min-width: 0; flex: none; overflow-wrap: anywhere; }
 main { padding: 0; }
 main > p { margin-bottom: 16px; }
@@ -196,9 +196,9 @@ input:disabled, select:disabled { background: var(--disabled); color: var(--disa
 .finish.finish-stock > h1 { margin: 0 0 16px; }
 .finish.finish-stock > p { line-height: 1.65; margin: 12px 0; }
 .network-status { padding: 6px 16px; border: 1px solid var(--warning-border); background: var(--warning-bg); color: var(--warning); border-radius: 10px; }
-/* A running check is not a warning. */
-.network-status.neutral { border-color: var(--border); background: var(--surface); color: var(--ink); }
-.network-status.neutral .row { justify-content: flex-start; }
+/* Beside the page title and out of the flow, so nothing moves when the check ends. */
+.network-checking { position: absolute; right: max(var(--gutter), calc((100% - var(--content-max)) / 2)); min-height: 36px; }
+@media (max-width: 759px) { .network-checking { position: static; width: 100%; min-height: 0; } }
 .address-fix { margin: 6px 0; }
 .address-fix button { margin: 4px 0; }
 .network-status p { margin: 4px 0; color: inherit; }

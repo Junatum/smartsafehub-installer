@@ -36,8 +36,10 @@ test('Windows removes only manual addresses and the manual default gateway of th
  assert.ok(script.length+(script.match(/"/g)||[]).length<32000,String(script.length));
 });
 test('the first network check is shown as progress, and only a failure offers a button',()=>{
- assert.match(app,/const checkingNetwork=net===null&&!netError;/);
- assert.match(app,/\{checkingNetwork&&<div class="row" role="status">.*확인하고 있습니다…/);
- assert.match(app,/net===null&&!checkingNetwork&&.*확인하지 못했습니다.*\n?.*다시 확인/);
+ assert.match(app,/const checkingNetwork=net===null&&readingNetwork&&!netError;/);
+ // Progress is tied to a running check, so an unknown state always keeps the button.
+ assert.match(app,/setReadingNetwork\(true\);try\{.*finally\{setReadingNetwork\(false\);\}/);
+ assert.match(app,/checkingNetwork&&<div class="working network-checking" role="status">.*확인하고 있습니다…/);
+ assert.match(app,/!checkingNetwork&&\(net===null\|\|[\s\S]*?net===null&&<div.*확인하지 못했습니다.*다시 확인/);
  assert.doesNotMatch(app,/>상태 확인</);
 });
