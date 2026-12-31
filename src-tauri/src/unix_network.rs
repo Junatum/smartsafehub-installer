@@ -394,6 +394,41 @@ fn switch_dhcp(j:&Journal,restore:bool)->Result<(),String>{
         Err(err("임시 고정 IP가 활성화되지 않았습니다."))
     }
 }
+// Called only after a native confirmation. This becomes the Mac's own setting, so there
+// is no journal. DNS, Wi-Fi and addresses added outside the network service are not changed.
+#[cfg(target_os="macos")]
+fn use_dhcp(req:&Request,n:&Nic)->Result<(),String>{
+    use crate::network::USE_DHCP_FAILED;
+    if unsafe { libc::geteuid() }==0 {return Err(err("GUI를 root로 실행하지 마세요."));}
+    let (service,info)=mac_service_info(&n.name)?;
+    if !plain_dhcp(&info) {
+        let reply=crate::mac_pilot_auth::scoped(||{
+            crate::mac_pilot_auth::bind_service(&n.name,&service.name)?;
+            with_auth_marker(||{
+                let reply=crate::mac_pilot_auth::run("/usr/sbin/networksetup",&["-setdhcp",&service.name,"Empty"])?;
+                if reply=="SSHUB_AUTH_UNKNOWN"{return Err(err(AUTH_UNKNOWN));}
+                Ok(reply)
+            })
+        })?;
+        mac_auth_result(true,&reply)?;
+    }
+    let pause=||std::thread::sleep(std::time::Duration::from_millis(250));
+    wait_for_mac_state(||{
+        let all=nics()?;let now=selected(&all,req)?;
+        let (current,info)=mac_service_info(&now.name)?;
+        if now.name!=n.name||current.name!=service.name||current.location!=service.location{return Err(err(USE_DHCP_FAILED));}
+        Ok(plain_dhcp(&info))
+    },pause,USE_DHCP_FAILED)?;
+    // A lease may be absent, so wait for it only briefly and never fail without one.
+    for _ in 0..40 {
+        let lease=command("/usr/sbin/ipconfig",&["getpacket",&n.name])?;
+        if let Some(ip)=mac_lease_address(&String::from_utf8_lossy(&lease.stdout)) {
+            if selected(&nics()?,req)?.addresses.iter().any(|a|a.ip==ip){break;}
+        }
+        pause();
+    }
+    Ok(())
+}
 #[cfg(target_os="macos")]
 pub(crate) fn address_mode(req:&Request)->&'static str{
     let result=(||->Result<&'static str,String>{
@@ -705,6 +740,11 @@ pub fn backend(op:&str,req:Option<&Request>)->Result<Status,String>{
         "probe_prepare"=>{
             let j=journal()?.ok_or("임시 IP를 먼저 적용하세요.")?;
             prepare_mac_recovery_probe(r,&j)?;
+        },
+        #[cfg(target_os="macos")]
+        "use_dhcp"=>{
+            if s.pending{return Err(err("이전 복구 기록을 먼저 복원하세요."));}
+            use_dhcp(r,n)?;
         },
         "apply"|"failsafe_apply"=>{
             let failsafe=op=="failsafe_apply";

@@ -158,7 +158,7 @@ test('Windows PowerShell fixtures isolate interface queries and reproduce the Re
  assert.match(ps,/\. \$definitionsPath/);
  assert.match(ps,/\$resolved\.ScriptBlock\.File -eq \$fixturePath/);
  assert.match(ps,/\(Get-Command Snapshot\)\.ScriptBlock\.File -eq \$definitionsPath/);
- assert.match(ps,/\$excluded=@\('Admin','Set-Address','Add-TestAddress','Remove-TestAddress','Get-PeerMac'\)/);
+ assert.match(ps,/\$excluded=@\('Admin','Set-Address','Add-TestAddress','Remove-TestAddress','Clear-Manual','Get-PeerMac'\)/);
  assert.match(ps,/Network mock failed in phase:/);
  assert.match(ps,/\$phase='snapshot with numeric enums'/);
  assert.match(ps,/\$dhcpValue = \[byte\]1/);

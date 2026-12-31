@@ -5,9 +5,11 @@
 ### Added
 
 - Support ipTIME AX3000SE installation and manufacturer firmware restoration on Windows and macOS. It follows the AX3000Q steps and accepts the original 16.01.8 and 15.36.6 images. The maintainer completed installation and 16.01.8 restoration on a physical AX3000SE on both systems.
+- When the wired connection of the PC must receive its address automatically, offer a button that changes it after a confirmation, on Windows and macOS. The change is permanent, removes manually entered addresses of that connection only, and continues the step that stopped.
 
 ### Changed
 
+- Show that the PC network check is in progress when the app starts. A button to check again appears only when the check fails.
 - Show routers in the order AX3000Q, AX3000SE, AX3000SM.
 - Accept the ROM identity CGI of LuCI 1.1.1-r3, which adds AX3000SE, when restoring AX3000Q. Installer 1.1.0 stops before deletion on that firmware, so publish this version before the firmware.
 - When the router refuses automatic preparation, suggest updating SmartSafeHub on the router or preparing it with the button. An older package kept in storage causes this even when the password is set.

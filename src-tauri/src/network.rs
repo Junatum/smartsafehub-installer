@@ -59,6 +59,15 @@ pub fn apply(req: Request) -> Result<Status,String> {
     serialized("apply",Some(&req))
 }
 pub fn restore() -> Result<Status,String> { serialized("restore",None) }
+pub(crate) const USE_DHCP_FAILED: &str = "유선 연결의 자동 설정 변경을 확인하지 못했습니다.";
+/// Change the selected wired adapter to DHCP permanently. The caller must have the
+/// operator's native confirmation. Each backend rejects a pending recovery journal.
+pub fn use_dhcp(req: &Request) -> Result<Status,String> {
+    if !req.valid() { return Err("올바른 모델과 유선 어댑터를 선택해 주세요.".into()); }
+    let _guard = OPERATION.try_lock().map_err(|_| "다른 네트워크 작업이 진행 중입니다.".to_string())?;
+    if CLOSING.load(Ordering::SeqCst) { return Err("프로그램 종료 중입니다.".into()); }
+    backend("use_dhcp",Some(req))
+}
 
 fn check_session(req: &Request) -> Result<(),String> {
     if ACTIVE.lock().map_err(|_| "설치 세션 잠금 오류".to_string())?.as_ref() != Some(req) { return Err("현재 실행에서 임시 IP를 다시 적용하세요. 이전 복구 기록은 먼저 복원해야 합니다.".into()); }
@@ -552,6 +561,7 @@ fn decode(bytes: &[u8]) -> Result<Status,String> {
             "SNAPSHOT_ROUTE_FAILED" => "win_network_snapshot_route",
             "SNAPSHOT_DNS_FAILED" => "win_network_snapshot_dns",
             "NETSH_FAILED" => "win_network_netsh",
+            "DHCP_FAILED" => "win_network_dhcp",
             "ALIAS_APPLY_FAILED" => "win_network_alias",
             "APPLY_VERIFY_FAILED" => "win_network_verify",
             "PERSISTENT_CHANGED" => "win_network_persistent",
@@ -565,6 +575,7 @@ fn decode(bytes: &[u8]) -> Result<Status,String> {
             "BOOT_NEIGHBOR" => "Windows에서 같은 공유기의 연결 상태를 확인하지 못했습니다. 다른 연결을 해제한 뒤 다시 점검하세요.",
             "ADMIN_REQUIRED" => "Windows 관리자 권한이 필요합니다. 개발 모드는 관리자 PowerShell에서 npm run tauri -- dev로 다시 실행하세요. 배포용 EXE는 UAC 요청을 승인하세요.",
             "PENDING_REQUIRED" => "설치용 임시 IP를 먼저 적용하세요.",
+            "DHCP_FAILED" => USE_DHCP_FAILED,
             "BAD_PEER" => "복구 대상의 네트워크 주소를 확인하지 못했습니다.",
             "PENDING_RESTORE" => "이전 네트워크 설정을 먼저 복원해 주세요.",
             "UNSUPPORTED_CONFIG" => "일반 DHCP 또는 활성·영구 설정이 일치하는 고정 IP 유선 연결만 지원합니다. 특수 경로 및 혼합 설정은 변경하지 않습니다.",
@@ -724,6 +735,10 @@ mod tests {
         let error=decode(br#"{"error":"APPLY_ROLLED_BACK","cause":"private 192.168.0.100"}"#).unwrap_err();
         assert!(error.starts_with("[win_network_other]"));
         assert!(!error.contains("192.168"));
+    }
+    #[test] fn windows_dhcp_change_failure_has_its_own_code() {
+        let error=decode(br#"{"error":"DHCP_FAILED","cause":null,"private":"192.168.0.100"}"#).unwrap_err();
+        assert_eq!(error,format!("[win_network_dhcp] {USE_DHCP_FAILED}"));
     }
     #[test] fn windows_baseline_reports_fixed_reason_without_private_data() {
         for (reason,category) in [("DHCP_MODE","dhcp_mode"),("SAVED_ADDRESS","saved_address"),("SAVED_ROUTE","saved_route"),("ACTIVE_ADDRESS","active_address"),("ACTIVE_ROUTE","active_route"),("STATIC_ADDRESS","static_address"),("STATIC_ROUTE","static_route"),("STATIC_INCOMPLETE","static_incomplete"),("INTERFACE_COUNT","interface_count")] {

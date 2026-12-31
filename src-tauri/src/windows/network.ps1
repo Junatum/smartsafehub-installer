@@ -213,6 +213,40 @@ function Set-Address($i, $mode, $store) {
     try { & $exe @netshArgs | Out-Null } catch { throw 'NETSH_FAILED' }
     if ($LASTEXITCODE -ne 0) { throw 'NETSH_FAILED' }
 }
+# Remove manual IPv4 addresses and the manual default gateway of one adapter only.
+# Custom host/network routes are never deleted; the final check then fails instead.
+function Clear-Manual($i) {
+    foreach ($store in @('ActiveStore','PersistentStore')) {
+        Read-NetworkRows 'address' $store | Where-Object { $_.InterfaceIndex -eq $i -and (Network-Enum $_.PrefixOrigin 'origin') -eq 'Manual' } |
+            Remove-NetIPAddress -Confirm:$false -ErrorAction Stop
+        Read-NetworkRows 'route' $store | Where-Object { $_.InterfaceIndex -eq $i } |
+            Where-Object { $r = Route-Record $_; $r.destination -eq '0.0.0.0/0' -and $r.protocol -eq 'NetMgmt' -and !$r.leasedDefault } |
+            Remove-NetRoute -Confirm:$false -ErrorAction Stop
+    }
+}
+# Called only after a native confirmation. This becomes the PC's own setting, so
+# there is no journal and nothing to restore. DNS servers are not changed.
+function Use-Dhcp {
+    Require-Admin
+    if (Test-Path -LiteralPath $journal) { throw 'PENDING_RESTORE' }
+    $a = Resolve-Adapter $env:SSHUB_GUID $env:SSHUB_MAC
+    $i = [uint32]$a.ifIndex
+    if ($i -ne [uint32]$env:SSHUB_INDEX -or [string]$a.Status -ne 'Up') { throw 'ADAPTER_CHANGED' }
+    # No temporary address is involved, so a lease of that address is not a conflict.
+    $script:ip = ''
+    $s = Snapshot $i
+    try {
+        if ($s.dhcp -ne 'Enabled' -or !(Saved-DhcpCompatible $s 'Enabled')) { Set-Address $i 'dhcp' 'persistent' }
+        Clear-Manual $i
+    } catch { throw 'DHCP_FAILED' }
+    # The setting must be verified. A lease may be absent, so only wait for it briefly.
+    for ($n=0; $n -lt 20; $n++) {
+        try { $s = Snapshot $i; Check-Baseline $s $env:SSHUB_MODEL; $ok = $true } catch { $ok = $false }
+        if ($ok -and @($s.addresses | Where-Object { $_.origin -eq 'Dhcp' -and $_.state -eq 'Preferred' }).Count) { break }
+        Start-Sleep -Milliseconds 500
+    }
+    if (!$ok) { throw 'DHCP_FAILED' }
+}
 function Restore {
     if (!(Test-Path -LiteralPath $journal)) { return }
     Require-Admin
@@ -419,6 +453,7 @@ try {
         'status' { }
         'apply' { Apply }
         'restore' { Restore }
+        'use_dhcp' { Use-Dhcp }
         'probe' { $peerMac = Probe }
         'boot' { $peerMac = Boot-Candidate }
         'q_check' {

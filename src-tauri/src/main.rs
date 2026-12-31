@@ -78,6 +78,20 @@ async fn network_apply(request: network::Request) -> Result<network::Status,Stri
 async fn network_restore() -> Result<network::Status,String> {
     tauri::async_runtime::spawn_blocking(network::restore).await.map_err(|_| "네트워크 복원 중단".to_string())?
 }
+/// The dialog is the only consent for this permanent change. `None` means cancelled.
+#[tauri::command]
+async fn network_use_dhcp(window: tauri::WebviewWindow, request: network::Request) -> Result<Option<network::Status>,String> {
+    use tauri_plugin_dialog::{DialogExt,MessageDialogButtons,MessageDialogKind};
+    if !request.valid() { return Err("올바른 모델과 유선 어댑터를 선택해 주세요.".into()); }
+    tauri::async_runtime::spawn_blocking(move || {
+        if !window.dialog().message("이 PC의 유선 연결이 주소를 자동으로 받도록 바꿉니다. 직접 입력해 둔 주소가 있으면 지워지고, 설치가 끝나도 되돌리지 않습니다. 회사나 기관에서 받은 주소라면 취소하고 먼저 적어 두세요. Wi-Fi 설정은 바꾸지 않습니다. 바꿀까요?")
+            .title("PC 유선 연결 설정 바꾸기").kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom("자동으로 바꾸기".into(),"취소".into())).parent(&window).blocking_show() {
+            return Ok(None);
+        }
+        network::use_dhcp(&request).map(Some)
+    }).await.map_err(|_| network::USE_DHCP_FAILED.to_string())?
+}
 #[tauri::command]
 async fn firmware_prepare(code: String, confirmed: bool) -> Result<installer_engine::firmware::FirmwareInfo, String> {
     if !confirmed { return Err("설치 전 위험 안내를 확인하세요.".into()); }
@@ -482,7 +496,7 @@ fn main() {
     let _instance = network::instance_lock().expect("Another installer is running or the recovery directory is inaccessible");
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, stock_boot_open, boot_recheck, sysupgrade_export, diagnostics_save, local_factory_prepare, local_manifest_prepare, recovery_pilot_test, stock_prepare_auto, openssh_notices, recovery_link, stock_prepare_q, q_action, close_installer, beta_test_enabled])
+        .invoke_handler(tauri::generate_handler![list_devices, list_adapters, platform_info, network_status, network_apply, network_restore, network_use_dhcp, firmware_prepare, stock_prepare, stock_verify_failsafe, failsafe_window_hint, stock_prepare_recovery, firmware_clear, recovery_probe, recovery_transfer, boot_open, stock_boot_open, boot_recheck, sysupgrade_export, diagnostics_save, local_factory_prepare, local_manifest_prepare, recovery_pilot_test, stock_prepare_auto, openssh_notices, recovery_link, stock_prepare_q, q_action, close_installer, beta_test_enabled])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]

@@ -196,6 +196,11 @@ input:disabled, select:disabled { background: var(--disabled); color: var(--disa
 .finish.finish-stock > h1 { margin: 0 0 16px; }
 .finish.finish-stock > p { line-height: 1.65; margin: 12px 0; }
 .network-status { padding: 6px 16px; border: 1px solid var(--warning-border); background: var(--warning-bg); color: var(--warning); border-radius: 10px; }
+/* A running check is not a warning. */
+.network-status.neutral { border-color: var(--border); background: var(--surface); color: var(--ink); }
+.network-status.neutral .row { justify-content: flex-start; }
+.address-fix { margin: 6px 0; }
+.address-fix button { margin: 4px 0; }
 .network-status p { margin: 4px 0; color: inherit; }
 .network-status .error { color: var(--danger); }
 .network-status .muted { color: inherit; }

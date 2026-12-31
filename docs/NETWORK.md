@@ -36,6 +36,16 @@ Get-NetAdapter | Format-List Name,InterfaceDescription,InterfaceIndex,InterfaceT
 
 Static IPv4 compares original active/persistent manual addresses, prefix/SkipAsSource, default routes/metrics and DNS order. Multiple manual IPs are allowed when active/persistent values match. OS-generated Local routes may change with address addition/removal and are excluded from comparison. Other manual routes and mixed configurations are rejected. The temporary alias uses `SkipAsSource=true`; explicitly bind recovery traffic to this IP, as the default AX3000SM/SE path does. Connected subnet routes can temporarily interrupt existing communications or internet access.
 
+## Permanent change to DHCP
+
+When the wired setting itself stops the router preparation, the Installer offers a button that changes the selected adapter to DHCP. This covers the baseline errors on Windows, and on macOS a service that is not ordinary DHCP or has a DHCP Client ID. A native dialog is the only consent, and the command is rejected while a recovery journal is pending.
+
+- The result is the PC's own setting: there is no journal and the Installer does not restore the earlier address. Manual DNS servers, Wi-Fi and other adapters are not changed.
+- Windows runs `netsh interface ipv4 set address source=dhcp store=persistent`, then removes manual addresses and the manual default gateway left on that adapter. Custom host or network routes are kept; the final check then fails and the user is told to change the setting.
+- macOS runs the existing fixed helper command `networksetup -setdhcp <service> Empty` with the normal administrator approval. Aliases added outside the network service are kept.
+- The new mode is verified before continuing. A missing lease is not an error, because the router may not serve DHCP at that moment.
+- A static IPv4 address that the Installer can preserve does not trigger the button.
+
 ## Recovery design
 
 - UI supplies index/GUID/MAC. The backend re-enumerates physical Ethernet and verifies current index and Up state before changes. Restoration resolves the current index by GUID/MAC.

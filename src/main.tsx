@@ -7,7 +7,7 @@ import { qUpgradeReady, canPrepareSysupgrade, bootVerified, storageOptimizationA
 import type { Device, Adapter, NetworkStatus, FirmwareInfo, BootReport, LocalFactoryMetadata } from './model.ts';
 import {QAction} from './QAction';
 import {Problem} from './Problem';
-import {needsTemporaryAddress,plainError,originalError,supportGuide} from './plain';
+import {needsAutomaticAddress,needsTemporaryAddress,plainError,originalError,supportGuide} from './plain';
 import {qExpanded,qExpansionRequired,oemAlreadyInstalled} from './model';
 import qPhoto from './assets/iptime-ax3000q.webp';
 import sm from './assets/iptime-ax3000sm.webp';
@@ -186,6 +186,30 @@ function App(){
    try{const result=action==='apply'?await invoke<NetworkStatus>('network_apply',{request:{model:state.device,index:selected!.index,guid:selected!.guid,mac:selected!.mac}}):await invoke<NetworkStatus>('network_restore');setNet(result);if(action==='restore'&&result.pending)throw 'PC 설정을 아직 되돌리지 못했습니다. ‘PC 설정 되돌리기’를 다시 눌러 주세요.';if(action==='restore'&&transferState==='acked')setBootReport(r=>r?{...r,networkRestored:true}:r);if(action==='apply'&&(!result.pending||!result.supported||!result.elevated))throw 'PC 연결을 준비하지 못했습니다. 케이블을 확인하고 다시 시도해 주세요.';record(action==='apply'?'network_applied':'restored');setActive(action==='apply');setPeer('');setFlashConfirmed(false);setNetMessage(action==='apply'?'연결 준비를 마쳤습니다. 화면의 안내를 따라 주세요.':'PC 설정을 원래대로 돌려놓았습니다. 인터넷이 다시 연결되기까지 잠시 걸릴 수 있습니다.');}
    catch(e){if(String(e).includes('[Q_DHCP]'))record('q_dhcp_required');record(action==='apply'?'network_failed':'restore_failed');for(const code of windowsNetworkFailure(e))record(code);setNetError(String(e));setActive(false);await refreshNetwork();}finally{setBusy(false);}
  }
+ // Offered only when the PC's own wired setting stopped the preparation, before any change.
+ // The native dialog is the consent; the change is permanent and is never made by itself.
+ const [addressError,setAddressError]=useState(''),[pilotError,setPilotError]=useState(''),[changingAddress,setChangingAddress]=useState(false),[pilotSession,setPilotSession]=useState(0);
+ useEffect(()=>{setAddressError('');setPilotError('');},[state.step,state.adapter]);
+ async function changeToAutomaticAddress(){
+   const r=request();
+   if(!r||!addressIssue||busy||firmwareBusy)return;
+   const check=addressInCheck,apply=needsAutomaticAddress(netError);
+   setBusy(true);setChangingAddress(true);setAddressError('');record('address_auto_start');
+   let changed=false;
+   try{
+     const result=await invoke<NetworkStatus|null>('network_use_dhcp',{request:r});
+     if(!result)record('address_auto_cancelled');
+     else{
+       changed=true;record('address_auto_done');setNet(result);
+       setNetError('');setStockPrepError('');setFailsafeError('');setQMessage('');setPilotError('');setPilotSession(v=>v+1);
+       setNetMessage('PC의 유선 연결을 자동으로 바꿨습니다. 화면의 안내를 따라 계속하세요.');
+     }
+   }catch(e){record('address_auto_failed');for(const code of windowsNetworkFailure(e))record(code);setAddressError(String(e));await refreshNetwork();}
+   finally{setChangingAddress(false);setBusy(false);}
+   // Continue only the step that stopped. Steps with a password wait for the operator.
+   if(changed&&check)await checkQStock();
+   else if(changed&&apply)await networkAction('apply');
+ }
  const [bootReport,setBootReport]=useState<BootReport|null>(null),[bootProgress,setBootProgress]=useState({stage:'',remaining:0}),[actualModel,setActualModel]=useState(''),[actualVersion,setActualVersion]=useState(''),[actualBuildId,setActualBuildId]=useState(''),[observed,setObserved]=useState(false),[stockReset,setStockReset]=useState(false);
  useEffect(()=>{if(!native)return;const subscription=listen<{stage:string;remaining:number}>('boot-progress',e=>{setBootProgress(e.payload);if(e.payload.stage==='revalidating')record('recovery_revalidate_start');if(e.payload.stage==='transferring')record('transfer_io_start');});return ()=>{void subscription.then(f=>f()).catch(()=>{});};},[]);
  const [webCheckMessage,setWebCheckMessage]=useState('');
@@ -231,8 +255,9 @@ function App(){
  async function runRecoveryPilot(password:string){
    const r=request();
    if(!r||!pilotMode||!stock||demo||!native||busy||firmwareBusy||networkBlocked||stockPrepared||stockPrepError||!state.connected||state.step!==3||r.model!=='iptime-ax3000sm'||!net?.supported||!net.elevated)throw '공유기 연결과 확인 항목을 다시 확인해 주세요.';
-   resetFailsafe();setBusy(true);setNetError('');setNetMessage('');
+   resetFailsafe();setBusy(true);setNetError('');setNetMessage('');setPilotError('');
    try{await invoke('recovery_pilot_test',{request:r,isolated:state.connected,password});}
+   catch(e){setPilotError(String(e));throw e;}
    finally{await refreshNetwork();setBusy(false);}
  }
  async function runAutoRestore(password:string){
@@ -382,9 +407,14 @@ function App(){
  const installProgress=installationProgress(progress,bootProgress,transferState,bootReport,net,transferNotStarted);
  const networkBlocked=native&&(net===null||net.pending);
  const skipStockReset=stockPrepared?.oemReservedPebs===265;
- const applying=busy&&net?.pending===false;
+ const applying=busy&&net?.pending===false&&!changingAddress;
+ const checkingNetwork=net===null&&!netError;
+ const selectedWired=adapters.find(a=>a.index===state.adapter);
+ const addressIssue=native&&!demo&&state.step===3&&(platform==='windows'||platform==='macos')&&net?.pending===false&&!active&&!!selectedWired&&[netError,stockPrepError,failsafeError,qMessage,pilotError].some(needsAutomaticAddress);
+ const addressInCheck=qStock&&!stockPrepared&&qStage==='normal';
+ const addressPanel=addressIssue&&<div class="address-fix"><p><strong>PC의 유선 연결 설정을 바꿔야 합니다.</strong> 주소를 자동으로 받도록 설정되어 있지 않아 공유기를 준비할 수 없습니다. 아래 버튼을 누르면 한 번 더 확인한 뒤 프로그램이 대신 바꿉니다.{platform==='macos'&&' '+authHelp}</p><button class="primary" disabled={busy||firmwareBusy||!net?.elevated} onClick={()=>void changeToAutomaticAddress()}>{changingAddress?'바꾸는 중…':'자동으로 바꾸기'}</button><Problem text={addressError}/></div>;
  const installed=!stock&&bootReport?installedSummary(bootReport):null;
- useEffect(()=>{for(const text of [netError,firmwareError,stockPrepError,failsafeError,qMessage,transferError,webCheckMessage,bootReport?.detail])if(text&&originalError(text))note(text);},[netError,firmwareError,stockPrepError,failsafeError,qMessage,transferError,webCheckMessage,bootReport?.detail]);
+ useEffect(()=>{for(const text of [netError,addressError,pilotError,firmwareError,stockPrepError,failsafeError,qMessage,transferError,webCheckMessage,bootReport?.detail])if(text&&originalError(text))note(text);},[netError,addressError,pilotError,firmwareError,stockPrepError,failsafeError,qMessage,transferError,webCheckMessage,bootReport?.detail]);
  const stockVerification=stock&&transferState==='acked'&&bootReport?.observation==='stock_manual';
  const heldStock=stockVerification&&!bootReport?.networkRestored&&!bootReport?.detail;
  const actionState={native,demo,busy,firmwareBusy,networkBlocked};
@@ -445,10 +475,11 @@ function App(){
   <header><div class="brand"><div class="logo" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M16 3 27 7v8c0 7-5 12-11 14C10 27 5 22 5 15V7Z" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="m10 16 4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div><strong>SmartSafeHub</strong><small>INSTALLER · 1.2.0{betaTest && ' · BETA'}</small></div></div><div class="mode-controls"><div class="mode-indicator" role="status"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{demo?<><rect x="2.5" y="3" width="15" height="11" rx="2"/><path d="M7 17h6m-3-3v3m-2-11 5 2.5L8 11Z"/></>:<><rect x="3" y="9" width="14" height="7" rx="2"/><path d="M5 9V3m10 6V3M6 12.5h1m3 0h1"/></>}</svg><span><small>현재 모드</small><strong>{stock?'제조사 펌웨어 복원':localFactory?'시험 펌웨어 설치':<>{demo?'시뮬레이션':'실제 설치'}</>}</strong></span></div><button class="subtle mode-switch" onClick={switchMode} disabled={!canSwitchMode(actionState)||(stock&&!!stockPrepared&&(!qStock||stockPrepared.releasedPebs>0)&&state.step===3)}>{demo?'실제 설치로 전환':'시뮬레이션으로 전환'}<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5h12l-3-3M14 11H2l3 3"/></svg></button></div></header>
   <nav aria-label="설치 단계">{stepNames.map((s,i)=><div key={s} class={`step ${i===state.step?'current':i<state.step?'done':''}`} aria-current={i===state.step?'step':undefined}><span>{i<state.step?'✓':i+1}</span><small>{s}</small></div>)}</nav>
   <div class="wizard-content" key={state.step} tabIndex={0} aria-label="설치 단계 내용">
-  {native&&!demo&&(net===null||net.pending||!!netError||showNetMessage)&&<section class="network-status" aria-label="네트워크 복구 상태">
-   {net===null&&<div class="row"><span>PC의 네트워크 상태를 확인해야 합니다.</span><button class="subtle" disabled={busy} onClick={async()=>{setBusy(true);setNetError('');await refreshNetwork();setBusy(false);}}>상태 확인</button></div>}
+  {native&&!demo&&(net===null||net.pending||!!netError||!!addressError||(addressIssue&&!addressInCheck)||showNetMessage)&&<section class={checkingNetwork?'network-status neutral':'network-status'} aria-label="네트워크 복구 상태">
+   {checkingNetwork&&<div class="row" role="status"><span class="spinner" aria-hidden="true"/><span>PC의 네트워크 상태를 확인하고 있습니다…</span></div>}
+   {net===null&&!checkingNetwork&&<div class="row"><span>PC의 네트워크 상태를 확인하지 못했습니다.</span><button class="subtle" disabled={busy} onClick={async()=>{setBusy(true);setNetError('');await refreshNetwork();setBusy(false);}}>다시 확인</button></div>}
    {net?.pending&&<div class="network-status-row"><p><strong>{heldStock?'제조사 펌웨어를 확인하는 동안 PC 설정을 잠시 바꿔 두었습니다.':active?'설치를 위해 PC 설정을 잠시 바꿔 두었습니다.':'PC 설정을 되돌려야 합니다.'}</strong> {heldStock?'확인을 모두 마친 뒤 되돌리세요.':active?'작업이 끝나면 되돌립니다.':`작업할 때 쓰던 케이블이나 USB 어댑터를 연결하고 버튼을 눌러 주세요.${unixPlatform||!net.elevated?' '+authHelp:''}`}</p><button class={active||heldStock?'subtle':'primary'} disabled={busy||!net.elevated} onClick={()=>void networkAction('restore')}>{busy?'처리 중…':stockVerification?'확인 종료 · PC 설정 되돌리기':active&&state.step===3?'작업 중단 · PC 설정 되돌리기':'PC 설정 되돌리기'}</button></div>}
-   <Problem text={netError}/>{showNetMessage&&<p role="status">{netMessage}</p>}
+   {!(addressIssue&&needsAutomaticAddress(netError))&&<Problem text={netError}/>}{!addressInCheck&&addressPanel}{!addressIssue&&<Problem text={addressError}/>}{showNetMessage&&<p role="status">{netMessage}</p>}
   </section>}
   <main>
    {state.step===0&&<><h1>어떤 공유기를 사용하시나요?</h1>{native&&!demo&&<div class="task-choice" aria-label="작업 선택"><button class={!stock&&!localFactory?'primary':'subtle'} aria-pressed={!stock&&!localFactory} disabled={busy||networkBlocked} onClick={()=>void selectTask(false)}>SmartSafeHub 설치</button>{localAvailable&&<button class={localFactory?'primary':'subtle'} aria-pressed={localFactory} disabled={busy||firmwareBusy||networkBlocked} onClick={()=>void selectTask(false,true)}>시험 펌웨어 직접 설치</button>}<button class={stock?'primary':'subtle'} aria-pressed={stock} disabled={busy||networkBlocked} onClick={()=>void selectTask(true)}>제조사 펌웨어 복원</button></div>}{localFactory&&<p class="error">시험용 Factory 설치입니다. 여분의 공유기에서만 사용하세요.</p>}{stock&&<p class="error">{deviceAvailable(Q_MODEL)?'AX3000Q, AX3000SM, AX3000SE':'AX3000SM'}의 제조사 펌웨어 복원을 지원합니다. 제조사 펌웨어를 직접 준비해 주세요. 잘못된 파일을 전송하면 공유기가 고장날 수 있습니다.</p>}<div class="guide-columns device-layout"><section class="guide-panel"><h2>모델명 확인</h2><p>그림은 참고용이며 모델명을 확인해주세요</p><p class="muted">본체 라벨의 하드웨어 버전도 확인하세요.</p><p class="muted">지원 예정 모델은 아직 설치할 수 없습니다.</p></section><div class="devices">{deviceSelectionCards.map(d=>{const available=deviceAvailable(d.code);const disabled=networkBlocked||busy||!available||(stock&&!requiresIdentity(d.code));const label=available?(stock?'제조사 펌웨어 복원 지원':localFactory?'시험 설치 대상':'초기 지원 대상'):isQ(d.code)?'이 운영체제에서 지원 안 함':'추후 지원 예정';return <button key={d.code} class={`device ${available?'':'upcoming'} ${state.device===d.code?'selected':''}`} aria-pressed={state.device===d.code} disabled={disabled} onClick={()=>available&&void selectDevice(d.code)}><img src={images[d.code]} alt={d.model}/><strong>{d.model}</strong><small>{label}</small></button>;})}</div></div><p class="independence-notice">{INDEPENDENCE_NOTICE}</p>{catalogError&&<p class="error">{catalogError}</p>}<Problem text={firmwareError}/></>}
@@ -474,7 +505,7 @@ function App(){
        <div class="website-actions"><button class="primary" disabled={!canSwitchMode(actionState)} onClick={()=>void installFromOem()}>SmartSafeHub 설치로 전환</button><button class="subtle" disabled={busy||networkBlocked||!firmwareReady||!state.connected} onClick={()=>void checkQStock()}>다시 확인</button></div>
      </>:<><p>공유기 전원을 켜 두고 RESET은 누르지 마세요. 확인만 하며 공유기의 설정과 데이터는 바꾸지 않습니다. PC 설정은 필요할 때만 잠시 바꾸고 바로 되돌립니다.</p>
        {busy&&<progress aria-label="공유기 확인 중"/>}
-       {!busy&&stockPrepError&&<><Problem text={stockPrepError}/><button class="primary" disabled={busy||networkBlocked||!firmwareReady||!state.connected} onClick={()=>void checkQStock()}>다시 확인</button></>}
+       {addressPanel}{!busy&&stockPrepError&&<>{!addressIssue&&<Problem text={stockPrepError}/>}<button class={addressIssue?'subtle':'primary'} disabled={busy||networkBlocked||!firmwareReady||!state.connected} onClick={()=>void checkQStock()}>다시 확인</button></>}
      </>}
      {!firmwareReady&&<p>파일 사용 시간이 지났습니다. ‘이전’을 눌러 파일을 다시 선택하세요.</p>}
    </section>}
@@ -495,16 +526,16 @@ function App(){
    </>}
    {stock&&!qStock&&!stockPrepared&&<>
      {!stockPrepError&&<>
-       {pilotMode?<RecoveryPilot busy={busy} blocked={networkBlocked||!net?.supported||!net.elevated} run={runRecoveryPilot} restore={runAutoRestore} restoreBlocked={!firmwareReady||!state.consent}/>:<FailsafeGuide busy={busy} blocked={networkBlocked||!net?.supported||!net.elevated} verified={failsafeVerified} error={failsafeError} verify={v=>void verifyStockFailsafe(v)} reset={resetFailsafe} audio={recoveryAudio}/>}</>}
+       {pilotMode?<RecoveryPilot key={pilotSession} busy={busy} blocked={networkBlocked||!net?.supported||!net.elevated} run={runRecoveryPilot} restore={runAutoRestore} restoreBlocked={!firmwareReady||!state.consent}/>:<FailsafeGuide busy={busy} blocked={networkBlocked||!net?.supported||!net.elevated} verified={failsafeVerified} error={failsafeError} verify={v=>void verifyStockFailsafe(v)} reset={resetFailsafe} audio={recoveryAudio}/>}</>}
      {!pilotMode&&failsafeVerified&&!stockPrepError&&<div class="info stock-space-panel"><strong>기존 데이터 삭제</strong><p class="error">기존 설정·앱·사용자 데이터가 영구 삭제됩니다. 진행 전에 반드시 백업하세요.</p><label class="check"><input type="checkbox" checked={failsafeConfirmed} disabled={busy||networkBlocked} onChange={e=>setFailsafeConfirmed(e.currentTarget.checked)}/>확인한 AX3000SM의 기존 데이터를 영구 삭제하는 데 동의합니다.</label><button class="primary" disabled={busy||networkBlocked||!firmwareReady||!failsafeVerified||!failsafeConfirmed||!state.connected||!net?.elevated||!net?.supported} onClick={()=>void prepareStockRecovery()}>{busy?'처리 중…':'데이터 삭제하고 계속'}</button></div>}
      {!stockPrepError&&<button class="link-button" disabled={busy||networkBlocked} onClick={()=>{resetFailsafe();setPilotMode(!pilotMode);}}>{pilotMode?'자동으로 되지 않나요? 버튼으로 직접 준비':'자동 준비로 돌아가기'}</button>}
-     {stockPrepError&&<div class="info"><Problem text={stockPrepError} note="공유기 상태를 확인하기 전에는 전원을 끄거나 다시 시도하지 마세요."/>{canResetRecoveryKeyFailure(stockPrepError)&&<><p>공유기가 정상으로 켜져 있는지 확인한 뒤 계속하세요.</p><div class="website-actions"><button class="subtle" disabled={busy||networkBlocked} onClick={()=>resetKeyFailure(false)}>자동 준비 다시 시작</button><button class="subtle" disabled={busy||networkBlocked} onClick={()=>resetKeyFailure(true)}>버튼으로 직접 준비</button></div></>}</div>}
+     {stockPrepError&&!addressIssue&&<div class="info"><Problem text={stockPrepError} note="공유기 상태를 확인하기 전에는 전원을 끄거나 다시 시도하지 마세요."/>{canResetRecoveryKeyFailure(stockPrepError)&&<><p>공유기가 정상으로 켜져 있는지 확인한 뒤 계속하세요.</p><div class="website-actions"><button class="subtle" disabled={busy||networkBlocked} onClick={()=>resetKeyFailure(false)}>자동 준비 다시 시작</button><button class="subtle" disabled={busy||networkBlocked} onClick={()=>resetKeyFailure(true)}>버튼으로 직접 준비</button></div></>}</div>}
      {!firmwareReady&&<p class="error">파일 사용 시간이 지났습니다. ‘이전’을 눌러 파일을 다시 선택하세요.</p>}
    </>}
    {stockPrepared&&(qStock&&stockPrepared.releasedPebs===0?
      <p class="prepared-note">✓ 공유기를 확인했습니다. 아직 아무것도 바꾸지 않았습니다. 다음 단계부터 제조사 펌웨어를 설치합니다. 끝날 때까지 전원과 케이블을 그대로 두세요.</p>:
      <p class="prepared-note"><strong>✓ 기존 데이터를 삭제하고 복원 준비를 마쳤습니다.</strong> 공유기를 그냥 켜지 말고, 아래 안내에 따라 RESET을 누른 채 전원을 연결하세요.{!qStock&&stockPrepared.oemReservedPebs!==265&&' 설치 후 초기화가 필요합니다.'}</p>)}
-   {(!stock||stockPrepared)&&!(active&&net?.pending)&&<div class="info"><strong>{applying?'연결을 준비하고 있습니다…':'설치 연결 준비'}</strong><p>{applying?'PC의 네트워크 설정을 잠시 바꾸고 있습니다. 작업이 끝나면 원래대로 되돌립니다.':'버튼을 누르면 PC의 네트워크 설정을 잠시 바꿉니다. 작업이 끝나면 원래대로 되돌립니다. 다른 네트워크는 끊어 주세요.'}{(unixPlatform||(net?.supported&&!net.elevated))&&' '+authHelp}</p>{net&&!net.supported&&<p class="error">이 PC에서는 네트워크 설정을 바꿀 수 없습니다. 관리자 계정으로 로그인했는지 확인해 주세요.</p>}{applying?<progress aria-label="연결 준비 중"/>:<button class="primary" disabled={(stock&&!stockPrepared)||!canStartNetworkApply(state,devices,adapters,net,actionState,firmwareReady)} onClick={()=>void networkAction('apply')}>연결 준비 시작</button>}{!firmwareReady&&<p class="error">{stock?'파일 사용 시간이 지났습니다. PC 설정을 되돌린 뒤 파일을 다시 선택하세요.':localFactory?'시험 파일이 만료되었습니다. 설치 준비로 돌아가 다시 선택하세요.':'펌웨어 사용 시간이 지났습니다. 설치 준비로 돌아가 다시 다운로드하세요.'}</p>}</div>}
+   {(!stock||stockPrepared)&&!(active&&net?.pending)&&<div class="info"><strong>{applying?'연결을 준비하고 있습니다…':'설치 연결 준비'}</strong><p>{applying?'PC의 네트워크 설정을 잠시 바꾸고 있습니다. 작업이 끝나면 원래대로 되돌립니다.':'버튼을 누르면 PC의 네트워크 설정을 잠시 바꿉니다. 작업이 끝나면 원래대로 되돌립니다. 다른 네트워크는 끊어 주세요.'}{(unixPlatform||(net?.supported&&!net.elevated))&&' '+authHelp}</p>{net&&!net.supported&&<p class="error">이 PC에서는 네트워크 설정을 바꿀 수 없습니다. 관리자 계정으로 로그인했는지 확인해 주세요.</p>}{applying?<progress aria-label="연결 준비 중"/>:<button class={addressIssue?'subtle':'primary'} disabled={(stock&&!stockPrepared)||!canStartNetworkApply(state,devices,adapters,net,actionState,firmwareReady)} onClick={()=>void networkAction('apply')}>연결 준비 시작</button>}{!firmwareReady&&<p class="error">{stock?'파일 사용 시간이 지났습니다. PC 설정을 되돌린 뒤 파일을 다시 선택하세요.':localFactory?'시험 파일이 만료되었습니다. 설치 준비로 돌아가 다시 선택하세요.':'펌웨어 사용 시간이 지났습니다. 설치 준비로 돌아가 다시 다운로드하세요.'}</p>}</div>}
    {active&&net?.pending&&selectedAdapter&&<RecoveryGuide audio={recoveryAudio} key={`${guideSession}:${state.device}:${selectedAdapter.guid}`} adapter={selectedAdapter} windows={platform==='windows'} busy={busy} ready={guideReady} onReady={confirmGuide} onDiagnostic={record}/>}
    {(!stock||stockPrepared)&&(guideReady||probeState==='failed')&&<div class="info recovery-result"><strong>{probeState==='found'?'설치 전 마지막 확인':'공유기 찾기'}</strong>
     {probeState==='idle'||probeState==='searching'?<p role="status">공유기를 찾고 있습니다…{unixPlatform?' 승인 창이 나타나면 승인해 주세요.':''}</p>:probeState==='failed'?<><p role="status">공유기를 찾지 못했습니다. 아직 펌웨어를 보내지 않았습니다.</p>{active&&net?.pending?<><p>케이블과 CPU 표시등(LED)을 확인하고 Wi-Fi와 VPN을 끈 뒤 다시 찾아 주세요. 그만두려면 위의 ‘작업 중단’을 누르세요.</p>{platform==='macos'&&<p class="muted">승인 창이 나타나면 승인하고, 이 프로그램의 로컬 네트워크 접근도 허용해 주세요.</p>}<button class="primary" disabled={!canRetryRecoveryProbe(state.step,demo,active,net,guideReady,busy,probeState,firmwareReady)} onClick={retryRecovery}>공유기 다시 찾기</button>{!firmwareReady&&<p class="error">펌웨어 사용 시간이 지났습니다. PC 설정을 되돌린 뒤 파일을 다시 준비하세요.</p>}</>:<p>위의 안내를 확인하고 ‘PC 설정 되돌리기’가 보이면 눌러 주세요.</p>}</>:<p class="success-text" role="status">✓ 공유기를 찾았습니다.</p>}
@@ -521,7 +552,7 @@ function App(){
     {transferState==='failed'&&<><p class="error" role="alert">{transferNotStarted&&'펌웨어를 보내지 않았습니다. '}{plainError(transferError)}</p>
     <div class="next-steps"><strong>이 순서대로 해 주세요</strong><ol>
      {!transferNotStarted&&<li><strong>공유기의 전원을 끄거나 RESET을 누르지 마세요.</strong> 펌웨어는 자동으로 다시 보내지 않습니다.</li>}
-     {net?.pending!==false&&<li>{net?'위의 ‘PC 설정 되돌리기’를 누르세요.':'위의 ‘상태 확인’을 누르고, ‘PC 설정 되돌리기’가 보이면 누르세요.'}</li>}
+     {net?.pending!==false&&<li>{net?'위의 ‘PC 설정 되돌리기’를 누르세요.':'위의 ‘다시 확인’을 누르고, ‘PC 설정 되돌리기’가 보이면 누르세요.'}</li>}
      {platform==='windows'&&transferState==='failed'&&tftpSummary?.outcome==='ack_timeout'&&tftpSummary.failedBlock===0&&<li>케이블과 Windows 방화벽 또는 보안 프로그램의 차단 여부를 확인하세요. 방화벽 전체를 끄지는 마세요.</li>}
      {transferNotStarted?<li>케이블이 {requiresIdentity(state.device)?'LAN1':'LAN 포트'}에 꽂혀 있고 Wi-Fi와 VPN이 꺼져 있는지 확인한 뒤, ‘처음으로’를 눌러 다시 시작하세요.</li>:<>
      <li>공유기 표시등을 보고 정상으로 켜지는지 확인하세요. 정상으로 켜지면 ‘처음으로’를 눌러 다시 시작할 수 있습니다.</li>

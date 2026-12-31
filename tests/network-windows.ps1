@@ -16,7 +16,7 @@ try {
 # introduce a different scope and make a later mock replacement ineffective.
 # Never load the production functions capable of changing a real NIC or ARP
 # entry; the transaction phase supplies its own fixtures for these boundaries.
-$excluded=@('Admin','Set-Address','Add-TestAddress','Remove-TestAddress','Get-PeerMac')
+$excluded=@('Admin','Set-Address','Add-TestAddress','Remove-TestAddress','Clear-Manual','Get-PeerMac')
 $definitions=@(foreach ($relative in @('../src-tauri/src/windows/adapters.ps1','../src-tauri/src/windows/network.ps1')) {
     $path = Join-Path $PSScriptRoot $relative
     $tokens = $null; $errors = $null
@@ -33,6 +33,7 @@ function script:Admin { throw 'UNMOCKED_ADMIN' }
 function script:Set-Address { throw 'UNMOCKED_SET_ADDRESS' }
 function script:Add-TestAddress { throw 'UNMOCKED_ADD_ADDRESS' }
 function script:Remove-TestAddress { throw 'UNMOCKED_REMOVE_ADDRESS' }
+function script:Clear-Manual { throw 'UNMOCKED_CLEAR_MANUAL' }
 function script:Get-PeerMac { throw 'UNMOCKED_PEER_MAC' }
 $phase='adapter discovery'
 $fixturePath=$PSCommandPath
@@ -264,7 +265,9 @@ function script:Get-NetNeighbor {
     if ($script:changedPeer) { return [pscustomobject]@{State='Reachable';LinkLayerAddress='02-22-33-44-55-88'} }
     if ($script:peerReachable) { [pscustomobject]@{State='Reachable';LinkLayerAddress='02-22-33-44-55-66'} } }
 function script:Set-Address($i,$mode,$store) {
-    Assert (Test-Path -LiteralPath $journal) 'write-ahead journal exists'
+    # Only the confirmed permanent DHCP change runs without a journal.
+    Assert ($script:permanentDhcp -or (Test-Path -LiteralPath $journal)) 'write-ahead journal exists'
+    if ($script:permanentDhcp) { Assert ($mode -eq 'dhcp' -and $store -eq 'persistent') 'permanent change is DHCP only' }
     Assert ($i -eq 4) 'only target interface'
     $script:writes++
     $script:stores+=@($store)
@@ -284,7 +287,14 @@ function script:Remove-TestAddress($i) {
     if ($script:restoreFail) { throw 'REMOVE_FAILED' }
     $script:alias=$false
 }
+function script:Clear-Manual($i) {
+    Assert ($i -eq 4 -and $script:permanentDhcp) 'manual cleanup only for the confirmed change'
+    $script:cleared++
+    if ($script:clearFail) { throw 'private provider detail' }
+    $script:changedSavedAddress=$false
+}
 function Reset-Case {
+    $script:permanentDhcp=$false; $script:cleared=0; $script:clearFail=$false
     if (Test-Path -LiteralPath $journal) { Remove-Item -LiteralPath $journal -Force }
     $script:applyFailure=$null
     $script:netMgmtLease=$false; $script:blankSavedDhcp=$false; $script:changedSavedDhcp=$false; $script:changedSavedAddress=$false; $script:stores=@()
@@ -296,7 +306,7 @@ function Reset-Case {
 }
 # Re-check all transaction boundaries after replacing the read-only fixtures.
 # A failure here must stop before Apply can be called.
-foreach ($query in @('Admin','Resolve-Adapter','Snapshot','Get-NetRoute','Get-NetIPAddress','Find-NetRoute','Start-Sleep','Get-PeerMac','Get-NetNeighbor','Set-Address','Add-TestAddress','Remove-TestAddress')) {
+foreach ($query in @('Admin','Resolve-Adapter','Snapshot','Get-NetRoute','Get-NetIPAddress','Find-NetRoute','Start-Sleep','Get-PeerMac','Get-NetNeighbor','Set-Address','Add-TestAddress','Remove-TestAddress','Clear-Manual')) {
     Assert-Fixture $query
 }
 $phase='mock network transactions'
@@ -425,6 +435,26 @@ $Error.Clear()
     }
     Reset-Case; $script:mode='fixed'; $script:existingTarget=$true; $script:ip='192.168.1.100'; $script:peerIp='192.168.1.1'
     Assert-Throws {Apply} 'ADDRESS_IN_USE'
+    # Permanent DHCP change after a native confirmation: no journal, always verified.
+    foreach ($initial in @('custom','fixed','static')) {
+        Reset-Case; $script:permanentDhcp=$true; $script:mode=$initial; Use-Dhcp
+        Assert ($script:mode -eq 'dhcp' -and $script:writes -eq 1 -and $script:cleared -eq 1 -and !(Test-Path $journal)) 'manual setting changed to DHCP'
+    }
+    Reset-Case; $script:permanentDhcp=$true; $script:changedSavedAddress=$true; Use-Dhcp
+    Assert ($script:writes -eq 0 -and $script:cleared -eq 1) 'leftover saved address removed without a mode change'
+    Reset-Case; $script:permanentDhcp=$true; $script:netMgmtLease=$true; $script:ip='192.168.0.2'; Use-Dhcp
+    Assert ($script:writes -eq 0) 'an installer address received by DHCP is not a conflict'
+    Reset-Case; $script:permanentDhcp=$true; $script:mode='custom'; $script:restoreFail=$true; Assert-Throws {Use-Dhcp} 'DHCP_FAILED'
+    Assert ($script:cleared -eq 0) 'addresses are kept when the mode change fails'
+    Reset-Case; $script:permanentDhcp=$true; $script:mode='custom'; $script:clearFail=$true; Assert-Throws {Use-Dhcp} 'DHCP_FAILED'
+    Reset-Case; $script:permanentDhcp=$true; $script:changedSavedDhcp=$true; Assert-Throws {Use-Dhcp} 'DHCP_FAILED'
+    Reset-Case; $script:permanentDhcp=$true; $script:mode='custom'; $script:admin=$false; Assert-Throws {Use-Dhcp} 'ADMIN_REQUIRED'
+    $script:admin=$true; $script:wrongIndex=$true; Assert-Throws {Use-Dhcp} 'ADAPTER_CHANGED'
+    $script:wrongIndex=$false; $script:missing=$true; Assert-Throws {Use-Dhcp} 'ADAPTER_MISSING'
+    Assert ($script:writes -eq 0 -and $script:cleared -eq 0) 'rejected request changes nothing'
+    Reset-Case; Apply; $script:permanentDhcp=$true; Assert-Throws {Use-Dhcp} 'PENDING_RESTORE'
+    Assert ($script:writes -eq 1 -and (Test-Path $journal)) 'pending journal blocks the permanent change'
+    $script:permanentDhcp=$false; Restore
     Write-Output 'Windows network mocked transaction and discovery tests passed.'
 } catch {
     # These are exclusively synthetic fixtures. Surface the original error and

@@ -11,9 +11,17 @@ const GENERIC=`작업을 마치지 못했습니다. ${CONNECT} ${CONTACT}`;
 // Words that a home user should not need to know. LAN1, WAN, WPS, RESET and LED are printed on the router.
 export const JARGON=/LEB|UBI|ARP|\bMAC\b|SSH|\bAPI\b|TFTP|UART|U-?Boot|Failsafe|Sysupgrade|Factory|manifest|SHA-?256|\bROM\b|build_id|overlay|DHCP|\bIP\b|IPv4|LuCI|JSON|HTTP|OEM|UAC|PowerShell|npm |docs\/|\bping\b|\bGUI\b|\broot\b|\bUDP\b|iproute2|polkit|osascript|ubirmvol|DNS|Host Key|라우팅|인터페이스|어댑터|서브넷|볼륨|부트로더|게이트웨이|호스트|채널|직렬화|무결성|인덱스|난수|디렉터리|잠금|세션|\[[A-Za-z_]+(?::[A-Za-z0-9_]+)?\]/;
 
+// Errors raised before any change, which the ‘자동으로 바꾸기’ button can resolve. The code must
+// lead the message, so a failure that only mentions it later never offers the button.
+const ADDRESS_FIXABLE=/^\[Q_DHCP\]|^\[win_network_baseline(?!_interface_count)|^IPv4 설정 또는 DHCP Client ID/;
+export function needsAutomaticAddress(error:unknown):boolean {
+  return typeof error==='string'&&ADDRESS_FIXABLE.test(error);
+}
+
 const rules:[RegExp,string][]=[
   [/\[Q_OEM\]/,'이미 제조사 펌웨어가 설치되어 있습니다.'],
-  [/\[Q_DHCP\]/,'Mac의 유선 네트워크 설정을 자동으로 바꿔 주세요. 시스템 설정 → 네트워크 → 사용 중인 유선 연결 → 세부사항 → TCP/IP에서 ‘DHCP 사용’을 선택하고, 직접 입력한 주소가 있으면 지운 뒤 다시 확인하세요.'],
+  [ADDRESS_FIXABLE,'PC의 유선 연결이 주소를 자동으로 받도록 설정되어 있지 않아 멈췄습니다. ‘자동으로 바꾸기’를 눌러 주세요.'],
+  [/win_network_dhcp|자동 설정 변경을 확인하지/,`PC의 유선 연결을 자동으로 바꾸지 못했습니다. PC의 네트워크 설정에서 유선 연결이 주소를 자동으로 받도록(DHCP) 직접 바꾼 뒤 다시 확인해 주세요. ${CONTACT}`],
   [/\[Q_UNKNOWN\]/,'공유기가 요청을 처리했는지 확인하지 못했습니다. 전원을 켜 둔 채 다시 시도하지 말고 공유기 상태를 먼저 확인해 주세요.'],
   [/TFTP 전송 결과|전송 작업이 중단/,'펌웨어가 모두 전달됐는지 확인하지 못했습니다. 전원을 끄지 말고 공유기 상태를 확인해 주세요. 자동으로 다시 보내지 않습니다.'],
   [/RECOVERY_APPROVAL_EXPIRED/,'승인할 수 있는 시간이 지나 중단했습니다.'],
