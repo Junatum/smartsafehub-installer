@@ -1,3 +1,4 @@
+import { playCountdownDone } from './sound.ts';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { invoke } from '@tauri-apps/api/core';
 import type { Adapter } from './model.ts';
@@ -72,15 +73,7 @@ export function RecoveryGuide({adapter,busy,ready,onReady,demo=false,windows=fal
     try{
       const ctx=audio.current;
       if(!ctx||ctx.state!=='running'){setSoundFailed(true);return;}
-      // Two short notes, once, only after the full ten seconds have elapsed.
-      const t=ctx.currentTime;
-      for(const [offset,frequency] of [[0,660],[0.19,880]]){
-        const tone=ctx.createOscillator(),gain=ctx.createGain(),at=t+offset;
-        tone.frequency.value=frequency;tone.connect(gain);gain.connect(ctx.destination);
-        gain.gain.setValueAtTime(0.001,at);gain.gain.exponentialRampToValueAtTime(0.12,at+0.025);
-        gain.gain.exponentialRampToValueAtTime(0.001,at+0.16);
-        tone.onended=()=>{tone.disconnect();gain.disconnect();};tone.start(at);tone.stop(at+0.17);
-      }
+      playCountdownDone(ctx);
     }catch{setSoundFailed(true);}
   },[guide.phase]);
   useEffect(()=>()=>{generation.current++;},[]);

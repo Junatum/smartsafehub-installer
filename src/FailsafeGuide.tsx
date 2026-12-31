@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { invoke } from '@tauri-apps/api/core';
 import { Problem } from './Problem.tsx';
+import { playPressCue } from './sound.ts';
 
 type Hint = 'idle'|'waiting'|'press'|'received'|'manual';
 export function FailsafeGuide({q=false,model='AX3000SM',busy,blocked,verified,error,verify,reset,audio}:{q?:boolean;model?:string;busy:boolean;blocked:boolean;verified:boolean;error:string;verify:(isolated:boolean)=>void;reset:()=>void;audio:{current:AudioContext|null}}){
@@ -22,7 +23,7 @@ export function FailsafeGuide({q=false,model='AX3000SM',busy,blocked,verified,er
  useEffect(()=>()=>{generation.current++;},[]);
  useEffect(()=>{if(hint!=='press')return;const timer=window.setTimeout(()=>setHint('received'),2500);return ()=>window.clearTimeout(timer);},[hint]);
  function cue(){
-   try{const ctx=audio.current;if(!ctx||ctx.state!=='running')return;const tone=ctx.createOscillator(),gain=ctx.createGain(),now=ctx.currentTime;tone.frequency.value=880;gain.gain.value=.12;tone.connect(gain);gain.connect(ctx.destination);tone.start(now);tone.stop(now+.25);tone.onended=()=>{tone.disconnect();gain.disconnect();};}catch{/* LED guide remains available */}
+   try{const ctx=audio.current;if(!ctx||ctx.state!=='running')return;playPressCue(ctx);}catch{/* LED guide remains available */}
  }
  async function start(){
    if(!isolated||busy||blocked||listening)return;
