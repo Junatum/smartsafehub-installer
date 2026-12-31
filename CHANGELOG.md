@@ -10,6 +10,7 @@
 ### Changed
 
 - Show that the PC network check is in progress when the app starts. A button to check again appears only when the check fails.
+- Shorten the router password field and add a button that shows the entered password. It is hidden again when the task starts.
 - Show routers in the order AX3000Q, AX3000SE, AX3000SM.
 - Accept the ROM identity CGI of LuCI 1.1.1-r3, which adds AX3000SE, when restoring AX3000Q. Installer 1.1.0 stops before deletion on that firmware, so publish this version before the firmware.
 - When the router refuses automatic preparation, suggest updating SmartSafeHub on the router or preparing it with the button. An older package kept in storage causes this even when the password is set.

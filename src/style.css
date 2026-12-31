@@ -147,7 +147,7 @@ input:disabled, select:disabled { background: var(--disabled); color: var(--disa
 .stock-picker-name { flex: 1 1 120px; min-width: 0; display: grid; gap: 4px; }
 .local-factory-fields, .confirmation-fields { display: grid; gap: 10px; margin: 10px 0; }
 .confirmation-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
-.local-factory-fields label, .confirmation-fields label, .pilot-password-field { min-width: 0; font-size: 13px; font-weight: 650; }
+.local-factory-fields label, .confirmation-fields label { min-width: 0; font-size: 13px; font-weight: 650; }
 .guide-steps { list-style: none; padding: 0; margin: 12px 0; counter-reset: guide; display: grid; gap: 12px; }
 .guide-steps li { display: grid; grid-template-columns: 25px minmax(0,1fr); align-items: center; gap: 9px; line-height: 1.5; counter-increment: guide; }
 .guide-steps li::before { content: counter(guide); display: grid; place-items: center; width: 25px; height: 25px; border: 1px solid var(--border); border-radius: 50%; color: var(--accent-text); font-weight: 650; font-size: 13px; }
@@ -308,5 +308,12 @@ input:disabled, select:disabled { background: var(--disabled); color: var(--disa
 .info.q-action > * { margin:0 }
 .q-site { justify-self:start }
 .q-submit { display:flex; flex-wrap:wrap; align-items:end; gap:12px }
-.q-submit label { display:grid; flex:1 1 240px; gap:6px; min-width:0 }
-.q-submit input { min-height:44px; width:100%; min-width:0; box-sizing:border-box }
+.password-field { flex: 0 1 320px; width: 100%; max-width: 320px; min-width: 0; }
+.password-field label { font-size: 13px; font-weight: 650; }
+.password-input { position: relative; margin-top: 5px; }
+.password-input input:not([type=checkbox]) { margin-top: 0; padding-right: 48px; }
+/* WebView2 adds its own reveal button to password inputs. */
+.password-input input::-ms-reveal { display: none; }
+.password-input button { position: absolute; top: 0; right: 0; width: 44px; height: 100%; min-height: 0; padding: 0; display: grid; place-items: center; background: none; border: 0; color: var(--muted); }
+.password-input button:disabled { background: none; color: var(--disabled-text); }
+.password-input svg { width: 20px; height: 20px; }

@@ -1,4 +1,5 @@
 import {useRef,useState} from 'preact/hooks';
+import {PasswordField} from './PasswordField.tsx';
 
 type Props={upgrade:boolean;disabled:boolean;busy:boolean;run:(password:string)=>void;openSite?:()=>void;siteReady?:boolean};
 export function QAction({upgrade,disabled,busy,run,openSite,siteReady=false}:Props){
@@ -19,8 +20,7 @@ export function QAction({upgrade,disabled,busy,run,openSite,siteReady=false}:Pro
     {openSite&&<button class="subtle q-site" disabled={!siteReady} onClick={openSite}>공유기 웹사이트 열기 <span aria-hidden="true">↗</span></button>}
     {upgrade&&<label class="check"><input type="checkbox" checked={isolated} disabled={disabled||busy} onChange={e=>setIsolated(e.currentTarget.checked)}/>Wi-Fi와 VPN을 끄고 다른 케이블을 모두 뺀 뒤, PC와 공유기 LAN1만 연결했습니다.</label>}
     <div class="q-submit">
-     <label>공유기 관리자 비밀번호 <input ref={input} type="password" autocomplete="off" maxLength={512} disabled={disabled||busy}
-      onInput={e=>setFilled(!!e.currentTarget.value)}/></label>
+     <PasswordField inputRef={input} disabled={disabled||busy} onFilled={setFilled}/>
      <button class="primary" disabled={disabled||busy||(upgrade&&!isolated)||!filled} onClick={submit}>{busy?'진행 중…':upgrade?'저장공간 넓히기':'공유기 준비 시작'}</button>
     </div>
  </section>;

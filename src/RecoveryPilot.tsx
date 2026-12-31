@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { listen } from '@tauri-apps/api/event';
+import { PasswordField } from './PasswordField.tsx';
 import { Problem } from './Problem.tsx';
 import { pilotStageLabel, pilotRemaining } from './recovery-pilot.ts';
 
@@ -20,7 +21,7 @@ export function RecoveryPilot({busy,blocked,run,restore,restoreBlocked}:{busy:bo
  return <section class="guide-columns pilot-layout" aria-label="공유기 자동 준비">
    <aside class="guide-panel"><h2>진행 순서</h2><ol class="guide-steps"><li>공유기 관리자 비밀번호 확인</li><li>공유기를 다시 시작해 상태 확인</li><li>동의하면 기존 데이터 삭제</li></ol><p class="muted">공유기의 버튼은 누르지 마세요. 전원과 LAN1 연결을 유지하세요.</p></aside>
    <section class="info failsafe-guide pilot-panel"><h2>공유기 자동 준비</h2>
-   <div class="pilot-fields"><label class="pilot-password-field">공유기 관리자 비밀번호<input ref={password} type="password" maxLength={512} autoComplete="off" disabled={busy||blocked} onInput={e=>setHasPassword(e.currentTarget.value.length>0)}/></label></div>
+   <div class="pilot-fields"><PasswordField inputRef={password} disabled={busy||blocked} onFilled={setHasPassword}/></div>
    <div class="pilot-note"><p class="muted">공유기 웹사이트에서 사용하는 관리자 비밀번호입니다. 이번 작업에만 사용하며 저장하지 않습니다.</p></div>
    <div class="pilot-danger">먼저 확인만 합니다. 이후 별도 승인 창에서 동의하면 기존 데이터가 영구 삭제됩니다.</div>
    <div class="pilot-actions"><button class="primary" disabled={busy||blocked||restoreBlocked||!hasPassword} onClick={()=>void start(true)}>공유기 준비 시작</button></div>
